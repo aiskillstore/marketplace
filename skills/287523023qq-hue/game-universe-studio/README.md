@@ -1,3 +1,61 @@
+# 🎮 Game Universe Studio — AI Indie Game Portal & Cutscene Pipeline
+
+[![Agensi Skill](https://img.shields.io/badge/Agensi_Skill-%241.00-2563EB?style=for-the-badge)](https://www.agensi.io/r/CREATOR980D20B?to=/skills/game-universe-studio&utm_source=github_game_studio)
+[![4-in-1 Bundle](https://img.shields.io/badge/4--Skill_Studio_Bundle-%249.99_(Save_41%25)-F59E0B?style=for-the-badge)](https://www.agensi.io/r/CREATOR980D20B?to=/bundles/ai-game-visual-asset-studio-suite&utm_source=github_game_studio)
+[![Free QuickCheck](https://img.shields.io/badge/Free_Pre--Flight_Linter-Camera_QuickCheck-10B981?style=for-the-badge)](https://www.agensi.io/r/CREATOR980D20B?to=/skills/camera-prompt-quickcheck&utm_source=github_game_studio)
+[![Live Portal](https://img.shields.io/badge/Live_Demo-gaoyaguo.eu.cc-7C3AED?style=for-the-badge)](https://gaoyaguo.eu.cc)
+[![Merged PR](https://img.shields.io/badge/claude--skills_PR_%231162-Merged_(v2.14.15)-16A34A?style=for-the-badge)](https://github.com/alirezarezvani/claude-skills/pull/1162)
+[![License: MIT](https://img.shields.io/badge/License-MIT-zinc?style=for-the-badge)](LICENSE)
+
+> **Build cohesive indie game worlds, key art, cutscenes, and playable HTML5/Canvas portals with one unified skill.**
+> Engineered from the live reference architecture at **[`gaoyaguo.eu.cc`](https://gaoyaguo.eu.cc)** — connecting **high-CTR key visuals**, **character consistency locks**, **cinematic cutscene compilers**, and **clean playable Canvas/WebGL lifecycle contracts**.
+
+<p align="center">
+  <img src="assets/showcase_01_hero_portal.jpg" alt="Game Universe Studio Hero Portal Showcase" width="760" />
+</p>
+
+<p align="center">
+  <img src="assets/showcase_02_games_bento_hall.jpg" alt="Games Bento Hall" width="250" />
+  <img src="assets/showcase_03_games_arcade_grid.jpg" alt="Games Arcade Grid" width="250" />
+  <img src="assets/showcase_04_story_cinematic_mode.jpg" alt="Story Cinematic Mode" width="250" />
+</p>
+
+---
+
+## 🛠️ Core Capabilities (`references/`)
+
+| Pillar | Reference File | What It Builds |
+|---|---|---|
+| **1. Portal UX** | `game-showcase-architecture.md` | High-craft Bento game halls, arcade selector grids & story presentation layouts |
+| **2. High-CTR Art** | `high-ctr-game-visuals.md` | Cover key art, boss teasers & thumbnail hierarchy engineered for clicks |
+| **3. Character Lock** | `character-consistency-pipeline.md` | Cross-mode hero/boss silhouette & palette consistency across art & playable scenes |
+| **4. Cutscene Rig** | `cinematic-cutscene-compiler.md` | Game-trailer camera direction & cut-safe AI video cutscene prompts |
+| **5. Playable Contracts** | `playable-demo-contracts.md` | Deterministic Canvas/WebGL init/teardown (`dispose()`), HiDPI DPR scaling & WebAudio headroom |
+
+---
+
+## ⚡ Quick Start — `$1.00` Entry Skill or `$9.99` 4-in-1 Suite
+
+1. **Install Game Universe Studio (`$1.00` on Agensi)**:
+   - Install in one click from **[Agensi (`$1.00`)](https://www.agensi.io/r/CREATOR980D20B?to=/skills/game-universe-studio&utm_source=github_game_studio)**, or clone directly:
+   ```bash
+   git clone https://github.com/287523023qq-hue/game-universe-studio.git ~/.claude/skills/game-universe-studio
+   ```
+2. **Pre-Flight Cutscene Prompts Free (< 5ms)**:
+   - Test any cutscene camera prompt with **[`Camera Prompt QuickCheck`](https://www.agensi.io/r/CREATOR980D20B?to=/skills/camera-prompt-quickcheck&utm_source=github_game_studio)** or **[Live Web Linter](https://287523023qq-hue.github.io/ai-cinematic-skills/#quickcheck)**.
+3. **Bundle & Save 41% (`$9.99` All-in-One)**:
+   - Get all 4 production skills together in the **[AI Game & Visual Asset Studio Suite](https://www.agensi.io/r/CREATOR980D20B?to=/bundles/ai-game-visual-asset-studio-suite&utm_source=github_game_studio)**.
+
+### Upstream Verification & Examples
+- Merged upstream in **[`alirezarezvani/claude-skills#1162`](https://github.com/alirezarezvani/claude-skills/pull/1162)** (`v2.14.15`)
+- Includes full workflow walkthroughs in `examples/workflow-boss-battle-showcase.md` and `examples/workflow-racing-track-showcase.md`
+- Live production portal showcase: **[https://gaoyaguo.eu.cc](https://gaoyaguo.eu.cc)**
+
+---
+
+<details>
+<summary>🇨🇳 中文完整文档 (Full Chinese Documentation)</summary>
+
 <div align="center">
 
 <img src="./assets/logo_512x512.png" width="140" height="140" alt="Game Universe Studio Logo" style="border-radius: 28px;" />
@@ -141,3 +199,5 @@ game-universe-studio/
 ## 📄 License
 
 本项目采用 [MIT License](./LICENSE) 开源许可。
+
+</details>
