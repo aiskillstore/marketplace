@@ -1,3 +1,63 @@
+# 🎭 Character Creation Studio — 8-Step AI Character Consistency Pipeline
+
+[![Agensi Deal](https://img.shields.io/badge/Agensi_Deal-%245.00_(28%25_OFF)-EF4444?style=for-the-badge)](https://www.agensi.io/r/CREATOR980D20B?to=/skills/character-creation-studio&utm_source=github_character)
+[![4-in-1 Bundle](https://img.shields.io/badge/4--Skill_Studio_Bundle-%249.99_(Save_41%25)-F59E0B?style=for-the-badge)](https://www.agensi.io/r/CREATOR980D20B?to=/bundles/ai-game-visual-asset-studio-suite&utm_source=github_character)
+[![Free QuickCheck](https://img.shields.io/badge/Free_Pre--Flight_Linter-Camera_QuickCheck-10B981?style=for-the-badge)](https://www.agensi.io/r/CREATOR980D20B?to=/skills/camera-prompt-quickcheck&utm_source=github_character)
+[![Live Demo](https://img.shields.io/badge/Interactive_Demo-Live_QuickCheck-7C3AED?style=for-the-badge)](https://287523023qq-hue.github.io/ai-cinematic-skills/#quickcheck)
+[![License: MIT](https://img.shields.io/badge/License-MIT-zinc?style=for-the-badge)](LICENSE)
+
+> **Stop losing character identity between shots.**
+> An industrial 8-step visual character creation pipeline engineered for **Claude Code, Antigravity, Cursor, and Codex** — taking any rough IP idea from **style locking & orthographic turnarounds** to **expression sheets, scene derivations, and AI video handoff packages** (Runway Gen-4, Kling, Sora, Midjourney).
+
+<p align="center">
+  <img src="assets/demo_cinematic_fast.gif" alt="Character Creation Studio Workflow Demo" width="760" />
+</p>
+
+<p align="center">
+  <img src="assets/showcase-five-head-shadow.jpg" alt="Five-Head Shadow Character Sheet Showcase" width="375" />
+  <img src="assets/showcase-frog-traveler.jpg" alt="Frog Traveler Character Sheet Showcase" width="375" />
+</p>
+
+---
+
+## 🧩 The 8-Step Character Consistency Pipeline
+
+| Phase | Step | Core Modules (`references/`) | Output Artifact |
+|---|---|---|---|
+| **1. Foundation** | Style & World Lock | `style-library.md`, `style-test-kit.md`, `world-lock.md` | Visual palette, rendering medium & world grammar |
+| **2. Identity** | Species & Archetype Draft | `species-pool.md`, `subject-draw.md` | Anchored silhouette, proportions & costume DNA |
+| **3. Verification** | Multi-View Lock Record | `lock-record.md`, `design-checklist.md` | 3-view orthographic turnaround & invariant traits |
+| **4. Derivation** | Expressions, Props & Scenes | `asset-derivation.md`, `scene-derivation.md`, `group-system.md` | Expression matrices, outfit/prop sheets & cast scales |
+| **5. Production** | Video Handoff & Diagnostics | `handoff-package.md`, `diagnosis.md`, `acceptance-checklist.md` | Model-ready handoff specs & identity drift fixes |
+
+---
+
+## ⚡ Quick Start — Free Linter, `-28%` Deal, or `$9.99` Suite
+
+1. **Pre-Flight Your Camera Shots Free (< 5ms)**:
+   - Grab the free **[`Camera Prompt QuickCheck`](https://www.agensi.io/r/CREATOR980D20B?to=/skills/camera-prompt-quickcheck&utm_source=github_character)** or test prompts live at **[Live QuickCheck Demo](https://287523023qq-hue.github.io/ai-cinematic-skills/#quickcheck)**.
+2. **Install Character Creation Studio (`$5.00` Limited Deal — 28% Off `$6.99`)**:
+   - Install in one click from **[Agensi (`$5.00` Deal)](https://www.agensi.io/r/CREATOR980D20B?to=/skills/character-creation-studio&utm_source=github_character)**, or clone directly into your Agent skills folder:
+   ```bash
+   git clone https://github.com/287523023qq-hue/character-creation-studio.git ~/.claude/skills/character-creation-studio
+   ```
+3. **Unlock All 4 Studio Skills for `$9.99` (Save 41% / `$6.98` off)**:
+   - **[AI Game & Visual Asset Studio Suite](https://www.agensi.io/r/CREATOR980D20B?to=/bundles/ai-game-visual-asset-studio-suite&utm_source=github_character)** bundles `Character Creation Studio` + `Cinematic Shot Prompting` + `Nano Banana Video Visuals` + `Game Universe Studio`.
+
+---
+
+## 📂 Included Modules & Credits
+
+- `SKILL.md` — Master 8-step orchestrator & gate rules
+- `references/` (17 specialized playbooks): `style-library.md`, `species-pool.md`, `lock-record.md`, `asset-derivation.md`, `scene-derivation.md`, `group-system.md`, `prompt-templates.md`, `handoff-package.md`, `diagnosis.md`, `acceptance-checklist.md`, and more
+- `examples/example-single-character.md` — End-to-end single character walkthrough
+- `CREDITS.md` — Upstream tribute and attribution to [`yao782793-hash/character-creation-studio`](https://github.com/yao782793-hash/character-creation-studio)
+
+---
+
+<details>
+<summary>🇨🇳 中文完整文档 (Full Chinese Documentation)</summary>
+
 # 🎨 AI 原创角色创作工作室（Character Creation Studio）
 
 > **把「一句话想法」变成有辨识度、可锁定一致性、可直接交接给 AI 视频的原创工业级角色资产包。**  
@@ -154,3 +214,5 @@ cp -R character-creation-studio ~/.gemini/config/skills/
 
 * **使用许可**：遵循 [LICENSE](LICENSE) 自定义开源许可。本框架与方法论可免费用于学习、个人创作；**使用本流程产出的商业作品（角色图、视频）完全归创作者所有，支持自由商用**；
 * **原始来源**：上游原项目由 [yao782793-hash/character-creation-studio](https://github.com/yao782793-hash/character-creation-studio) 发起开源。
+
+</details>
