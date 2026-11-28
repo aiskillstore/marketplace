@@ -1,3 +1,79 @@
+# 🎬 Cinematic Shot Prompting — AI Video Camera Motion Compiler
+
+[![Agensi Skill](https://img.shields.io/badge/Agensi_Skill-%243.99-2563EB?style=for-the-badge)](https://www.agensi.io/r/CREATOR980D20B?to=/skills/cinematic-shot-prompting&utm_source=github_cinematic)
+[![Free QuickCheck](https://img.shields.io/badge/Free_Pre--Flight_Linter-Camera_QuickCheck-10B981?style=for-the-badge)](https://www.agensi.io/r/CREATOR980D20B?to=/skills/camera-prompt-quickcheck&utm_source=github_cinematic)
+[![Live Demo](https://img.shields.io/badge/Interactive_Demo-Live_QuickCheck-7C3AED?style=for-the-badge)](https://287523023qq-hue.github.io/ai-cinematic-skills/#quickcheck)
+[![4-in-1 Bundle](https://img.shields.io/badge/4--Skill_Studio_Bundle-%249.99_(Save_41%25)-F59E0B?style=for-the-badge)](https://www.agensi.io/r/CREATOR980D20B?to=/bundles/ai-game-visual-asset-studio-suite&utm_source=github_cinematic)
+[![Merged PR](https://img.shields.io/badge/claude--skills_PR_%231132-Merged-16A34A?style=for-the-badge)](https://github.com/alirezarezvani/claude-skills/pull/1132)
+[![License: MIT](https://img.shields.io/badge/License-MIT-zinc?style=for-the-badge)](LICENSE)
+
+> **Stop burning Runway Gen-4, Kling, Sora, and Veo credits on broken camera physics.**
+> Compile vague narrative intent, storyboards, or reference frames into deterministic **7-Slot Camera Motion Prompts** — and audit every shot across **6 physical camera dimensions** before hitting generate.
+
+<p align="center">
+  <img src="assets/demo_cinematic_fast.gif" alt="Cinematic Shot Prompting 7-Slot Camera Motion Demo" width="760" />
+</p>
+
+---
+
+## 🎯 Why Prompts Fail in AI Video (and How This Skill Fixes It)
+
+Most failed AI video clips break **before generation starts**. Generic phrases like `"cinematic zoom in"` or `"dynamic orbit"` lack physical rig constraints, causing models to hallucinate **2D digital crop-scaling**, **axis flips**, **background geometry melting**, or **lost subject framing**.
+
+`cinematic-shot-prompting` compiles camera instructions using real cinematography physics:
+
+| # | Inspection Dimension | What It Prevents | What Gets Locked in the Prompt |
+|---|---|---|---|
+| **1** | **Start State & Framing** | Awkward mid-motion jump cuts | Initial lens feel, camera position, and subject screen ratio |
+| **2** | **Physical Mechanism** | Fake 2D zoom & floating wobble | Optical/rig mechanics (dolly-in, Steadicam arc, crane pedestal, rack focus) |
+| **3** | **Path & Tempo** | Sudden speed spikes & axis reversals | Explicit direction vector, orbital angle (`15°–45°`), and deceleration curve |
+| **4** | **Subject Lock** | Face/prop clipping out of frame | Headroom, gaze anchor, and target-relative focal tracking |
+| **5** | **Environment Parallax** | Warping walls & flat backdrop sliders | Foreground–midground–background parallax separation & light response |
+| **6** | **End State & Hold** | Unusable cut tails | Settled final composition ready for editorial cuts or seamless loops |
+
+---
+
+## ⚡ Quick Start — Try Free First, Upgrade When Ready
+
+1. **Test Any Prompt Free (< 5ms)**:
+   - Run the zero-dependency pre-flight linter **[`Camera Prompt QuickCheck`](https://www.agensi.io/r/CREATOR980D20B?to=/skills/camera-prompt-quickcheck&utm_source=github_cinematic)** on Agensi (**Free**)
+   - Or paste your prompt into the **[Live Browser QuickCheck Demo](https://287523023qq-hue.github.io/ai-cinematic-skills/#quickcheck)** before spending generation credits.
+2. **Full Compiler (`$3.99` on Agensi / Local Skill Install)**:
+   - Install in one click from **[Agensi (`$3.99`)](https://www.agensi.io/r/CREATOR980D20B?to=/skills/cinematic-shot-prompting&utm_source=github_cinematic)**, or clone directly into Claude Code / Cursor / Codex:
+   ```bash
+   git clone https://github.com/287523023qq-hue/cinematic-shot-prompting.git ~/.claude/skills/cinematic-shot-prompting
+   ```
+3. **Get All 4 AI Video & Game Skills for `$9.99` (Save 41% / `$6.98` off)**:
+   - **[AI Game & Visual Asset Studio Suite](https://www.agensi.io/r/CREATOR980D20B?to=/bundles/ai-game-visual-asset-studio-suite&utm_source=github_cinematic)** includes `Character Creation Studio` + `Cinematic Shot Prompting` + `Nano Banana Video Visuals` + `Game Universe Studio`.
+
+---
+
+## 📂 Repository Architecture
+
+```text
+cinematic-shot-prompting/
+├── SKILL.md                          # Core 7-slot camera motion compiler & 6-dimension gate
+├── agents/openai.yaml                # Codex / agent metadata manifest
+├── assets/demo_cinematic_fast.gif    # Live workflow showcase
+├── references/
+│   ├── prompt-grammar.md             # 7-slot optical & rig camera syntax
+│   ├── shot-patterns.md              # Archetypes: push-in, orbit, crane, whip-pan, rack focus
+│   ├── shot-selection.md             # Narrative beat -> camera mechanism lookup
+│   └── repair-guide.md               # Fixes for camera drift, shimmer, and backdrop morphing
+├── tests/test-prompts.json           # Benchmark evaluation prompt suite
+├── test-results.md                   # Recorded verification results
+└── docs/                             # Glossary (GLOSSARY.md), digests & design notes
+```
+
+### Upstream Verification
+- Merged upstream into **[`alirezarezvani/claude-skills#1132`](https://github.com/alirezarezvani/claude-skills/pull/1132)**
+- Listed & verified on **Agensi** and **Skillstore** (`aiskillstore/marketplace`)
+
+---
+
+<details>
+<summary>🇨🇳 中文完整文档 (Full Chinese Documentation)</summary>
+
 # 🎬 精准电影镜头提示词系统 (Cinematic Shot Prompting)
 
 > **将叙事意图与分镜剧本编译成可工业级执行的电影镜头运动提示词。**  
@@ -119,3 +195,5 @@ cinematic-shot-prompting/
 ## 📄 开源许可证
 
 本项目采用 [MIT 许可证](LICENSE)。欢迎个人学习、商业视频创作与开源社区二次开发。
+
+</details>
