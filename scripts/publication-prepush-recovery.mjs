@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { stripVTControlCharacters } from 'node:util';
+import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 
 export function readPublicationJobLog(id) {
   const args = ['api', `repos/aiskillstore/marketplace/actions/jobs/${id}/logs`];
@@ -27,13 +27,27 @@ const auditedReceiverRevisions = new Map([
   ['51965b79d69e82e99d7adf2602fca28be16788d5', '99e203b5bf8a47478db755e2845f2653bdbf6805'],
 ]);
 const repo = 'aiskillstore/marketplace';
-export function verifyPrepushFailure({ run, jobs, receiverBlob, log, prNumber }) {
+
+// This receiver reached its sole push; do NOT allow its revision in the
+// earlier, pre-push-only recovery table. See the incident audit in the runbook.
+const mainRefRejection = {
+  runId: 47280216926,
+  jobId: 144863712788,
+  prNumber: 4506,
+  batchId: '5e064c27fe3a9e0d7947987431f9f1f5c048b289c702dc7047cf2ff8f1ccf1fd',
+  merge: '55c8d4fecbece81eb038cc6171100740981a1c26',
+  attempt: '1796365086180-1',
+  revision: 'fc14ce2b54b1185c19570ab61710b6a259a5ea07',
+  receiverBlob: '99e203b5bf8a47478db755e2845f2653bdbf6805',
+  observedMain: '0f590b1653f61b93a1a3b2f9dd17c1e1f24b92de',
+  concurrentHead: '72db875d6758c1b25747b4cc53af263b355648a5',
+};
+
+function failedReceiverEvidence({ run, jobs, log, prNumber }) {
   assert.ok(Number.isSafeInteger(run.id) && run.id > 0 && run.run_attempt === 1, 'Unverified prior attempts');
   assert.ok(run.event === 'workflow_dispatch' && run.status === 'completed' && run.conclusion === 'failure'
     && run.path === '.github/workflows/publish-approved-batch.yml' && run.head_branch === 'main'
     && run.head_repository?.full_name === repo && /^[a-f0-9]{40}$/.test(run.head_sha), 'Untrusted receiver run');
-  assert.equal(auditedReceiverRevisions.get(run.head_sha), receiverBlob, 'Unaudited execution revision');
-  assert.ok(auditedReceiverRevisions.has(run.head_sha), 'Unaudited execution revision');
   const batchId = /^Publication batch ([a-f0-9]{64})$/.exec(run.display_title ?? '')?.[1];
   assert.ok(batchId, 'Unbound publication batch');
   assert.ok(jobs.total_count === 1 && jobs.jobs?.length === 1, 'Incomplete receiver job inventory');
@@ -55,14 +69,98 @@ export function verifyPrepushFailure({ run, jobs, receiverBlob, log, prNumber })
   assert.ok(input.length > 0 && input.length <= 25 && input.every(n => /^[1-9][0-9]*$/.test(n))
     && new Set(input).size === input.length && input.includes(String(prNumber)), 'Unbound PR input');
   assert.deepEqual(lines.filter(line => /^  BATCH_ID: /.test(line)), [`  BATCH_ID: ${batchId}`], 'Batch input mismatch');
+  return { job, batchId, input, lines };
+}
+
+export function verifyPrepushFailure(evidence) {
+  const { run, receiverBlob } = evidence;
+  assert.ok(auditedReceiverRevisions.has(run.head_sha)
+    && auditedReceiverRevisions.get(run.head_sha) === receiverBlob, 'Unaudited execution revision');
+  const { job, batchId, lines } = failedReceiverEvidence(evidence);
   const failure = lines.indexOf('Main advanced; re-preflight required');
   assert.ok(failure >= 0 && lines.lastIndexOf('Main advanced; re-preflight required') === failure
     && lines[failure + 1] === '##[error]Process completed with exit code 1.', 'No exact terminal pre-push failure');
   return { runId: run.id, jobId: job.id, batchId };
 }
 
+function verifyMainRefRejection(evidence, { digest, merge, refName, history, context, attemptContext }, request) {
+  const audit = mainRefRejection;
+  const { run, receiverBlob, prNumber } = evidence;
+  assert.ok(run.id === audit.runId && run.head_sha === audit.revision && receiverBlob === audit.receiverBlob,
+    'Unaudited main-ref rejection execution');
+  const { job, batchId, input, lines } = failedReceiverEvidence(evidence);
+  assert.ok(job.id === audit.jobId && job.run_id === run.id && job.run_attempt === run.run_attempt
+    && job.head_sha === run.head_sha && job.head_branch === run.head_branch && job.status === 'completed',
+    'Unbound main-ref rejection job');
+  // This is a single-PR batch, so the PR correlation digest is also the batch ID.
+  assert.ok(batchId === audit.batchId && digest === batchId && merge === audit.merge && prNumber === audit.prNumber
+    && input.length === 1 && input[0] === String(prNumber)
+    && refName === `refs/tags/agentcrew-dispatch-outbox/publication/${digest}/${audit.attempt}`,
+    'Unbound main-ref rejection batch, PR or outbox');
+  const statusIds = [];
+  for (const [key, pair] of [
+    [context, [[60637138625, 'failure', 'Batch publication requires inspection; no automatic replay'],
+      [60637134298, 'pending', 'Correlated publication is running']]],
+    [attemptContext, [[60637137408, 'failure', 'Exact publication attempt failed'],
+      [60637133539, 'pending', 'Exact publication attempt is running']]],
+  ]) {
+    const statuses = history.filter(s => s.context === key);
+    assert.deepEqual(statuses.map(s => [s.id, s.state, s.description]), pair, 'Unbound main-ref rejection bot statuses');
+    statusIds.push(...statuses.map(s => s.id));
+  }
+
+  const stepStart = lines.indexOf('##[group]Run node scripts/publish-approved-batch.mjs');
+  const bodyStart = lines.indexOf('##[endgroup]', stepStart + 1);
+  const bodyEnd = lines.indexOf('Post job cleanup.', bodyStart + 1);
+  assert.ok(stepStart >= 0 && bodyStart > stepStart && bodyEnd > bodyStart
+    && lines.slice(stepStart + 1, bodyStart).includes(`  BATCH_ID: ${batchId}`)
+    && lines.slice(stepStart + 1, bodyStart).includes(`  PR_NUMBERS: ${prNumber}`), 'Unbound main-ref rejection transcript');
+  const expectedMain = audit.revision; // This run's fetched base also equals its execution revision.
+  const { observedMain } = audit;
+  const pushOutput = [
+    'remote: Bypassed rule violations for refs/heads/main:', 'remote:',
+    'remote: - Changes must be made through a pull request.', 'remote:',
+    'remote: - Required status check "publication-admission" is expected.', 'remote:',
+    `To https://github.com/${repo}`,
+    ` ! [remote rejected]   HEAD -> main (cannot lock ref 'refs/heads/main': is at ${observedMain} but expected ${expectedMain})`,
+    `error: failed to push some refs to 'https://github.com/${repo}'`,
+  ];
+  // execFileSync prints push stderr and the catch prints it once more. The
+  // complete step output must report exactly one rejected ref in both copies.
+  const expectedOutput = [
+    `From https://github.com/${repo}`, ' * branch              main       -> FETCH_HEAD',
+    ' * branch              3a13192889f5dd5655c6b4b159b77ad5cf23c95e -> FETCH_HEAD',
+    ` * branch              ${merge} -> FETCH_HEAD`, ' * [new branch]        main       -> origin/main',
+    'HEAD is now at fc14ce2b Merge pull request #4483 from aiskillstore/submission/xiaozhu-ai-skills-92de2d20-c4de-451c-9dc9-2da665438e55',
+    ...pushOutput, 'Command failed: git push origin HEAD:main', ...pushOutput, '',
+    '##[error]Process completed with exit code 1.',
+  ];
+  // Do not echo unrecognized job output in the planner's warning.
+  assert.ok(isDeepStrictEqual(lines.slice(bodyStart + 1, bodyEnd).map(line => line.trimEnd()), expectedOutput),
+    'No exact terminal single-ref rejection');
+
+  const main = request('git/ref/heads/main');
+  const verifiedMain = main.object?.sha;
+  assert.ok(main.ref === 'refs/heads/main' && main.object?.type === 'commit'
+    && /^[a-f0-9]{40}$/.test(verifiedMain), 'Unverified current main');
+  const compared = request(`compare/${merge}...${verifiedMain}?per_page=100`);
+  const commits = compared.commits;
+  assert.ok(compared.status === 'ahead' && compared.behind_by === 0
+    && compared.base_commit?.sha === merge && compared.merge_base_commit?.sha === merge
+    && Array.isArray(commits) && commits.length <= 100
+    && commits.length === compared.total_commits && commits.length === compared.ahead_by
+    && commits.at(-1)?.sha === verifiedMain, 'Incomplete main history after the merged PR');
+  const rejectedAt = commits.find(c => c.sha === observedMain);
+  assert.ok(commits.some(c => c.sha === expectedMain), 'Expected main absent from history');
+  assert.deepEqual(rejectedAt?.parents?.map(p => p.sha), [expectedMain, audit.concurrentHead], 'Unverified concurrent main advance');
+  assert.ok(commits.every(c => typeof c.commit?.message === 'string'
+    && !c.commit.message.includes(`AgentCrew-Publication: submission-pr-${prNumber}-`)), 'Publication commit present in main history');
+  return { kind: 'remote-main-ref-rejected', runId: run.id, jobId: job.id, batchId, prNumber,
+    merge, outboxRef: refName, statusIds, expectedMain, observedMain, verifiedMain };
+}
+
 // Read-only reconciliation: keep the durable history, but exclude only the
-// exact reservations independently proved to have aborted before push. Both
+// exact reservations independently proved not to have updated main. Both
 // the planner and receiver use this function, including the post-claim check.
 export function reconcilePrepushReservations({ statuses, refs, digest, merge, prNumber }, { request, readJobLog }) {
   const context = `agentcrew/publication/${digest}`;
@@ -95,7 +193,10 @@ export function reconcilePrepushReservations({ statuses, refs, digest, merge, pr
     assert.ok(jobs.jobs?.length === 1, 'Unbound job logs');
     const receiver = request(`contents/scripts/publish-approved-batch.mjs?ref=${run.head_sha}`);
     const log = readJobLog(jobs.jobs[0].id);
-    proofs.push(verifyPrepushFailure({ run, jobs, receiverBlob: receiver.sha, log, prNumber }));
+    const evidence = { run, jobs, receiverBlob: receiver.sha, log, prNumber };
+    proofs.push(run.id === mainRefRejection.runId
+      ? verifyMainRefRejection(evidence, { digest, merge, refName, history, context, attemptContext: attemptContexts[0] }, request)
+      : verifyPrepushFailure(evidence));
     prepushSafeRefs.push(refName);
   }
   return { statuses: statuses.filter(s => !relevant.includes(s)), prepushSafeRefs, proofs };
