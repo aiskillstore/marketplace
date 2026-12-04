@@ -199,3 +199,122 @@ test('does not infer safe recovery from a rerun, missing jobs, untrusted source 
   ];
   for (const mutate of mutations) { const value = fixture(); mutate(value); assert.throws(() => verifyPrepushFailure(value)); }
 });
+
+function rejectedMainFixture() {
+  const expectedMain = 'fc14ce2b54b1185c19570ab61710b6a259a5ea07';
+  const observedMain = '0f590b1653f61b93a1a3b2f9dd17c1e1f24b92de';
+  const submissionMerge = '55c8d4fecbece81eb038cc6171100740981a1c26';
+  const digest = '5e064c27fe3a9e0d7947987431f9f1f5c048b289c702dc7047cf2ff8f1ccf1fd';
+  const attempt = '1796365086180-1';
+  const head = '900fbf92e3706f7c89190b61e360dba760e496ca';
+  const value = fixture();
+  Object.assign(value.run, { id: 47280216926, head_sha: expectedMain, display_title: `Publication batch ${digest}` });
+  Object.assign(value.jobs.jobs[0], { id: 144863712788, run_id: value.run.id, run_attempt: 1,
+    head_sha: expectedMain, head_branch: 'main', status: 'completed' });
+  const output = [
+    'remote: Bypassed rule violations for refs/heads/main:', 'remote:',
+    'remote: - Changes must be made through a pull request.', 'remote:',
+    'remote: - Required status check "publication-admission" is expected.', 'remote:',
+    'To https://github.com/aiskillstore/marketplace',
+    ` ! [remote rejected]   HEAD -> main (cannot lock ref 'refs/heads/main': is at ${observedMain} but expected ${expectedMain})`,
+    "error: failed to push some refs to 'https://github.com/aiskillstore/marketplace'",
+  ];
+  value.log = [
+    '##[group]Run node scripts/publish-approved-batch.mjs', 'node scripts/publish-approved-batch.mjs',
+    'shell: /usr/bin/bash -e {0}', 'env:', '  PR_NUMBERS: 4506', `  BATCH_ID: ${digest}`, '##[endgroup]',
+    'From https://github.com/aiskillstore/marketplace', ' * branch              main       -> FETCH_HEAD',
+    ' * branch              3a13192889f5dd5655c6b4b159b77ad5cf23c95e -> FETCH_HEAD',
+    ` * branch              ${submissionMerge} -> FETCH_HEAD`, ' * [new branch]        main       -> origin/main',
+    'HEAD is now at fc14ce2b Merge pull request #4483 from aiskillstore/submission/xiaozhu-ai-skills-92de2d20-c4de-451c-9dc9-2da665438e55',
+    ...output, 'Command failed: git push origin HEAD:main', ...output, '',
+    '##[error]Process completed with exit code 1.', 'Post job cleanup.',
+  ].map(line => `2026-12-04T06:18:14.7717432Z ${line}`).join('\n');
+  const status = (context, state, id, description) => ({ context, state, id, description,
+    target_url: `https://github.com/aiskillstore/marketplace/actions/runs/${value.run.id}`,
+    creator: { id: 254047988, login: 'ai-skill-store[bot]' } });
+  const correlated = `agentcrew/publication/${digest}`, exact = `agentcrew/publication-attempt/${digest}/${attempt}`;
+  const ref = `refs/tags/agentcrew-dispatch-outbox/publication/${digest}/${attempt}`;
+  const input = { digest, merge: submissionMerge, prNumber: 4506, refs: [{ ref, object: { type: 'commit', sha: submissionMerge } }],
+    statuses: [status(correlated, 'failure', 60637138625, 'Batch publication requires inspection; no automatic replay'),
+      status(exact, 'failure', 60637137408, 'Exact publication attempt failed'),
+      status(correlated, 'pending', 60637134298, 'Correlated publication is running'),
+      status(exact, 'pending', 60637133539, 'Exact publication attempt is running')] };
+  const comparison = { status: 'ahead', behind_by: 0, ahead_by: 4, total_commits: 4,
+    base_commit: { sha: submissionMerge }, merge_base_commit: { sha: submissionMerge }, commits: [
+      { sha: expectedMain, commit: { message: 'Merge PR #4483' } },
+      { sha: '72db875d6758c1b25747b4cc53af263b355648a5', commit: { message: 'Add pending skill' } },
+      { sha: observedMain, parents: [{ sha: expectedMain }, { sha: '72db875d6758c1b25747b4cc53af263b355648a5' }],
+        commit: { message: 'Merge PR #4485' } },
+      { sha: head, commit: { message: 'Merge PR #4509' } },
+    ] };
+  const io = {
+    request(path) {
+      if (path === 'actions/runs/47280216926') return value.run;
+      if (path === 'actions/runs/47280216926/attempts/1/jobs?per_page=100') return value.jobs;
+      if (path === `contents/scripts/publish-approved-batch.mjs?ref=${value.run.head_sha}`) return { sha: value.receiverBlob };
+      if (path === 'git/ref/heads/main') return { ref: 'refs/heads/main', object: { type: 'commit', sha: head } };
+      if (path === `compare/${submissionMerge}...${head}?per_page=100`) return comparison;
+      throw new Error(`Unexpected query ${path}`);
+    },
+    readJobLog: () => value.log,
+  };
+  value.receiverBlob = '99e203b5bf8a47478db755e2845f2653bdbf6805';
+  return { input, io, value, comparison, expectedMain, observedMain, head, ref };
+}
+
+test('reconciles only the audited single-ref rejection, without rewriting the original reservations', () => {
+  const { input, io, expectedMain, observedMain, head, ref } = rejectedMainFixture();
+  const original = structuredClone(input);
+  const result = reconcilePrepushReservations(input, io);
+  assert.deepEqual(input, original);
+  assert.deepEqual(result.statuses, []);
+  assert.deepEqual(result.prepushSafeRefs, [ref]);
+  assert.deepEqual(result.proofs, [{ kind: 'remote-main-ref-rejected', runId: 47280216926, jobId: 144863712788,
+    batchId: input.digest, prNumber: 4506, merge: input.merge, outboxRef: ref,
+    statusIds: [60637138625, 60637134298, 60637137408, 60637133539], expectedMain, observedMain, verifiedMain: head }]);
+  assert.ok(chooseAttempt({ ...input, ...result, now: 1796365086200 }).attempt);
+});
+
+for (const [name, change] of Object.entries({
+  'network timeout': v => { v.log = v.log.replace('error: failed to push', 'fatal: Connection timed out\nerror: failed to push'); },
+  'unknown push outcome': v => { v.log = v.log.replace('Command failed: git push origin HEAD:main', 'Publication push outcome requires inspection'); },
+  'post-push failure': v => { v.log = v.log.replace('To https://github.com/aiskillstore/marketplace', '   fc14ce2b..c0123456  HEAD -> main\nMerged callback failed for #4506: HTTP 500\nTo https://github.com/aiskillstore/marketplace'); },
+  'additional ref update': v => { v.log = v.log.replace('error: failed to push', ' * [new tag]          v1 -> v1\nerror: failed to push'); },
+  'unaudited execution SHA with the same receiver blob': v => { v.run.head_sha = 'a'.repeat(40); },
+  'other job': v => { v.jobs.jobs[0].id++; },
+  'mismatched job run': v => { v.jobs.jobs[0].run_id++; },
+  'mismatched job execution SHA': v => { v.jobs.jobs[0].head_sha = 'a'.repeat(40); },
+  'other batch input': v => { v.log = v.log.replace('  BATCH_ID: 5', '  BATCH_ID: 6'); },
+  'additional PR in batch': v => { v.log = v.log.replace('PR_NUMBERS: 4506', 'PR_NUMBERS: 4506,4507'); },
+  'different expected main': v => { v.log = v.log.replace('but expected fc14ce2b', 'but expected ac14ce2b'); },
+  'different observed main': v => { v.log = v.log.replace('is at 0f590b16', 'is at 1f590b16'); },
+})) {
+  test(`main-ref rejection proof rejects ${name}`, () => {
+    const { value, input, io } = rejectedMainFixture();
+    change(value);
+    assert.throws(() => reconcilePrepushReservations(input, io));
+  });
+}
+
+for (const [name, change] of Object.entries({
+  'other PR': ({ input }) => { input.prNumber++; },
+  'different outbox': ({ input }) => {
+    input.refs[0].ref = input.refs[0].ref.replace('-1', '-2');
+    input.statuses.forEach(s => { s.context = s.context.replace('-1', '-2'); });
+  },
+  'missing bot pending status': ({ input }) => { input.statuses.pop(); },
+  'different bot failure status': ({ input }) => { input.statuses[0].id++; },
+  'bot evidence of a post-push failure': ({ input }) => { input.statuses[0].description = 'Batch publication partially completed; no automatic replay'; },
+  'truncated history': ({ comparison }) => { comparison.total_commits++; },
+  'diverged history': ({ comparison }) => { comparison.status = 'diverged'; },
+  'missing expected first parent': ({ comparison }) => { comparison.commits[2].parents.reverse(); },
+  'a later publication in main history': ({ comparison }) => {
+    comparison.commits[3].commit.message += '\n\nAgentCrew-Publication: submission-pr-4506-9bb6f8194029e4a362ba9e7c81dce81b86f562f2-55c8d4fecbece81eb038cc6171100740981a1c26';
+  },
+})) {
+  test(`main-ref rejection proof rejects ${name}`, () => {
+    const incident = rejectedMainFixture();
+    change(incident);
+    assert.throws(() => reconcilePrepushReservations(incident.input, incident.io));
+  });
+}
