@@ -9,10 +9,13 @@ jobs:
     if: |
       github.event.issue.state == 'open' &&
       contains(github.event.issue.labels.*.name, 'pending-approval') &&
-      startsWith(github.event.comment.body, '/approve')
+      !github.event.issue.pull_request &&
+      github.event.issue.user.id == 254047988 &&
+      github.event.comment.body == '/approve'
     runs-on: self-hosted
     timeout-minutes: 10
     outputs:
+      comment_reviewed: ${{ steps.reviewer.outputs.eligible }}
       should_process: ${{ steps.check.outputs.should_process }}
       submission_id: ${{ steps.parse.outputs.submission_id }}
       github_url: ${{ steps.parse.outputs.github_url }}
@@ -51,7 +54,7 @@ jobs:
           GITHUB_URL=$(echo "$ISSUE_BODY" | grep -oP '\[.*?\]\(\Khttps://github\.com/[^)]+' | head -1)
 
           # Validate GitHub URL format
-          if [[ ! "$GITHUB_URL" =~ ^https://github\.com/[a-zA-Z0-9_-]+/[a-zA-Z0-9._-]+(/.*)?$ ]]; then
+          if [[ ! "$GITHUB_URL" =~ ^https://github\.com/[a-zA-Z0-9_-]+/[a-zA-Z0-9._-]+(/[a-zA-Z0-9._~%/@+-]*)?$ ]]; then
             echo "::error::Invalid GitHub URL format: $GITHUB_URL"
             exit 1
           fi
@@ -65,61 +68,50 @@ jobs:
           echo "github_url=$GITHUB_URL" >> $GITHUB_OUTPUT
           echo "📦 Parsed: ID=$SUBMISSION_ID, URL=$GITHUB_URL"
 
-      - name: Add reaction to comment
+      - name: Check current production reviewer
+        id: reviewer
         if: steps.check.outputs.should_process == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          COMMENTER_ID: ${{ github.event.comment.user.id }}
         run: |
-          gh api repos/${{ github.repository }}/issues/comments/${{ github.event.comment.id }}/reactions \
-            -f content='+1' || true
+          # Other protection policies, including team reviewers, use GitHub's native gate.
+          if gh api "repos/$GITHUB_REPOSITORY/environments/production" |
+            jq -e --argjson id "$COMMENTER_ID" '
+              .deployment_branch_policy == null and
+              (.protection_rules | length == 1) and
+              (.protection_rules[0] |
+                .type == "required_reviewers" and .prevent_self_review == false and
+                any(.reviewers[]; .type == "User" and .reviewer.id == $id))
+            ' >/dev/null; then
+            echo "eligible=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Claim pending submission and link processing run
+        if: steps.check.outputs.should_process == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+        run: |
+          set -euo pipefail
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/labels/pending-approval" >/dev/null
+          gh issue edit "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label processing || echo "::warning::Could not add processing label"
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID/reactions" -f content='+1' >/dev/null || echo "::warning::Could not acknowledge comment"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --body "Approval requested by @$GITHUB_ACTOR. [Track processing]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)" || echo "::warning::Could not post run link"
 
   trigger-processing:
     needs: check-approval
     if: needs.check-approval.outputs.should_process == 'true'
-    runs-on: self-hosted
-    timeout-minutes: 15
-    steps:
-      - name: Generate GitHub App Token
-        id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3
-        with:
-          client-id: ${{ vars.APP_CLIENT_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-
-      - name: Update issue with processing status
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          APPROVER: ${{ github.event.comment.user.login }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          gh issue comment "$ISSUE_NUMBER" \
-            --repo ${{ github.repository }} \
-            --body "✅ **Approved by @${APPROVER}**
-
-          Processing started. Track progress: https://github.com/${{ github.repository }}/actions/runs/${RUN_ID}"
-
-      - name: Trigger approve-submission workflow
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          gh workflow run "Approve & Process Submission" \
-            --repo ${{ github.repository }} \
-            -f submission_id="${{ needs.check-approval.outputs.submission_id }}" \
-            -f github_url="${{ needs.check-approval.outputs.github_url }}" \
-            -f review_issue_url="${{ github.event.issue.html_url }}" \
-            -f review_issue_number="${{ github.event.issue.number }}"
-          
-          echo "🚀 Triggered processing workflow"
-
-      - name: Update issue labels
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh issue edit ${{ github.event.issue.number }} \
-            --repo ${{ github.repository }} \
-            --remove-label "pending-approval" \
-            --add-label "processing" || true
+    uses: ./.github/workflows/approve-submission.yml
+    with:
+      submission_id: ${{ needs.check-approval.outputs.submission_id }}
+      github_url: ${{ needs.check-approval.outputs.github_url }}
+      review_issue_url: ${{ github.event.issue.html_url }}
+      review_issue_number: ${{ format('{0}', github.event.issue.number) }}
+      comment_reviewed: ${{ needs.check-approval.outputs.comment_reviewed == 'true' }}
+    secrets: inherit
 
   handle-rejection:
     if: |

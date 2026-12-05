@@ -334,6 +334,47 @@ test('all submission audit entrypoints pass the existing HELM credential through
   assert.match(helmContract, /^\s*HELM_API_KEY:\n\s+required: true$/);
 });
 
+test('only the first authorized issue review can replace native production review', (t) => {
+  const issue = readFileSync('.github/workflows/issue-approval.yml', 'utf8');
+  const check = extractNamedBlock(issue, 'check-approval:');
+  assert.match(check, /github\.event\.comment\.body == '\/approve'/);
+  assert.match(check, /github\.event\.issue\.user\.id == 254047988/);
+  assert.match(check, /collaborators.*permission/);
+  assert.match(check, /--method DELETE .*labels\/pending-approval/);
+  const route = extractNamedBlock(issue, 'trigger-processing:');
+  assert.match(route, /needs\.check-approval\.outputs\.should_process == 'true'/);
+  assert.match(route, /uses: \.\/\.github\/workflows\/approve-submission.yml/);
+  const manual = extractNamedBlock(approvalCaller, 'manual-review:');
+  assert.match(manual, /github.event_name != 'issue_comment' \|\| !inputs.comment_reviewed \|\| github.run_attempt != '1'/);
+  assert.match(manual, /environment: production/);
+  const record = extractNamedBlock(approvalCaller, 'approve:');
+  assert.match(record, /needs.manual-review.result == 'success'/);
+  assert.match(record, /needs.manual-review.result == 'skipped' && github.event_name == 'issue_comment' &&\s+inputs.comment_reviewed && github.run_attempt == '1'/);
+  assert.match(approvalCaller, /approved_by: \$\{\{ needs.approve.outputs.approver/);
+
+  const script = extractRunBlock(issue, 'Check current production reviewer');
+  const root = mkdtempSync(join(tmpdir(), 'production-review-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const output = join(root, 'github_output');
+  const reviewer = { type: 'required_reviewers', prevent_self_review: false,
+    reviewers: [{ type: 'User', reviewer: { id: 42 } }] };
+  for (const [id, rules, branches, eligible] of [
+    [42, [reviewer], null, true],
+    [7, [reviewer], null, false],
+    [42, [], null, false],
+    [42, [{ ...reviewer, prevent_self_review: true }], null, false],
+    [42, [reviewer, { type: 'wait_timer' }], null, false],
+    [42, [reviewer], { protected_branches: true }, false],
+  ]) {
+    const policy = JSON.stringify({ deployment_branch_policy: branches, protection_rules: rules });
+    writeFileSync(output, '');
+    run('bash', ['-c', 'gh() { echo "$POLICY"; }\n' + script], {
+      env: { ...process.env, COMMENTER_ID: String(id), POLICY: policy, GITHUB_OUTPUT: output },
+    });
+    assert.equal(readFileSync(output, 'utf8').trim(), eligible ? 'eligible=true' : '');
+  }
+});
+
 test('HELM credential is injected only into the Process shard step environment', () => {
   const processShard = extractNamedBlock(reusable, '- name: Process shard ${{ matrix.shard }}');
   const processEnvironment = extractNamedBlock(processShard, 'env:');

@@ -4,12 +4,28 @@
 # - Repos with >50 skills
 # - Repos flagged by security checks
 #
-# Triggered manually by repository admins via workflow_dispatch.
-# Uses GitHub Environment protection rules for additional approval gate.
+# Issue comments and manual dispatch share processing and callback reporting.
 
 name: Approve & Process Submission
 
 on:
+  workflow_call:
+    inputs:
+      submission_id:
+        type: string
+        required: true
+      github_url:
+        type: string
+        required: true
+      review_issue_url:
+        type: string
+        required: true
+      review_issue_number:
+        type: string
+        required: true
+      comment_reviewed:
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       submission_id:
@@ -56,19 +72,41 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # ============================================================
-  # JOB 1: APPROVAL GATE
-  # Requires manual approval in GitHub UI via environment protection
-  # ============================================================
+  manual-review:
+    if: github.event_name != 'issue_comment' || !inputs.comment_reviewed || github.run_attempt != '1'
+    environment: production
+    runs-on: ubuntu-latest
+    outputs:
+      approver: ${{ steps.review.outputs.approver }}
+    steps:
+      - name: Identify production reviewer
+        id: review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          approver=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -er 'first(.[] | select(.state == "approved" and any(.environments[]; .name == "production")) | .user.login)')
+          echo "approver=$approver" >> "$GITHUB_OUTPUT"
+
   approve:
+    needs: manual-review
+    if: >-
+      !cancelled() && (needs.manual-review.result == 'success' ||
+      (needs.manual-review.result == 'skipped' && github.event_name == 'issue_comment' &&
+       inputs.comment_reviewed && github.run_attempt == '1'))
     runs-on: self-hosted
-    timeout-minutes: 1440  # 24 hours for manual approval wait
-    environment: production  # Requires manual approval configured in repo settings
+    timeout-minutes: 10
+    env:
+      APPROVER: ${{ needs.manual-review.outputs.approver || github.event.comment.user.login }}
+    outputs:
+      approver: ${{ steps.record.outputs.approver }}
     steps:
       - name: Record approval
+        id: record
         run: |
-          echo "✅ Submission ${{ inputs.submission_id }} approved by ${{ github.actor }}"
-          echo "URL: ${{ inputs.github_url }}"
+          echo "✅ Submission $SUBMISSION_ID approved by $APPROVER"
+          echo "approver=$APPROVER" >> "$GITHUB_OUTPUT"
 
       - name: Notify skillstore - Approved
         env:
@@ -76,8 +114,8 @@ jobs:
           SKILLSTORE_CALLBACK_TOKEN: ${{ secrets.SKILLSTORE_CALLBACK_TOKEN }}
         run: |
           PAYLOAD=$(jq -n \
-            --arg submission_id "${{ inputs.submission_id }}" \
-            --arg approved_by "${{ github.actor }}" \
+            --arg submission_id "$SUBMISSION_ID" \
+            --arg approved_by "$APPROVER" \
             --arg workflow_run_id "${{ github.run_id }}" \
             --arg workflow_run_url "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
             --arg review_issue_url "$REVIEW_ISSUE_URL" \
@@ -105,15 +143,16 @@ jobs:
   # ============================================================
   process-skills:
     needs: approve
+    if: "!cancelled() && needs.approve.result == 'success'"
     uses: ./.github/workflows/reusable-process-skills.yml
     with:
       github_url: ${{ inputs.github_url }}
       submission_id: ${{ inputs.submission_id }}
       model: ${{ inputs.model }}
-      cli_version: ${{ inputs.cli_version }}
-      max_parallel: ${{ inputs.max_parallel }}
+      cli_version: ${{ inputs.cli_version || '2.18.3' }}
+      max_parallel: ${{ inputs.max_parallel || '6' }}
       is_manual_approval: true
-      approved_by: ${{ github.actor }}
+      approved_by: ${{ needs.approve.outputs.approver }}
     secrets:
       APP_ID: ${{ secrets.APP_ID }}
       APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
@@ -130,7 +169,9 @@ jobs:
   # ============================================================
   notify:
     needs: [approve, process-skills]
-    if: always()
+    env:
+      APPROVER: ${{ needs.approve.outputs.approver }}
+    if: always() && needs.approve.result == 'success'
     runs-on: self-hosted
     timeout-minutes: 10
     steps:
@@ -151,7 +192,7 @@ jobs:
               "event": "pr_created",
               "pr_url": "'"$PR_URL"'",
               "processed_count": '"$PROCESSED_COUNT"',
-              "approved_by": "'"${{ github.actor }}"'",
+              "approved_by": "'"$APPROVER"'",
               "workflow_run_id": ${{ github.run_id }},
               "workflow_run_url": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
             }' || echo "::warning::Failed to notify skillstore"
@@ -171,7 +212,7 @@ jobs:
               "event": "completed",
               "reason_code": "'"$REASON_CODE"'",
               "processed_count": 0,
-              "approved_by": "'"${{ github.actor }}"'",
+              "approved_by": "'"$APPROVER"'",
               "workflow_run_id": ${{ github.run_id }},
               "workflow_run_url": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
             }' || echo "::warning::Failed to notify skillstore"
@@ -191,7 +232,7 @@ jobs:
             --arg submission_id "${{ env.SUBMISSION_ID }}" \
             --arg reason_code "$REASON_CODE" \
             --arg reason "$REASON" \
-            --arg approved_by "${{ github.actor }}" \
+            --arg approved_by "$APPROVER" \
             --arg workflow_run_id "${{ github.run_id }}" \
             --arg workflow_run_url "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
             '{
@@ -260,7 +301,7 @@ jobs:
 
           **Source**: ${{ env.GITHUB_URL }}
           **Submission ID**: \`${{ env.SUBMISSION_ID }}\`
-          **Approved by**: @${{ github.actor }}
+          **Approved by**: @$APPROVER
 
           | Metric | Value |
           |--------|-------|
