@@ -334,6 +334,12 @@ test('all submission audit entrypoints pass the existing HELM credential through
   assert.match(helmContract, /^\s*HELM_API_KEY:\n\s+required: true$/);
 });
 
+test('issue-comment approval does not add a second GitHub Environment approval gate', () => {
+  assert.doesNotMatch(approvalCaller, /^\s*environment:\s*production\b/m);
+  assert.match(approvalCaller, /authorized `\/approve`/);
+  assert.match(approvalCaller, /workflow_dispatch entry point is retained for manual recovery/);
+});
+
 test('HELM credential is injected only into the Process shard step environment', () => {
   const processShard = extractNamedBlock(reusable, '- name: Process shard ${{ matrix.shard }}');
   const processEnvironment = extractNamedBlock(processShard, 'env:');
