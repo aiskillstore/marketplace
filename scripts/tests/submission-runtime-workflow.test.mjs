@@ -334,7 +334,7 @@ test('all submission audit entrypoints pass the existing HELM credential through
   assert.match(helmContract, /^\s*HELM_API_KEY:\n\s+required: true$/);
 });
 
-test('only the first authorized issue review can replace native production review', () => {
+test('only the first authorized issue review can replace native production review', (t) => {
   const issue = readFileSync('.github/workflows/issue-approval.yml', 'utf8');
   const check = extractNamedBlock(issue, 'check-approval:');
   assert.match(check, /github\.event\.comment\.body == '\/approve'/);
@@ -353,6 +353,9 @@ test('only the first authorized issue review can replace native production revie
   assert.match(approvalCaller, /approved_by: \$\{\{ needs.approve.outputs.approver/);
 
   const script = extractRunBlock(issue, 'Check current production reviewer');
+  const root = mkdtempSync(join(tmpdir(), 'production-review-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const output = join(root, 'github_output');
   const reviewer = { type: 'required_reviewers', prevent_self_review: false,
     reviewers: [{ type: 'User', reviewer: { id: 42 } }] };
   for (const [id, rules, branches, eligible] of [
@@ -364,10 +367,11 @@ test('only the first authorized issue review can replace native production revie
     [42, [reviewer], { protected_branches: true }, false],
   ]) {
     const policy = JSON.stringify({ deployment_branch_policy: branches, protection_rules: rules });
-    const result = run('bash', ['-c', 'gh() { echo "$POLICY"; }\n' + script], {
-      env: { ...process.env, COMMENTER_ID: String(id), POLICY: policy, GITHUB_OUTPUT: '/dev/stdout' },
+    writeFileSync(output, '');
+    run('bash', ['-c', 'gh() { echo "$POLICY"; }\n' + script], {
+      env: { ...process.env, COMMENTER_ID: String(id), POLICY: policy, GITHUB_OUTPUT: output },
     });
-    assert.equal(result.stdout.trim(), eligible ? 'eligible=true' : '');
+    assert.equal(readFileSync(output, 'utf8').trim(), eligible ? 'eligible=true' : '');
   }
 });
 
