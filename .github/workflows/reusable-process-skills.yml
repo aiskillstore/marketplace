@@ -1189,7 +1189,20 @@ jobs:
           echo "🔑 Configuring git authentication..."
           git remote set-url origin "https://x-access-token:${APP_TOKEN}@github.com/${REPOSITORY}.git"
 
-          git push origin --delete "$BRANCH_NAME" 2>/dev/null || true
+          EXISTING_BRANCH=$(git ls-remote --heads origin "refs/heads/$BRANCH_NAME")
+          if [ -n "$EXISTING_BRANCH" ]; then
+            PREVIOUS_HEAD=${EXISTING_BRANCH%%$'\t'*}
+            gh api --method GET "repos/$REPOSITORY/pulls" \
+              -f head="${REPOSITORY%%/*}:$BRANCH_NAME" -f base=main -f state=all \
+              | jq -e --arg sha "$PREVIOUS_HEAD" --arg repo "$REPOSITORY" '
+                length == 1 and (.[0] | .merged_at != null and .head.sha == $sha
+                  and .head.repo.full_name == $repo and .user.id == 254047988
+                  and .user.login == "ai-skill-store[bot]")' >/dev/null || {
+                echo "::error::Existing submission branch requires inspection"
+                exit 1
+              }
+            BRANCH_NAME="$BRANCH_NAME-review-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}"
+          fi
 
           git checkout -b "$BRANCH_NAME"
           git add -f -- "${SUBMISSION_PATHS[@]}"
