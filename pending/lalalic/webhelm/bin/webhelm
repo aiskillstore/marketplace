@@ -1,0 +1,40 @@
+#!/bin/sh
+# Stable Node.js Skill entry point. Never resolve the Rust latest channel.
+set -eu
+SOURCE=$0
+while [ -L "$SOURCE" ]; do
+  PARENT=$(CDPATH= cd -- "$(dirname -- "$SOURCE")" && pwd -P)
+  TARGET=$(readlink "$SOURCE")
+  case "$TARGET" in /*) SOURCE="$TARGET" ;; *) SOURCE="$PARENT/$TARGET" ;; esac
+done
+SKILL_DIR=$(CDPATH= cd -- "$(dirname -- "$SOURCE")/.." && pwd -P)
+export WEBHELM_ADMIN_HELPER="${WEBHELM_ADMIN_HELPER:-$SKILL_DIR/scripts/admin.mjs}"
+# A managed selection is authoritative even when Rust is stopped.
+# Never run a potentially older npm CLI against a selected Rust runtime.
+if [ -e "$HOME/.config/webhelm/engine-selection.json" ] || [ -L "$HOME/.config/webhelm/engine-selection.json" ] || [ -e "$HOME/.config/webhelm/engine-switch.lock" ]; then
+  STABLE="$HOME/.local/share/webhelm/runtime-current/bin/webhelm.mjs"
+  if [ ! -f "$STABLE" ]; then
+    echo "WebHelm managed selection exists but the staged control CLI is missing" >&2
+    exit 1
+  fi
+  WRAPPER="$HOME/.local/share/webhelm/managed-cli"
+  if [ -x "$WRAPPER" ]; then exec "$WRAPPER" "$@"; fi
+  exec node "$STABLE" "$@"
+fi
+# On Neo Master this Skill is symlinked into the WebHelm source checkout.
+# Run that checkout directly; never install npm Runtime copies on Master.
+REPO_DIR=$(CDPATH= cd -- "$SKILL_DIR/../.." && pwd -P)
+if [ -f "$REPO_DIR/package.json" ] && [ -f "$REPO_DIR/runtime/cli.mjs" ] && [ -f "$REPO_DIR/bin/webhelm.mjs" ]; then
+  if [ "${1:-}" = setup ] && [ "${WEBHELM_SOURCE_MODE:-0}" != 1 ]; then
+    exec node "$SKILL_DIR/scripts/setup.mjs"
+  fi
+  export WEBHELM_SOURCE_MODE=1
+  exec node "$REPO_DIR/bin/webhelm.mjs" "$@"
+fi
+STABLE="$HOME/.local/share/webhelm/runtime-current/bin/webhelm.mjs"
+if [ -f "$STABLE" ]; then
+  exec node "$STABLE" "$@"
+fi
+if [ "${1:-}" = setup ] && [ "$#" = 1 ]; then exec node "$SKILL_DIR/scripts/setup.mjs"; fi
+echo "Node.js Runtime is not installed. Run webhelm setup." >&2
+exit 1
