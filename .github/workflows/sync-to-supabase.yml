@@ -85,6 +85,7 @@ jobs:
           /scripts/unstarted-provider-recovery.mjs
           /scripts/bounded-submission-recovery.mjs
           /scripts/reconcile-submission-sync.mjs
+          /scripts/reviewed-publication-parts.mjs
           /scripts/cache-only-reconciliation.mjs
           /scripts/ancillary-sync-reconciliation.mjs
           /scripts/publication-postpush-recovery.mjs
@@ -147,6 +148,7 @@ jobs:
             scripts/unstarted-provider-recovery.mjs \
             scripts/bounded-submission-recovery.mjs \
             scripts/reconcile-submission-sync.mjs \
+            scripts/reviewed-publication-parts.mjs \
             scripts/cache-only-reconciliation.mjs \
             scripts/ancillary-sync-reconciliation.mjs \
             scripts/publication-postpush-recovery.mjs \
@@ -380,7 +382,7 @@ jobs:
           # One atomic batch push contains one original submission per commit.
           PUSH_MESSAGE=$(git log --format=%B "$PUSH_BEFORE..$PUSH_SHA")
           mapfile -t CORRELATIONS < <(
-            sed -nE 's/^AgentCrew-Publication: (submission-pr-[1-9][0-9]*-[0-9a-f]{40}-[0-9a-f]{40})$/\1/p' <<< "$PUSH_MESSAGE"
+            sed -nE 's/^AgentCrew-Publication: (submission-pr-[1-9][0-9]*-[0-9a-f]{40}-[0-9a-f]{40}(-part-[123])?)$/\1/p' <<< "$PUSH_MESSAGE"
           )
           if [ "${#CORRELATIONS[@]}" -eq 0 ]; then
             exit 0
@@ -394,8 +396,14 @@ jobs:
           echo "correlations=$CORRELATIONS_JSON" >> "$GITHUB_OUTPUT"
           BATCH_DIGEST=$(jq -jr 'sort | join("\n")' <<< "$CORRELATIONS_JSON" | sha256sum | awk '{print $1}')
           for CORRELATION_ID in "${CORRELATIONS[@]}"; do
-          [[ "$CORRELATION_ID" =~ ^submission-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})$ ]]
+          [[ "$CORRELATION_ID" =~ ^submission-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})(-part-([123]))?$ ]]
           MERGE_COMMIT_SHA="${BASH_REMATCH[3]}"
+          PART="${BASH_REMATCH[5]:-}"
+          if [ -n "$PART" ]; then
+            [ "${#CORRELATIONS[@]}" -eq 1 ]
+            node scripts/reviewed-publication-parts.mjs "$PART"
+            echo "reviewed_part=$PART" >> "$GITHUB_OUTPUT"
+          fi
           echo "correlation_id=$CORRELATION_ID" >> "$GITHUB_OUTPUT"
           echo "merge_commit_sha=$MERGE_COMMIT_SHA" >> "$GITHUB_OUTPUT"
           CONTEXT="agentcrew/publication/$(printf '%s' "$CORRELATION_ID" | sha256sum | awk '{print $1}')"
@@ -429,6 +437,13 @@ jobs:
               echo "::error::Correlated publication failed or completion is unknown"
               exit 1
             }
+          if [ -n "$PART" ]; then
+            jq -e '.path == ".github/workflows/publish-approved-batch.yml" and .event == "workflow_dispatch" and .run_attempt == 1' <<< "$PUBLICATION_RUN" >/dev/null
+            STATUSES=$(gh api --paginate "repos/$REPOSITORY/commits/$MERGE_COMMIT_SHA/statuses?per_page=100" | jq -s 'add')
+            jq -e --arg prefix "agentcrew/publication-attempt/$BATCH_DIGEST/" --arg url "$OWNER_URL" --arg desc "Published part commit $PUSH_SHA" '
+              [.[] | select(.context | startswith($prefix))] | (map(.context) | unique | length) == 1 and
+              (.[0] | .state == "success" and .target_url == $url and .description == $desc and .creator.id == 254047988 and .creator.login == "ai-skill-store[bot]")' <<< "$STATUSES" >/dev/null
+          fi
           done
 
       - name: Generate GitHub App Token
@@ -522,6 +537,7 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           SYNC_COMMIT_SHA: ${{ steps.trusted-correlation.outputs.sync_commit_sha }}
           INPUT_SLUGS: ${{ steps.trusted-correlation.outputs.recovery_slugs || inputs.slugs }}
+          REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -629,6 +645,9 @@ jobs:
           fi
           
           TARGET_COUNT=$(printf '%s\n' "$CHANGED" | tr ' ' '\n' | sed '/^$/d' | sort -u | wc -l | tr -d ' ')
+          if [ -n "$REVIEWED_PART" ]; then
+            CHANGED="$CHANGED" node ./scripts/reviewed-publication-parts.mjs verify-targets
+          fi
           echo "target_count=$TARGET_COUNT" >> $GITHUB_OUTPUT
           if [ "$TARGET_COUNT" -le 64 ]; then
             echo "changed_skills=$CHANGED" >> $GITHUB_OUTPUT
@@ -1096,6 +1115,14 @@ jobs:
           echo "skill_count=$SLUG_COUNT" >> "$GITHUB_OUTPUT"
           echo "📦 Saved $SLUG_COUNT slugs to artifact"
 
+      - name: Read back reviewed part from the provider
+        if: steps.publication-correlation.outputs.reviewed_part != ''
+        env:
+          REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: node ./scripts/reviewed-publication-parts.mjs read-provider
+
       - name: Resolve published submissions
         id: published_submissions
         if: inputs.bounded_failed_run == '' && steps.changes.outputs.skip_sync != 'true' && steps.sync.outputs.synced_count != '0' && !startsWith(inputs.correlation_id, 'source-monitor-pr-')
@@ -1105,8 +1132,13 @@ jobs:
           BATCH_RECOVERY: ${{ steps.trusted-correlation.outputs.batch_recovery }}
           BASE_SHA: ${{ steps.last_sync.outputs.base_sha }}
           SYNC_MODE: ${{ steps.changes.outputs.mode }}
+          REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part }}
           CHANGED_SKILLS: ${{ steps.changes.outputs.changed_skills }}
         run: |
+          if [ -n "$REVIEWED_PART" ]; then
+            node ./scripts/reviewed-publication-parts.mjs callbacks
+            exit $?
+          fi
           node <<'NODE'
           const fs = require('fs');
           const { execFileSync } = require('child_process');
@@ -1274,6 +1306,13 @@ jobs:
             jq -e '.success == true' callback-response.json >/dev/null
           done
 
+      - name: Verify complete reviewed submission callback
+        if: steps.publication-correlation.outputs.reviewed_part == '3'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: node ./scripts/reviewed-publication-parts.mjs read-submission
+
       - name: Record durable publication provider result
         if: always() && github.event_name == 'push'
         env:
@@ -1290,7 +1329,7 @@ jobs:
           fi
           mapfile -t CORRELATIONS < <(jq -r '.[]' <<< "$CORRELATION_IDS")
           for CORRELATION_ID in "${CORRELATIONS[@]}"; do
-          [[ "$CORRELATION_ID" =~ ^submission-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})$ ]]
+            [[ "$CORRELATION_ID" =~ ^submission-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})(-part-[123])?$ ]]
           MERGE_COMMIT_SHA="${BASH_REMATCH[3]}"
           CONTEXT="agentcrew/publication/$(printf '%s' "$CORRELATION_ID" | sha256sum | awk '{print $1}')"
           STATUSES=$(gh api --paginate "repos/$REPOSITORY/commits/$MERGE_COMMIT_SHA/statuses?per_page=100" | jq -s 'add')
