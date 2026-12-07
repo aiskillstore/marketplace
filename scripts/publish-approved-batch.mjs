@@ -7,7 +7,7 @@ import { resolveApprovedSubmission, PublicationValidationError } from './resolve
 import { recoveredPushSync } from './recovered-push-sync.mjs';
 import { reconcilePrepushReservations, readPublicationJobLog } from './publication-prepush-recovery.mjs';
 import { assertPublicationInScope } from './publication-scope.mjs';
-import { approval, partIdentity, reviewedPartition, verifyPartTrees, verifyPartPush, verifyCompletedPart } from './reviewed-publication-parts.mjs';
+import { reviewedApproval, partNumbers, partIdentity, reviewedPartition, verifyPartTrees, verifyPartPush, verifyCompletedPart } from './reviewed-publication-parts.mjs';
 import { artifactSlugs } from './reconcile-submission-sync.mjs';
 
 export { batchIdentity } from './continue-merged-publications.mjs';
@@ -69,7 +69,8 @@ async function callback(row) {
 export async function main() {
   const numbers = String(process.env.PR_NUMBERS || '').split(',').map(x => x.trim());
   const part = process.env.REVIEWED_PART || '';
-  if (part && (numbers.join(',') !== String(approval.number) || process.env.GITHUB_RUN_ATTEMPT !== '1')) throw new Error('Reviewed parts require the exact PR and a fresh run');
+  const approval = part && numbers.length === 1 && reviewedApproval(numbers[0]);
+  if (part && (!approval || process.env.GITHUB_RUN_ATTEMPT !== '1')) throw new Error('Reviewed parts require the exact PR and a fresh run');
   if (!numbers.length || numbers.length > 25 || new Set(numbers).size !== numbers.length || numbers.some(n => !/^[1-9]\d*$/.test(n))) throw new Error('Expected 1..25 unique PR numbers');
   if (process.env.GITHUB_REF !== 'refs/heads/main' || process.env.GITHUB_REPOSITORY !== repository) throw new Error('Batch publication requires trusted main');
   if (!process.env.SKILLSTORE_API_URL || !process.env.SKILLSTORE_CALLBACK_TOKEN) throw new Error('Missing callback configuration');
@@ -83,7 +84,7 @@ export async function main() {
     return { pr, ...identity, files, roots, submissionId: pr.body?.match(/Submission ID.*`([0-9a-f-]{36})`/)?.[1],
       owner: `https://github.com/${repository}/actions/runs/${process.env.GITHUB_RUN_ID}` };
   });
-  if ((part ? partIdentity(part).digest : batchIdentity(rows.map(r => r.correlation))) !== process.env.BATCH_ID) throw new Error('Batch identity does not bind exact merged PRs and part');
+  if ((part ? partIdentity(approval, part).digest : batchIdentity(rows.map(r => r.correlation))) !== process.env.BATCH_ID) throw new Error('Batch identity does not bind exact merged PRs and part');
   const syncs = api('actions/workflows/sync-to-supabase.yml/runs?per_page=100').workflow_runs;
   if (syncs.some(r => r.status !== 'completed')) throw new Error('Previous provider sync remains active');
   const last = syncs.filter(r => r.event === 'push').sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
@@ -100,15 +101,15 @@ export async function main() {
     const row = rows[0];
     if (row.pr.head.sha !== approval.head || row.pr.merge_commit_sha !== approval.merge || row.pr.base.sha !== approval.base || row.submissionId !== approval.submission) throw new Error('Reviewed approval identity changed');
     git(['merge-base', '--is-ancestor', approval.merge, base]);
-    const plan = reviewedPartition(part, row.files);
-    verifyPartTrees(plan, base);
+    const plan = reviewedPartition(approval, part, row.files);
+    verifyPartTrees(approval, plan, base);
     const statuses = all(`commits/${approval.merge}/statuses?per_page=100`);
-    for (const digest of [row.digest, ...['1', '2', '3'].slice(Number(part) - 1).map(index => partIdentity(index).digest)]) {
+    for (const digest of [row.digest, ...partNumbers(approval).slice(Number(part) - 1).map(index => partIdentity(approval, index).digest)]) {
       if (api(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${digest}/`).length || statuses.some(status => status.context === `agentcrew/publication/${digest}` || status.context === preflightContext(digest) || status.context.startsWith(`agentcrew/publication-attempt/${digest}/`))) throw new Error(`Existing receipt for ${digest}; reconcile before replay`);
     }
-    for (let index = 1; index < Number(part); index++) verifyCompletedPart(String(index), statuses, api, artifactSlugs);
+    for (let index = 1; index < Number(part); index++) verifyCompletedPart(approval, String(index), statuses, api, artifactSlugs);
     row.parentCorrelation = row.correlation;
-    Object.assign(row, partIdentity(part), { roots: plan.selected, files: plan.paths });
+    Object.assign(row, partIdentity(approval, part), { roots: plan.selected, files: plan.paths });
   }
   const paths = rows.flatMap(r => r.roots.flatMap(p => [p, p.replace(/^pending\//, 'skills/')]));
   const rejected = [];
@@ -185,11 +186,11 @@ export async function main() {
         renameSync(skill.pendingDir, skill.targetDir);
       }
       git(['add', '-A', '-f', '--', ...row.plan.skills.flatMap(s => [s.pendingDir, s.targetDir])]);
-      git(['commit', '-m', `Approve reviewed skills for PR #${row.pr.number}${part ? ` (part ${part}/3)` : row.submissionId ? ` [submission: ${row.submissionId}]` : ''}`,
+      git(['commit', '-m', `Approve reviewed skills for PR #${row.pr.number}${part ? ` (part ${part}/${partNumbers(approval).length})` : row.submissionId ? ` [submission: ${row.submissionId}]` : ''}`,
         '-m', `AgentCrew-Publication: ${row.correlation}`]);
     }
     const published = git(['rev-parse', 'HEAD']);
-    if (part) verifyPartPush(part, base, published);
+    if (part) verifyPartPush(approval, part, base, published);
     const providerSyncRequired = git(['diff', '--name-only', base, published, '--', 'skills/']) !== '';
     // No rebase/force: any concurrent main change rejects the whole atomic push.
     if (git(['ls-remote', 'origin', 'refs/heads/main']).split(/\s/)[0] !== base) throw new Error('Main advanced; re-preflight required');
@@ -197,7 +198,7 @@ export async function main() {
     const remote = git(['ls-remote', 'origin', 'refs/heads/main']).split(/\s/)[0];
     if (remote !== published) throw new Error('Publication push outcome requires inspection');
     pushed = true;
-    for (const row of rows) if (!part || part === '3') await callback({ ...row, correlation: row.parentCorrelation ?? row.correlation });
+    for (const row of rows) if (!part || part === partNumbers(approval).at(-1)) await callback({ ...row, correlation: row.parentCorrelation ?? row.correlation });
     for (const row of rows) setStatus(row, row.attemptContext, 'success', part ? `Published part commit ${published}` : 'Exact publication attempt completed');
     // Pending-only deletion cannot trigger the skills/** push workflow. Match
     // the single receiver's terminal no-provider-change result in that case.
