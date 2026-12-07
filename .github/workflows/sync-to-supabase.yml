@@ -397,11 +397,13 @@ jobs:
           BATCH_DIGEST=$(jq -jr 'sort | join("\n")' <<< "$CORRELATIONS_JSON" | sha256sum | awk '{print $1}')
           for CORRELATION_ID in "${CORRELATIONS[@]}"; do
           [[ "$CORRELATION_ID" =~ ^submission-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})(-part-([123]))?$ ]]
+          PR_NUMBER="${BASH_REMATCH[1]}"
           MERGE_COMMIT_SHA="${BASH_REMATCH[3]}"
           PART="${BASH_REMATCH[5]:-}"
           if [ -n "$PART" ]; then
             [ "${#CORRELATIONS[@]}" -eq 1 ]
-            node scripts/reviewed-publication-parts.mjs "$PART"
+            REVIEWED_PR="$PR_NUMBER" node scripts/reviewed-publication-parts.mjs "$PART"
+            echo "reviewed_pr=$PR_NUMBER" >> "$GITHUB_OUTPUT"
             echo "reviewed_part=$PART" >> "$GITHUB_OUTPUT"
           fi
           echo "correlation_id=$CORRELATION_ID" >> "$GITHUB_OUTPUT"
@@ -537,6 +539,7 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           SYNC_COMMIT_SHA: ${{ steps.trusted-correlation.outputs.sync_commit_sha }}
           INPUT_SLUGS: ${{ steps.trusted-correlation.outputs.recovery_slugs || inputs.slugs }}
+          REVIEWED_PR: ${{ steps.publication-correlation.outputs.reviewed_pr }}
           REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -1118,6 +1121,7 @@ jobs:
       - name: Read back reviewed part from the provider
         if: steps.publication-correlation.outputs.reviewed_part != ''
         env:
+          REVIEWED_PR: ${{ steps.publication-correlation.outputs.reviewed_pr }}
           REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
@@ -1132,6 +1136,7 @@ jobs:
           BATCH_RECOVERY: ${{ steps.trusted-correlation.outputs.batch_recovery }}
           BASE_SHA: ${{ steps.last_sync.outputs.base_sha }}
           SYNC_MODE: ${{ steps.changes.outputs.mode }}
+          REVIEWED_PR: ${{ steps.publication-correlation.outputs.reviewed_pr }}
           REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part }}
           CHANGED_SKILLS: ${{ steps.changes.outputs.changed_skills }}
         run: |
@@ -1307,8 +1312,9 @@ jobs:
           done
 
       - name: Verify complete reviewed submission callback
-        if: steps.publication-correlation.outputs.reviewed_part == '3'
+        if: steps.publication-correlation.outputs.reviewed_final == 'true'
         env:
+          REVIEWED_PR: ${{ steps.publication-correlation.outputs.reviewed_pr }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: node ./scripts/reviewed-publication-parts.mjs read-submission

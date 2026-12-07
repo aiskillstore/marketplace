@@ -6,7 +6,7 @@ import { publicationValidatorRevision, assertPublicationReportNotHeld } from './
 import { recoveredPushSync } from './recovered-push-sync.mjs';
 import { publicationInScope } from './publication-scope.mjs';
 import { reconcilePrepushReservations, readPublicationJobLog } from './publication-prepush-recovery.mjs';
-import { approval, completedPartReceipt, partIdentity } from './reviewed-publication-parts.mjs';
+import { reviewedApproval, partNumbers, completedPartReceipt, partIdentity } from './reviewed-publication-parts.mjs';
 
 export const preflightContext = digest => `agentcrew/publication-preflight/${createHash('sha256')
   .update(`${digest}:${publicationValidatorRevision}`).digest('hex')}`;
@@ -195,13 +195,14 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
       if (refs.some(ref => !reconciled.prepushSafeRefs.includes(ref.ref))) {
         return reportContinuation('blocked', `#${pr.number}: oversized submission has an unproved dispatch; reconcile before isolating`, { prNumbers: [pr.number] });
       }
-      if (pr.number === approval.number && pr.merge_commit_sha === approval.merge) {
+      const approval = reviewedApproval(pr.number);
+      if (approval && pr.merge_commit_sha === approval.merge) {
         const read = path => request(`repos/${repo}/${path}`);
-        for (const part of ['1', '2', '3']) {
-          const { digest: partDigest } = partIdentity(part);
+        for (const part of partNumbers(approval)) {
+          const { digest: partDigest } = partIdentity(approval, part);
           const partRefs = read(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${partDigest}/`);
           if (partRefs.length || statuses.some(s => s.context === `agentcrew/publication/${partDigest}` || s.context.startsWith(`agentcrew/publication-attempt/${partDigest}/`))) {
-            try { completedPartReceipt(part, partRefs, statuses, read); }
+            try { completedPartReceipt(approval, part, partRefs, statuses, read); }
             catch (error) { return reportContinuation('blocked', `#${pr.number} part ${part}: ${error.message}; inspect the original action key`, { prNumbers: [pr.number] }); }
           }
         }
