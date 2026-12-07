@@ -4,7 +4,7 @@ description: Use when an agent needs a different source IP, rotating or geo-spec
 license: MIT
 metadata:
   author: x402socks
-  version: 2.0.1
+  version: 2.0.2
   homepage: https://x402socks.com
 ---
 
@@ -32,9 +32,10 @@ target or override a block, rate limit, or access rule.
   agent-usable signer exists) and the manual checkout path
   (https://x402socks.com/buy). Do not buy before the package is chosen.
 - **`<package>` argument:** treat it as selected and do not ask again. With a
-  usable signer, proceed through quote → explicit operator consent → live 402
-  check → payment → local token save. Without one, stop with the manual checkout
-  URL.
+  usable signer and an external single-use approval verifier, proceed through
+  quote → independently verified terms → explicit operator consent → live 402
+  check → payment → local token save. Without either, stop with the manual
+  checkout URL.
 - **Manual token:** the operator completes the transfer and saves the returned
   token locally. Never ask the operator to paste a token into chat, argv, a URL,
   or an agent-visible file.
@@ -76,41 +77,56 @@ checkout instead.
 
 ## Spending rule (hard)
 
-Buying spends real money. Never pay without explicit, session-scoped operator
-authorization for the exact job, package, request URL, signer, payment recipient
-(`payTo`), network, asset, exact atomic amount, entitlements, and payment terms.
-The `payTo` recipient must always be the correct address from the current
-challenge — never a placeholder, a prior value, or an unknown.
+Buying spends real money. Automated payment requires both an operator-maintained
+trusted term source and an external approval verifier.
+
+Never pay without explicit, session-scoped operator authorization for the exact
+job, package, request URL, signer, payment recipient (`payTo`), network, asset,
+exact atomic amount, entitlements, and payment terms. Obtain the expected
+recipient from an operator-maintained allowlist that is independent of the live
+challenge (a protected config/secret-store entry mapping network + asset to
+accepted `payTo` addresses); if no allowlist exists, stop and use manual
+checkout. The `payTo` shown for consent and the `payTo` in the live challenge
+must both be byte-identical to that independently maintained value. Never treat
+a challenge-supplied address as proof of ownership, and never leave the
+recipient unknown.
 
 1. Read the live catalog and quote. Use `time_6h` ($1.00, 6 hours, 1 GB) unless
    the job clearly needs more.
-2. Show the user the job, package ID, request URL, exact `payTo` recipient from
-   the current challenge, network, asset, exact atomic amount (6 decimals;
-   `1000000` = $1.00), entitlements, and the public address of the signing
-   wallet. Never leave the recipient unknown.
-3. Wait for a clear yes. This skill has no approval verifier or claim store; do
-   not describe a hash or local file as cryptographic consent. If your client
-   provides an external approval mechanism, follow it. Require that mechanism to
-   enforce a single-use approval bound to those exact terms; if it cannot, stop.
+2. Show the user the job, package ID, request URL, the expected `payTo` from the
+   operator allowlist, the exact `payTo` in the current challenge, network,
+   asset, exact atomic amount (6 decimals; `1000000` = $1.00), entitlements,
+   and the public address of the signing wallet. Stop unless both recipient
+   values are byte-identical and the network/asset match the allowlist entry.
+3. Automated signing requires an external, operator-controlled approval
+   verifier; chat approval alone is never sufficient. Wait for a clear yes and
+   require that verifier to enforce a single-use approval bound to the exact
+   terms above. If no verifier exists, or the verifier cannot enforce single
+   use, stop and leave payment to the operator via manual checkout. This skill
+   has no verifier or claim store; do not describe a hash or local file as
+   cryptographic consent.
 4. Check for a valid token first where possible. `POST
    https://x402socks.com/api/token/status` and `POST
    https://x402socks.com/api/token/validate` take the token in a JSON body
    (`{"token":"..."}`), not a bearer header. `204` means valid; a recognized
    provider invalidation code means definitively no token. Transport errors,
    unknown codes, and malformed bodies are inconclusive: stop and ask.
-5. Compare every field of the live 402 challenge to the approved terms before
-   signing. Reject it if `payTo` is missing or differs from the approved
-   recipient. Never select the cheapest option from a list; require exactly one
-   acceptable option.
+5. Before signing, compare every field of the live 402 challenge to the
+   independently verified terms: network must be Base (`eip155:8453`), asset
+   must be the pinned Base USDC contract, and `payTo` must match the operator
+   allowlist and the approved recipient byte-for-byte. Reject a missing,
+   different, or unverified `payTo`. Never select the cheapest option; require
+   exactly one acceptable option.
 
 ## x402 purchase flow
 
 1. `POST https://payments.x402socks.com/v1/access/{package_id}` with `{}`.
 2. Expect HTTP `402` and a base64 `PAYMENT-REQUIRED` header. Decode it. Require
    exactly one `accepts[]` option and match `scheme`, `network`, `asset`,
-   `payTo`, `extra.name`, `extra.version`, and `amount` to the approved terms.
-   Also match the request URL, package ID, signer address, and challenge
-   `resource.url` / `resource.description`.
+   `payTo`, `extra.name`, `extra.version`, and `amount` to the independently
+   verified approved terms, including the allowlisted `payTo`. Also match the
+   request URL, package ID, signer address, and challenge `resource.url` /
+   `resource.description`.
 3. If anything differs, is ambiguous, or a new 402 appears after signing, stop
    and ask for fresh consent. Do not re-sign from old consent.
 4. Use the operator's wallet client to create one x402 v2 EIP-3009 authorization
