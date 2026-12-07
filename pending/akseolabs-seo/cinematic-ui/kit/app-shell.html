@@ -1,0 +1,1252 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Relay Operations</title>
+<style>
+  :root { color-scheme: light; }
+  /* Theme overrides share the same ramp as the system-dark setting. */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) { color-scheme: dark; }
+  }
+  :root[data-theme="dark"] { color-scheme: dark; }
+  :root {
+    --canvas: light-dark(oklch(.98164 .00171 247.84), oklch(.14934 .00461 264.47)); /* #0A0B0D */
+    --surface: light-dark(oklch(1 0 0), oklch(.18637 .00876 264.34)); /* #111317 */
+    --elevated: light-dark(oklch(1 0 0), oklch(.22118 .01080 260.68)); /* #181B20 */
+    --hover: light-dark(oklch(.96048 .00455 258.32), oklch(.26805 .01602 264.26)); /* #22262E */
+    --selected: light-dark(oklch(.95099 .00627 255.48), oklch(.29 .024 261));
+    --hairline: light-dark(rgba(0, 0, 0, .08), rgba(255, 255, 255, .07));
+    --shadow: 0 1px 2px light-dark(rgb(0 0 0 / .04), rgb(0 0 0 / .22));
+    --floating-shadow: 0 16px 44px light-dark(rgb(18 28 46 / .15), rgb(0 0 0 / .54)),
+      0 3px 10px light-dark(rgb(18 28 46 / .08), rgb(0 0 0 / .26));
+    --ink: light-dark(#171b24, #ecf0f6);
+    --muted: light-dark(#566070, #a3adbf);
+    --control-edge: light-dark(#8993a0, #788497);
+    --focus: light-dark(#315eb5, #a3beff);
+    --primary-bg: light-dark(#1f2735, #e8edf6);
+    --primary-ink: light-dark(#fff, #151a23);
+    --chart-ink: light-dark(#415e88, #a3bbe9);
+    --chart-fill: light-dark(rgb(84 114 163 / .15), rgb(121 157 220 / .23));
+    --accent: light-dark(#8a460c, #ffc17c);
+    --accent-bg: light-dark(#fff6eb, #2c2118);
+    --accent-edge: light-dark(#f0dbc6, #5b3e28);
+    --ok: light-dark(#14674d, #83d6b6);
+    --warn: light-dark(#795402, #efc774);
+    --fail: light-dark(#a13030, #ffaaa6);
+    --info: light-dark(#355c9c, #a8c4f6);
+    --top-height: 50px;
+    --sidebar-width: 214px;
+    --gutter: 28px;
+    --radius: 10px;
+  }
+
+  /* Primitives and shell */
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; color: var(--ink); background: var(--canvas); font: 13px/1.5 Inter, "Segoe UI", system-ui, sans-serif; }
+  h1, h2, h3, p, figure { margin: 0; }
+  h1 { font-size: 20px; line-height: 26px; font-weight: 600; letter-spacing: -.025em; }
+  h2 { font-size: 14px; font-weight: 650; letter-spacing: -.01em; }
+  a { color: inherit; }
+  input, button, select { font: inherit; color: inherit; }
+  button:not(:disabled), select { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  [data-row]:focus-visible { outline-offset: -2px; }
+  .meta { color: var(--muted); font-size: 12px; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .icon { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .cut { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .btn, select, input[type="search"] {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 30px; min-width: 30px;
+    background: var(--surface); border: 1px solid var(--hairline); border-radius: 6px; padding: 0 9px;
+    text-decoration: none; white-space: nowrap; font-weight: 550;
+  }
+  .btn:hover:not(:disabled), select:hover:not(:disabled) { background: var(--hover); }
+  .btn:disabled, select:disabled, input:disabled { color: var(--muted); cursor: default; }
+  .btn.ghost { background: transparent; border-color: transparent; }
+  .btn.icon-only { width: 30px; padding: 0; }
+  .btn.primary { color: var(--primary-ink); background: var(--primary-bg); border-color: transparent; }
+  .btn.primary:hover:not(:disabled) { color: var(--primary-ink); background: var(--primary-bg); box-shadow: 0 0 0 2px var(--control-edge); }
+  input[type="search"], select { border-color: var(--control-edge); }
+  input[type="checkbox"] { width: 16px; height: 16px; margin: 0; accent-color: var(--primary-bg); }
+  input::placeholder { color: var(--muted); opacity: 1; }
+  kbd, code, pre, .mono { font-family: ui-monospace, Consolas, monospace; }
+  kbd { font-size: 10px; font-weight: 500; padding: 1px 4px; border: 1px solid var(--hairline); border-radius: 4px; background: var(--hover); color: var(--muted); white-space: nowrap; }
+  .app-kbd, .app-keys { display: inline-flex; gap: 2px; }
+  .skip { position: fixed; left: 12px; top: 8px; z-index: 50; transform: translateY(-160%); }
+  .skip:focus { transform: none; }
+  .app { display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); min-height: 100dvh; }
+  .app[data-collapsed] { --sidebar-width: 62px; }
+  .side {
+    position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column;
+    padding: 11px 10px; background: var(--surface); border-right: 1px solid var(--hairline);
+  }
+  .workspace { display: flex; flex-direction: column; gap: 9px; padding: 0 3px; }
+  .brand { display: flex; align-items: center; gap: 9px; padding: 0 2px; min-height: 32px; }
+  .brand-mark { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 8px; color: var(--primary-ink); background: var(--primary-bg); }
+  .brand-mark .icon { width: 19px; height: 19px; }
+  .brand-name { font-size: 15px; letter-spacing: -.03em; line-height: 18px; font-weight: 700; }
+  .brand-caption { display: block; font-size: 10px; line-height: 15px; color: var(--muted); }
+  .workspace-control { position: relative; min-width: 0; }
+  .workspace-switch {
+    width: var(--workspace-width, 100%); min-width: 0; color: var(--workspace-ink, var(--ink));
+    appearance: var(--workspace-appearance, auto); background: var(--canvas); border-color: var(--hairline);
+  }
+  .workspace-switch option { color: var(--ink); }
+  .workspace-control::after {
+    content: attr(data-initial); display: var(--workspace-monogram, none); place-items: center;
+    position: absolute; inset: 0; pointer-events: none; font-weight: 650;
+  }
+  .side-nav { display: grid; gap: 2px; margin-top: 19px; }
+  .nav-label { padding: 0 7px 4px; color: var(--muted); font-size: 11px; font-weight: 600; }
+  .nav-link.btn { justify-content: flex-start; padding-inline: 7px; min-height: 32px; font-weight: 500; }
+  .nav-link[aria-current="page"] { background: var(--hover); font-weight: 650; }
+  .nav-link .app-kbd { margin-left: auto; }
+  .side-foot { display: grid; gap: 6px; margin-top: auto; }
+  .side-foot .btn { justify-content: flex-start; }
+  .side-foot .meta { margin: 0 7px; padding: 11px 0 4px; border-top: 1px solid var(--hairline); }
+  .app[data-collapsed] :is(.brand-copy, .nav-label, .side-text, .side-foot .meta, .side .app-kbd) { display: none; }
+  .app[data-collapsed] .brand, .app[data-collapsed] .side .btn { justify-content: center; }
+  .app[data-collapsed] .workspace { padding: 0; }
+  .app[data-collapsed] .side {
+    --workspace-width: 38px; --workspace-ink: transparent; --workspace-appearance: none; --workspace-monogram: grid;
+  }
+  .top {
+    position: sticky; z-index: 5; top: 0; height: var(--top-height); display: flex; align-items: center; gap: 10px;
+    padding: 0 var(--gutter); background: var(--surface); border-bottom: 1px solid var(--hairline);
+  }
+  .breadcrumb { margin-right: auto; white-space: nowrap; }
+  .breadcrumb > :first-child { color: var(--muted); }
+  .crumb-divider { color: var(--muted); margin: 0 6px; }
+  main { max-width: 1600px; margin-inline: auto; padding: 23px var(--gutter) 32px; }
+  .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-height: 58px; }
+  .page-head p { margin-top: 3px; }
+  .badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border: 1px solid var(--hairline); border-radius: 5px; white-space: nowrap; }
+  [data-region="list-count"] { min-width: 88px; min-height: 24px; justify-content: center; }
+  .segments { display: inline-flex; align-items: center; gap: 2px; padding: 2px; background: var(--canvas); border: 1px solid var(--hairline); border-radius: 7px; }
+  .segments .btn { background: transparent; min-height: 24px; border-color: transparent; padding: 0 6px; font-size: 12px; }
+  .segments .btn[aria-pressed="true"] { background: var(--elevated); border-color: var(--hairline); box-shadow: var(--shadow); }
+  .surface { background: var(--surface); border: 1px solid var(--hairline); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12px; font-weight: 550; }
+  .status-mark { width: 11px; text-align: center; }
+  .status-paid { color: var(--ok); }
+  .status-pending { color: var(--warn); }
+  .status-failed { color: var(--fail); }
+  .status-refunded { color: var(--info); }
+  .status-draft { color: var(--muted); }
+
+  /* Exception-first overview */
+  .overview { display: grid; gap: 14px; }
+  .alert-slot:empty { display: none; }
+  .alert-strip {
+    min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 7px 12px;
+    border: 1px solid var(--accent-edge); border-radius: 8px; background: var(--accent-bg);
+  }
+  .alert-strip > .icon, .alert-strip strong { color: var(--accent); }
+  .alert-strip .btn { margin-left: auto; background: var(--surface); }
+  .alert-strip[aria-busy] { justify-content: space-between; }
+  .telemetry { display: grid; grid-template-columns: minmax(0, 2.45fr) minmax(228px, 1fr); }
+  .chart { height: 352px; padding: 15px 17px 12px; display: grid; grid-template-rows: 50px 1fr 24px; gap: 7px; }
+  .chart-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .chart-stat { display: flex; align-items: baseline; gap: 8px; font-variant-numeric: tabular-nums; }
+  .chart-stat strong { font-size: 25px; line-height: 1.25; font-weight: 650; letter-spacing: -.04em; white-space: nowrap; }
+  .chart-body { display: grid; grid-template-columns: 43px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 20px; min-height: 0; }
+  .chart-body > .state-note { grid-column: 1 / -1; grid-row: 1 / -1; }
+  .axis-y { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; padding: 0 8px 0 0; transform: translateY(-8px); }
+  .axis-x { grid-column: 2; display: flex; justify-content: space-between; padding-top: 4px; }
+  .plot { position: relative; min-width: 0; touch-action: pan-y; cursor: crosshair; }
+  .plot > svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  .gridline { stroke: var(--hairline); }
+  .threshold { stroke: var(--muted); stroke-dasharray: 4 5; opacity: .6; }
+  .trace { stroke: var(--chart-ink); stroke-width: 1.8; fill: none; }
+  .trace-fill { fill: url(#chart-ink-fade); }
+  .anomaly-pin, .crosshair { position: absolute; pointer-events: none; }
+  .anomaly-pin { width: 8px; height: 8px; background: var(--surface); border: 2px solid var(--accent); border-radius: 50%; transform: translate(-50%, -50%); }
+  .crosshair { z-index: 1; inset-block: 0; border-left: 1px dashed var(--muted); }
+  .crosshair::before { content: ""; position: absolute; left: 0; top: var(--point-y); width: 8px; height: 8px; border-radius: 50%; background: var(--chart-ink); border: 1px solid var(--surface); transform: translate(-50%, -50%); }
+  .plot::after { content: ""; position: absolute; left: 0; right: 0; top: var(--point-y, -100%); border-top: 1px dashed var(--muted); opacity: .6; pointer-events: none; }
+  .plot-tooltip {
+    position: absolute; z-index: 2; top: 10px; min-width: 112px; pointer-events: none; padding: 6px 8px; border-radius: 6px;
+    color: var(--ink); background: var(--elevated); border: 1px solid var(--hairline); box-shadow: var(--floating-shadow);
+  }
+  .plot-tooltip span { display: block; }
+  .chart-key { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .chart-key .btn { min-height: 24px; padding: 0 4px; line-height: 1.25; color: var(--accent); }
+  .breakdown { padding: 15px 14px 12px; border-left: 1px solid var(--hairline); }
+  .breakdown h2 + p { margin: 2px 0 10px; }
+  .breakdown-list { display: grid; gap: 3px; }
+  .breakdown-link {
+    display: grid; grid-template-columns: minmax(0, 1fr) 54px 46px; align-items: center; gap: 8px; min-height: 30px;
+    padding: 0 5px; border-radius: 5px; text-decoration: none;
+  }
+  .breakdown-link:hover { background: var(--hover); }
+  .bar-track { display: block; height: 4px; border-radius: 4px; background: var(--hover); }
+  .bar-fill { display: block; height: 100%; border-radius: inherit; background: var(--chart-ink); }
+  .breakdown-total { display: flex; justify-content: space-between; align-items: center; margin-top: 9px; padding: 9px 5px 0; border-top: 1px solid var(--hairline); }
+  .breakdown-note { margin: 11px 5px 0; }
+
+  /* Workspace list and queue */
+  .section-head { min-height: 52px; padding: 8px 14px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .section-head > div { min-width: 0; }
+  .queue-entry { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(94px, .8fr) minmax(74px, .5fr) 66px; align-items: center; gap: 12px; min-height: 44px; padding: 6px 14px; border-top: 1px solid var(--hairline); }
+  .queue-title { min-width: 0; }
+  .queue-title strong, .record-name { font-weight: 650; }
+  .queue-entry > .btn { justify-self: end; }
+  .filter-area { display: grid; gap: 8px; padding: 10px 11px; border-bottom: 1px solid var(--hairline); }
+  .filters, .chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+  .filters input { width: min(100%, 220px); font-weight: 400; }
+  .filter-spacer { flex: 1; }
+  .chips { min-height: 27px; }
+  .chip.btn { color: var(--muted); background: var(--canvas); min-height: 26px; max-width: 100%; }
+  .chip > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+  .records { --row-height: 32px; }
+  .mobile-sort { display: none; }
+  .records[data-density="comfortable"] { --row-height: 40px; }
+  .data-table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+  th, td { height: var(--row-height); padding: 0 9px; text-align: left; border-bottom: 1px solid var(--hairline); }
+  th { position: sticky; top: var(--top-height); z-index: 2; background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 550; }
+  th .btn { color: inherit; min-height: 26px; min-width: 24px; padding: 0 2px; }
+  .check-hit { display: grid; width: 28px; min-height: 28px; place-items: center; cursor: pointer; }
+  th:first-child, td:first-child { padding-left: 8px; padding-right: 0; }
+  tbody tr:last-child td { border-bottom: 0; }
+  .c-check { width: 40px; } .c-id { width: 101px; } .c-region { width: 76px; }
+  .c-status { width: 112px; } .c-amount { width: 120px; } .c-time { width: 83px; } .c-actions { width: 120px; }
+  .record-link { display: inline-flex; align-items: center; min-height: 26px; text-underline-offset: 3px; text-decoration: none; }
+  .record-link:hover { text-decoration: underline; }
+  .record-row { scroll-margin-block: calc(var(--top-height) + 44px) 85px; cursor: pointer; }
+  .record-row:hover, .record-row:focus-within { background: var(--hover); }
+  .record-row[aria-selected="true"] { background: var(--selected); }
+  .row-actions { display: flex; justify-content: flex-end; gap: 4px; }
+  .row-actions .btn { min-height: 26px; }
+  .data-table .row-actions { visibility: hidden; }
+  .data-table tr:hover .row-actions, .data-table tr:focus-within .row-actions, .data-table [aria-selected="true"] .row-actions { visibility: visible; }
+  @media (hover: none) { .data-table .row-actions { visibility: visible; } }
+  .pager { display: flex; justify-content: space-between; align-items: center; padding: 8px 11px; min-height: 48px; border-top: 1px solid var(--hairline); gap: 8px; }
+  .cards { display: none; margin: 0; padding: 0; list-style: none; }
+  .bulk-bar {
+    position: fixed; left: 50%; bottom: 17px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 6px;
+    max-width: calc(100% - 20px); padding: 6px; border: 1px solid var(--hairline); border-radius: 9px; background: var(--elevated); box-shadow: var(--floating-shadow);
+  }
+  .bulk-bar [data-count] { margin: 0 5px; white-space: nowrap; }
+  .sk { display: inline-block; width: var(--size, 65%); max-width: 100%; height: 10px; border-radius: 4px; background: var(--hover); vertical-align: middle; }
+  .plot-skeleton { grid-column: 1 / -1; grid-row: 1 / -1; border-radius: 6px; background: var(--canvas); }
+  .state-note { display: grid; align-content: center; justify-items: start; gap: 6px; padding: 18px 14px; min-height: 132px; }
+  .state-note p { color: var(--muted); overflow-wrap: anywhere; }
+  .state-note .row { flex-wrap: wrap; }
+  .state-note code { overflow-wrap: anywhere; }
+  .route-note { padding: 16px 0; }
+
+  /* Inspector, palette and feedback */
+  .inspector {
+    position: fixed; z-index: 8; top: var(--top-height); right: 0; bottom: 0; width: min(424px, 100%);
+    display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto;
+    background: var(--elevated); border-left: 1px solid var(--hairline); box-shadow: var(--floating-shadow);
+  }
+  .inspector-head { display: grid; gap: 3px; padding: 14px 16px 12px; }
+  .inspector-head > .row { justify-content: space-between; }
+  .inspector-head h2 { font-size: 18px; letter-spacing: -.025em; }
+  .inspector-close { flex: none; }
+  .inspector-tabs { display: flex; padding: 0 12px; border-bottom: 1px solid var(--hairline); }
+  .inspector-tabs .btn { min-height: 37px; color: var(--muted); border-radius: 0; border-bottom: 2px solid transparent; }
+  .inspector-tabs [aria-selected="true"] { color: var(--ink); border-bottom-color: var(--chart-ink); }
+  .loading-property { min-height: 40px; border-bottom: 1px solid var(--hairline); display: grid; align-items: center; }
+  .inspector-body { overflow: auto; overscroll-behavior: contain; padding: 10px 16px; }
+  .inspector-foot { min-height: 52px; padding: 8px 16px; border-top: 1px solid var(--hairline); }
+  .inspector-foot > .btn:last-of-type { margin-left: auto; }
+  .kv { margin: 0; }
+  .kv > div { min-height: 40px; display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 6px; align-items: center; border-bottom: 1px solid var(--hairline); }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; overflow-wrap: anywhere; }
+  .timeline { padding: 0 0 0 18px; }
+  .timeline li { padding: 8px 0 8px 5px; border-bottom: 1px solid var(--hairline); }
+  pre.payload { padding: 10px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--canvas); border: 1px solid var(--hairline); border-radius: 6px; }
+  .app-palette, .app-sheet { padding: 0; width: min(532px, calc(100vw - 24px)); color: var(--ink); background: var(--elevated); border: 1px solid var(--hairline); border-radius: 12px; box-shadow: var(--floating-shadow); }
+  .app-palette { margin-top: 12vh; }
+  dialog::backdrop { background: rgb(9 14 24 / .42); }
+  .app-palette input { display: block; width: 100%; min-height: 48px; padding: 0 14px; border: 0; border-bottom: 1px solid var(--hairline); color: inherit; background: transparent; }
+  .app-palette input:focus-visible { outline-offset: -2px; }
+  .app-palette ul { list-style: none; padding: 4px; margin: 0; max-height: 50dvh; overflow: auto; }
+  .app-palette li { min-height: 34px; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+  .app-palette li[aria-selected="true"] { background: var(--selected); }
+  .app-palette-detail { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .app-palette-label { min-width: 0; overflow-wrap: anywhere; }
+  .app-palette footer { min-height: 39px; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 4px 10px; border-top: 1px solid var(--hairline); color: var(--muted); font-size: 12px; }
+  .app-palette-action, .app-sheet button, .app-toast button {
+    min-height: 28px; border: 1px solid var(--hairline); border-radius: 5px; padding: 2px 6px; color: var(--ink); background: var(--surface);
+  }
+  .app-palette-action kbd { margin-left: 4px; }
+  .app-sheet { padding: 14px 16px; }
+  .app-sheet h3 { color: var(--muted); font-size: 12px; margin: 10px 0 4px; }
+  .app-sheet li { padding: 3px 0; }
+  .app-sheet form { margin-top: 10px; }
+  .app-toasts { position: fixed; z-index: 20; right: 14px; bottom: 68px; display: grid; gap: 6px; max-width: min(360px, calc(100vw - 28px)); }
+  .app-toast { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 8px 10px; border: 1px solid var(--hairline); border-radius: 8px; color: var(--ink); background: var(--elevated); box-shadow: var(--floating-shadow); }
+
+  @media (max-width: 1100px) {
+    :root { --sidebar-width: 178px; --gutter: 18px; }
+    .c-actions { width: 108px; }
+    .row-actions .btn { padding-inline: 5px; }
+    .c-amount { width: 95px; }
+    .c-status { width: 96px; }
+  }
+  @media (min-width: 761px) and (max-width: 930px) {
+    .app { --sidebar-width: 62px; }
+    .brand-copy, .nav-label, .side-text, .side-foot .meta, .side .app-kbd, #collapse-sidebar { display: none; }
+    .brand, .side .btn { justify-content: center; }
+    .workspace { padding: 0; }
+    .side { --workspace-width: 38px; --workspace-ink: transparent; --workspace-appearance: none; --workspace-monogram: grid; }
+  }
+  @media (max-width: 760px) {
+    :root { --gutter: 13px; }
+    .app, .app[data-collapsed] { grid-template-columns: minmax(0, 1fr); }
+    .side { position: static; height: auto; padding: 7px var(--gutter); flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; border-right: 0; border-bottom: 1px solid var(--hairline); }
+    .workspace { flex-direction: row; align-items: center; padding: 0; gap: 6px; }
+    .brand { padding: 0; }
+    .side, .app[data-collapsed] .side {
+      --workspace-width: 116px; --workspace-ink: var(--ink); --workspace-appearance: auto; --workspace-monogram: none;
+    }
+    .side-nav { display: flex; margin: 0; }
+    .nav-label, .brand-copy, .side .app-kbd, .side-foot, .command-label, .app-kbd { display: none; }
+    .app[data-collapsed] .nav-link .side-text { display: inline; }
+    .nav-link.btn { padding-inline: 5px; }
+    .nav-link .icon { display: none; }
+    .top { gap: 6px; }
+    .breadcrumb > :first-child, .crumb-divider { display: none; }
+    main { padding-top: 16px; }
+    .alert-strip { gap: 7px; }
+    .alert-strip .alert-detail { display: none; }
+    .telemetry { grid-template-columns: minmax(0, 1fr); }
+    .chart { height: 281px; padding: 12px 11px 8px; }
+    .chart-body { grid-template-columns: 34px minmax(0, 1fr); }
+    .axis-y { padding-right: 5px; }
+    .breakdown { border-left: 0; border-top: 1px solid var(--hairline); padding: 12px; }
+    .queue-entry { grid-template-columns: minmax(0, 1fr) auto 60px; gap: 6px; padding-inline: 9px; }
+    .queue-entry > .queue-region { display: none; }
+    .section-head { padding-inline: 9px; }
+    .filter-spacer { display: none; }
+    .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .filters input { grid-column: 1 / -1; width: 100%; }
+    .filters .segments { justify-self: start; }
+    .filter-area :is(input, select) { min-height: 36px; }
+    .data-table { display: none; }
+    .mobile-sort { display: inline-flex; max-width: 100%; }
+    .card-value { text-align: right; }
+    .cards { display: block; }
+    .card-content { display: grid; grid-template-columns: 28px minmax(0, 1fr) minmax(68px, auto); gap: 4px 7px; align-items: center; min-height: 100px; padding: 8px 9px; border-bottom: 1px solid var(--hairline); }
+    .records[data-density="comfortable"] .card-content { min-height: 112px; }
+    .card-content .check-hit { align-self: start; min-height: 32px; }
+    .card-content .row-actions { grid-column: 3; }
+    .card-content .card-meta { grid-column: 2; }
+    .card-content .num { white-space: nowrap; }
+    .inspector { top: 0; width: 100%; }
+    .inspector-head { padding-top: max(14px, env(safe-area-inset-top)); }
+    .inspector-foot { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+    .bulk-bar .btn, .card-content .btn { min-height: 33px; }
+  }
+  @media (max-width: 355px) {
+    .top .breadcrumb { display: none; }
+    .top .segments { margin-right: auto; }
+    .chart-heading .badge { display: none; }
+    .queue-title .meta { font-size: 11px; }
+    .bulk-bar [data-offscreen] { display: none; }
+  }
+</style>
+</head>
+<body>
+<svg class="sr" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="icon-relay" viewBox="0 0 24 24"><path d="m4 15 5-6 4 4 7-7M17 6h3v3M4 19h16"/></symbol>
+  <symbol id="icon-overview" viewBox="0 0 24 24"><path d="M3 17h18M5 13l4-4 4 3 6-6"/></symbol>
+  <symbol id="icon-items" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M4 10h16m-10 0v9"/></symbol>
+  <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
+  <symbol id="icon-sidebar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M9 5v14"/></symbol>
+  <symbol id="icon-help" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="M7 10h1m3 0h1m3 0h2m-10 4h10"/></symbol>
+  <symbol id="icon-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 5a7 7 0 0 0 0 14Z" fill="currentColor"/></symbol>
+  <symbol id="icon-warning" viewBox="0 0 24 24"><path d="M10.5 4.5 3.3 17.4a1.3 1.3 0 0 0 1.1 2h15.2a1.3 1.3 0 0 0 1.1-2L13.5 4.5a1.7 1.7 0 0 0-3 0zM12 9v4m0 3h.01"/></symbol>
+  <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+</svg>
+<a class="btn skip" href="#view">Skip to content</a>
+<div class="app">
+  <aside class="side" data-region="nav">
+    <div class="workspace">
+      <div class="brand">
+        <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#icon-relay"></use></svg></span>
+        <div class="brand-copy"><div class="brand-name">Relay</div><span class="brand-caption">Payment Operations</span></div>
+      </div>
+      <div class="workspace-control" data-initial="P">
+        <select class="workspace-switch" id="workspace" aria-label="Workspace">
+          <option value="production">Production</option>
+          <option value="sandbox">Sandbox</option>
+        </select>
+      </div>
+    </div>
+    <nav class="side-nav" aria-label="Main navigation">
+      <span class="nav-label">Workspace</span>
+      <a class="btn ghost nav-link" href="#/" data-nav="/" data-key="g o" aria-label="Overview" title="Overview"><svg class="icon" aria-hidden="true"><use href="#icon-overview"></use></svg><span class="side-text">Overview</span></a>
+      <a class="btn ghost nav-link" href="#/items" data-nav="/items" data-key="g i" aria-label="Items" title="Items"><svg class="icon" aria-hidden="true"><use href="#icon-items"></use></svg><span class="side-text">Items</span></a>
+    </nav>
+    <div class="side-foot">
+      <button class="btn ghost" id="shortcut-sheet" type="button" data-key="?" aria-label="Keyboard shortcuts" title="Keyboard shortcuts"><svg class="icon" aria-hidden="true"><use href="#icon-help"></use></svg><span class="side-text">Shortcuts</span></button>
+      <button class="btn ghost" id="collapse-sidebar" type="button" aria-label="Collapse sidebar" aria-expanded="true" title="Collapse sidebar"><svg class="icon" aria-hidden="true"><use href="#icon-sidebar"></use></svg><span class="side-text">Collapse</span></button>
+      <span class="meta">Relay starter · demo data</span>
+    </div>
+  </aside>
+  <div>
+    <header class="top" data-region="header">
+      <div class="breadcrumb row"><span id="workspace-label">Production</span><span class="crumb-divider" aria-hidden="true">/</span><strong id="current-view">Overview</strong></div>
+      <div id="time-range" class="segments" role="group" aria-label="Telemetry time range">
+        <button class="btn" type="button" data-range="1h" aria-pressed="false">1h</button>
+        <button class="btn" type="button" data-range="6h" aria-pressed="true">6h</button>
+        <button class="btn" type="button" data-range="24h" aria-pressed="false">24h</button>
+      </div>
+      <button class="btn ghost" id="open-palette" type="button" data-key="mod+k" aria-label="Search records and commands" title="Search records and commands"><svg class="icon" aria-hidden="true"><use href="#icon-search"></use></svg><span class="command-label">Find</span></button>
+      <button class="btn ghost icon-only" id="theme-toggle" type="button" aria-pressed="false" aria-label="Dark theme" title="Toggle dark theme"><svg class="icon" aria-hidden="true"><use href="#icon-theme"></use></svg></button>
+      <button class="btn primary" id="primary-action" type="button">Review queue</button>
+    </header>
+    <main id="view" data-region="main" data-region-grow tabindex="-1"></main>
+  </div>
+</div>
+<script type="module">
+  import { createApp, drawer, esc, kbdHints, keys, listNav, palette, toast } from './app.js';
+  import { edge, lognormal, money, num, people, rng, series } from './fixtures.js';
+
+  // Demo model. Workspace status edits are local to this tab, not sent to a service.
+  const STATUSES = { paid: ['●', 'Paid'], pending: ['◐', 'Pending'], failed: ['×', 'Failed'], refunded: ['↩', 'Refunded'], draft: ['○', 'Draft'] };
+  const STATUS_LABELS = Object.fromEntries(Object.entries(STATUSES).map(([key, [, label]]) => [key, label]));
+  const REGIONS = { FRA: 'Frankfurt', IAD: 'Virginia', SIN: 'Singapore', SFO: 'San Francisco' };
+  const WORKSPACES = { production: 'Production', sandbox: 'Sandbox' };
+  const PAGE_SIZE = 18;
+  const RANGE_HOURS = { '1h': 1, '6h': 6, '24h': 24 };
+  const TARGET = 450;
+  const STEP = 5 * 60_000;
+  const PLOT_WIDTH = 1000;
+  const PLOT_HEIGHT = 200;
+  const UTC = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+  const DATE_TIME = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' });
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => root ? [...root.querySelectorAll(selector)] : [];
+  const isKnown = (map, key) => Object.hasOwn(map, key);
+  const workspaceOf = ({ query }) => isKnown(WORKSPACES, query.workspace) ? query.workspace : 'production';
+  const rangeOf = ({ query }) => isKnown(RANGE_HOURS, query.range) ? query.range : '6h';
+  const clock = (ctx) => Math.floor(+ctx.now / STEP) * STEP;
+  const payState = (record) => record.status === 'failed' || record.status === 'pending';
+  const recordPath = (id) => '/items/' + encodeURIComponent(id);
+  const href = (path, query = {}) => {
+    const params = new URLSearchParams(Object.entries(query).filter(([, value]) => value != null && value !== ''));
+    return '#' + path + (params.size ? '?' + params : '');
+  };
+  const liveQuery = (ctx, patch = {}) => ({ ...ctx.query, ...patch });
+  const workspaceQuery = () => ({ workspace: app.route.query.workspace });
+
+  const dataSets = new Map();
+  function makeRecords(seed, huge) {
+    const random = rng(seed);
+    const count = huge ? 10_000 : 96;
+    const names = people(random, count, { locales: ['en', 'en', 'en', 'de', 'zh-Hant', 'ja', 'es'] });
+    const records = names.map(({ name, email }, i) => ({
+      id: String(i + 1), ref: 'INV-' + (10000 + i), customer: name, email,
+      region: random.weighted([['FRA', 42], ['IAD', 34], ['SIN', 15], ['SFO', 9]]),
+      status: random.weighted([['paid', 68], ['pending', 13], ['failed', 6], ['refunded', 8], ['draft', 5]]),
+      amount: Math.round(lognormal(random, huge ? 4_000 : 120, 1.02) * 100) / 100,
+      age: i < 2 ? (i ? 36 : 4) * STEP : (i + random.int(1, 20)) * STEP,
+      events: [],
+    }));
+    // Chart marks resolve to actual records with the same UTC timestamps.
+    records[0] = { ...records[0], region: 'FRA', status: 'failed' };
+    records[1] = { ...records[1], region: 'IAD', status: 'failed' };
+    return huge ? edge(records, random, { fields: ['customer', 'amount'], long: .10, huge: .07, negative: .06 }) : records;
+  }
+  function recordsFor(ctx) {
+    const key = workspaceOf(ctx) + ':' + ctx.seed + ':' + (ctx.state === 'huge');
+    if (!dataSets.has(key)) {
+      const seed = ctx.seed * 101 + (workspaceOf(ctx) === 'sandbox' ? 701 : 13);
+      dataSets.set(key, makeRecords(seed, ctx.state === 'huge'));
+    }
+    return dataSets.get(key);
+  }
+  const createdAt = (ctx, record) => clock(ctx) - record.age;
+
+  function telemetry(ctx, records) {
+    const points = series(rng(ctx.seed * 13 + (workspaceOf(ctx) === 'sandbox' ? 71 : 5)), {
+      points: 289, start: clock(ctx) - 288 * STEP, step: STEP, base: 225, noise: .12,
+      season: { period: 19, amp: .23 }, events: [{ at: 252, kind: 'spike', size: 1.45 }, { at: 284, kind: 'spike', size: 1.95 }],
+    });
+    const samples = points.slice(-(RANGE_HOURS[rangeOf(ctx)] * 12 + 1)).map(({ t, v }) => ({
+      time: t, ms: Math.round(v), anomaly: records.slice(0, 2).find((record) => createdAt(ctx, record) === +t),
+    }));
+    return { samples, ceiling: Math.max(600, Math.ceil(Math.max(...samples.map(({ ms }) => ms)) / 150) * 150) };
+  }
+  function filtersFor(ctx) {
+    const { q, status, region } = ctx.query;
+    return {
+      q: q?.trim() || (ctx.state === 'filtered' ? 'no-match-4471' : ''),
+      status: isKnown(STATUSES, status) ? status : '',
+      region: isKnown(REGIONS, region) ? region : '',
+    };
+  }
+  const searchText = (record) => [record.ref, record.customer, record.email, record.region, REGIONS[record.region]].join(' ').toLowerCase();
+  const matchesTerms = (record, terms) => {
+    const text = searchText(record);
+    return terms.every((term) => text.includes(term));
+  };
+  const selectionOf = ({ query }) => (query.sel || '').split(',').filter(Boolean);
+  const SORT = {
+    ref: (record) => Number(record.id), customer: (record) => record.customer ?? '',
+    region: (record) => record.region, status: (record) => record.status,
+    amount: (record) => record.amount, time: (record) => -record.age,
+  };
+  function sortFor(ctx) {
+    const raw = ctx.query.sort || '-time';
+    return isKnown(SORT, raw.replace(/^-/, '')) ? raw : '-time';
+  }
+  function compare(a, b) {
+    if (a == null) return b == null ? 0 : 1;
+    if (b == null) return -1;
+    return typeof a === 'string' ? a.localeCompare(b) : a - b;
+  }
+  function listModel(ctx) {
+    const records = recordsFor(ctx);
+    const filters = filtersFor(ctx), terms = filters.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const sort = sortFor(ctx), descending = sort.startsWith('-'), value = SORT[sort.replace(/^-/, '')];
+    const filtered = records.filter((record) => (!filters.region || filters.region === record.region)
+      && (!filters.status || filters.status === record.status) && matchesTerms(record, terms));
+    filtered.sort((a, b) => compare(value(a), value(b)) * (descending ? -1 : 1));
+    const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    const requested = Math.trunc(Number(ctx.query.page)) || 1;
+    const page = Math.min(pages, Math.max(1, requested));
+    const from = (page - 1) * PAGE_SIZE;
+    return { records, filters, page, pages, from, total: filtered.length, shown: filtered.slice(from, from + PAGE_SIZE) };
+  }
+
+  // Markup primitives and the explicit screening states.
+  const icon = (name) => '<svg class="icon" aria-hidden="true"><use href="#icon-' + name + '"></use></svg>';
+  const button = (label, attrs = '', kind = '') => '<button class="btn ' + kind + '" type="button" ' + attrs + '>' + label + '</button>';
+  const link = (label, path, query, attrs = '', kind = '') => '<a class="btn ' + kind + '" href="' + esc(href(path, query)) + '" ' + attrs + '>' + label + '</a>';
+  const skeleton = (size = '68%') => '<span class="sk" style="--size:' + size + '" aria-hidden="true"></span>';
+  const cut = (value, other = '') => '<span class="cut ' + other + '" title="' + esc(value ?? '—') + '" dir="auto">' + esc(value ?? '—') + '</span>';
+  function statusBadge(status) {
+    const [mark, label] = STATUSES[status];
+    return '<span class="status status-' + status + '"><span class="status-mark" aria-hidden="true">' + mark + '</span>' + label + '</span>';
+  }
+  function optionList(map, current, label) {
+    const all = label ? '<option value="">' + label + '</option>' : '';
+    return all + Object.entries(map).map(([value, text]) => '<option value="' + value + '"' + (current === value ? ' selected' : '') + '>' + text + '</option>').join('');
+  }
+  function pageHead(title, caption, badge = '') {
+    return '<div class="page-head" data-region="page-head"><div><h1>' + title + '</h1><p class="meta">' + caption + '</p></div>' + badge + '</div>';
+  }
+  function stateNote(title, copy, action = '', { alert = false } = {}) {
+    return '<div class="state-note" role="' + (alert ? 'alert' : 'status') + '"><h2>' + title + '</h2><p>' + copy + '</p>' + (action ? '<div class="row">' + action + '</div>' : '') + '</div>';
+  }
+  function errorNote(ctx, scope) {
+    const random = rng(ctx.seed + 99);
+    const request = 'req_' + Array.from({ length: 8 }, () => random.int(0, 15).toString(16)).join('');
+    return stateNote('Couldn’t load ' + scope, 'The request timed out. Try again or share this request ID with support.',
+      '<code>' + request + '</code>' + button('Copy ID', 'data-copy="' + request + '"') + button('Retry', 'data-action="retry"'), { alert: true });
+  }
+  function unavailable(ctx, scope) {
+    const { state } = ctx;
+    if (state === 'error') return errorNote(ctx, scope);
+    if (state === 'denied') return stateNote('Access to ' + scope + ' is restricted', 'Ask your workspace administrator for the Payments Analyst role.');
+    if (state === 'empty') return stateNote('No payment data yet', 'Connect a payment source to see ' + scope + '.', button('Connect source', 'data-action="connect"'));
+    if (state === 'done') return stateNote('Queue is clear', 'All payment exceptions have been reviewed.');
+    return '';
+  }
+  const blocked = ({ state }) => ['empty', 'done', 'error', 'denied'].includes(state);
+  const stateMarker = (ctx) => 'data-screening-state="' + ctx.state + '"';
+  const recordLink = (record, ctx, label = 'Inspect', attrs = '') => link(label, recordPath(record.id), ctx.query, 'data-open="' + record.id + '" ' + attrs);
+
+  // Overview: the trace and breakdown explain the exception queue.
+  function alertStrip(ctx, records) {
+    if (ctx.state === 'loading') return `<div class="alert-strip" aria-busy="true">${skeleton('48%')}${skeleton('72px')}</div>`;
+    const failed = records.filter((record) => record.status === 'failed').length;
+    if (!failed || ctx.state === 'filtered') return '';
+    return `<div class="alert-strip">${icon('warning')}
+      <div><strong>${num(failed)} failed ${failed === 1 ? 'payment' : 'payments'}</strong>
+      <span class="meta alert-detail"> · Review failures before retrying</span></div>
+      ${link('See failures', '/items', liveQuery(ctx, { status: 'failed', page: '', q: '', region: '' }))}
+    </div>`;
+  }
+  const xAt = (index, count) => (index / (count - 1)) * PLOT_WIDTH;
+  const yAt = (ms, ceiling) => (1 - ms / ceiling) * PLOT_HEIGHT;
+  function chartPlot({ samples, ceiling }) {
+    const path = samples.map(({ ms }, i) => `${i ? 'L' : 'M'}${xAt(i, samples.length).toFixed(1)} ${yAt(ms, ceiling).toFixed(1)}`).join(' ');
+    const parts = [1, .75, .5, .25, 0];
+    const lines = parts.map((part) => `<line class="gridline" x1="0" x2="${PLOT_WIDTH}" y1="${yAt(part * ceiling, ceiling)}" y2="${yAt(part * ceiling, ceiling)}" vector-effect="non-scaling-stroke"/>`).join('');
+    const markers = samples.flatMap(({ anomaly, ms }, i) => anomaly
+      ? [`<span class="anomaly-pin" aria-hidden="true" style="left:${100 * xAt(i, samples.length) / PLOT_WIDTH}%;top:${100 * yAt(ms, ceiling) / PLOT_HEIGHT}%"></span>`] : []).join('');
+    return `<div class="axis-y meta num" aria-hidden="true">${parts.map((part) => '<span>' + Math.round(part * ceiling) + '</span>').join('')}</div>
+      <div class="plot" role="group" tabindex="0" data-plot aria-label="Payment latency samples. Use arrow keys to read samples and Enter to inspect a marked anomaly.">
+        <svg viewBox="0 0 ${PLOT_WIDTH} ${PLOT_HEIGHT}" preserveAspectRatio="none" aria-hidden="true">
+          <defs><linearGradient id="chart-ink-fade" x2="0" y2="1"><stop stop-color="var(--chart-fill)"/><stop offset="1" stop-color="var(--surface)" stop-opacity="0"/></linearGradient></defs>
+          ${lines}<line class="threshold" x1="0" x2="${PLOT_WIDTH}" y1="${yAt(TARGET, ceiling)}" y2="${yAt(TARGET, ceiling)}" vector-effect="non-scaling-stroke"/>
+          <path class="trace-fill" d="${path} L${PLOT_WIDTH} ${PLOT_HEIGHT} H0 Z"/>
+          <path class="trace" d="${path}" vector-effect="non-scaling-stroke"/>
+        </svg>
+        ${markers}<span class="crosshair" hidden></span>
+        <div class="plot-tooltip" aria-hidden="true" hidden><span class="meta" data-tick></span><strong data-value></strong><span class="meta" data-anomaly></span></div>
+        <span class="sr" data-sample aria-live="polite"></span>
+      </div>
+      <div class="axis-x meta num"><span>${UTC.format(samples[0].time)}</span><span>${UTC.format(samples[Math.floor(samples.length / 2)].time)}</span><span>${UTC.format(samples.at(-1).time)} UTC</span></div>`;
+  }
+  function chartPanel(ctx, data) {
+    const loading = ctx.state === 'loading';
+    const latest = data?.samples.at(-1);
+    const mark = data?.samples.findLast(({ anomaly }) => anomaly)?.anomaly;
+    const body = loading ? '<div class="plot-skeleton" aria-hidden="true"></div>' : data ? chartPlot(data) : unavailable(ctx, 'telemetry');
+    return `<section class="chart" data-region="chart"${loading ? ' aria-busy="true"' : ''}>
+      <div class="chart-heading"><div>
+        <h2>Payment latency</h2>
+        <div class="chart-stat"><strong>${loading ? skeleton('76px') : latest ? latest.ms + ' ms' : '—'}</strong><span class="meta">p95 · latest sample</span></div>
+      </div><span class="badge meta">UTC · 5 min samples</span></div>
+      <div class="chart-body">${body}</div>
+      <div class="chart-key meta"><span>Target &lt; ${TARGET} ms</span>${mark ? recordLink(mark, ctx, 'Open latest anomaly', 'data-focus-key="chart-anomaly"') : ''}</div>
+    </section>`;
+  }
+
+  function breakdownPanel(ctx, records) {
+    const counts = Object.keys(STATUSES).map((status) => [status, records.filter((record) => record.status === status).length]);
+    const loading = ctx.state === 'loading';
+    const rows = counts.map(([status, count]) => {
+      const contents = statusBadge(status) + '<span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:'
+        + (records.length ? count / records.length * 100 : 0) + '%"></span></span>'
+        + '<span class="num">' + (loading ? skeleton('27px') : num(count)) + '</span>';
+      if (loading || blocked(ctx)) return '<div class="breakdown-link">' + contents + '</div>';
+      return `<a class="breakdown-link" href="${esc(href('/items', liveQuery(ctx, { status, q: '', page: '' })))}">${contents}</a>`;
+    }).join('');
+    return `<section class="breakdown" data-region="breakdown"${loading ? ' aria-busy="true"' : ''}>
+      <h2>Payment outcomes</h2><p class="meta">Current workspace · all records</p>
+      <div class="breakdown-list">${rows}</div>
+      <div class="breakdown-total"><strong>Total records</strong><strong class="num">${loading ? skeleton('32px') : num(records.length)}</strong></div>
+      <p class="meta breakdown-note">${blocked(ctx) ? 'No payment data is shown in this state.' : 'Select a status to open its records.'}</p>
+    </section>`;
+  }
+  function queuePanel(ctx, records) {
+    const queue = records.filter(payState).sort((a, b) => (a.status === b.status ? a.age - b.age : a.status === 'failed' ? -1 : 1)).slice(0, 7);
+    const loading = ctx.state === 'loading';
+    let contents = unavailable(ctx, 'the review queue');
+    if (loading) {
+      contents = Array.from({ length: 7 }, () => `<div class="queue-entry" aria-hidden="true">${skeleton()}<span class="queue-region">${skeleton('35px')}</span>${skeleton('57px')}${skeleton('40px')}</div>`).join('');
+    } else if (ctx.state === 'filtered') {
+      contents = stateNote('No items match this search', 'Search “' + esc(filtersFor(ctx).q) + '” returned no payment records.', button('Clear filters', 'data-action="clear-filters"'));
+    } else if (!contents) {
+      contents = queue.map((record) => `<div class="queue-entry">
+        <div class="row queue-title"><strong class="mono">${record.ref}</strong>${cut(record.customer, 'meta')}</div>
+        <span class="meta queue-region">${REGIONS[record.region]}</span>${statusBadge(record.status)}${recordLink(record, ctx)}
+      </div>`).join('') || stateNote('Queue is clear', 'No failed or pending payments need review.');
+    }
+    return `<section class="surface queue" data-region="queue" data-region-grow${loading ? ' aria-busy="true"' : ''}>
+      <div class="section-head"><div><h2>Review queue</h2><p class="meta">Failed and pending payments · failures first</p></div>
+      ${blocked(ctx) || loading ? '' : link('All records', '/items', liveQuery(ctx, { status: '', q: '', page: '' }), '', 'ghost')}</div>
+      ${contents}
+    </section>`;
+  }
+  function overview(ctx) {
+    const records = blocked(ctx) || ctx.state === 'loading' ? [] : recordsFor(ctx);
+    const data = records.length ? telemetry(ctx, records) : null;
+    ctx.onMount((root) => data && mountChart($('[data-plot]', root), ctx, data));
+    return pageHead('Payment operations', 'Monitor payment performance and review exceptions.', '<span class="badge meta">Demo data</span>')
+      + `<div class="overview" ${stateMarker(ctx)}>
+        <div class="alert-slot" data-region="exceptions">${alertStrip(ctx, records)}</div>
+        <div class="surface telemetry" data-region="telemetry">${chartPanel(ctx, data)}${breakdownPanel(ctx, records)}</div>
+        ${queuePanel(ctx, records)}
+      </div>`;
+  }
+  function mountChart(plot, ctx, { samples, ceiling }) {
+    const crosshair = $('.crosshair', plot), tooltip = $('.plot-tooltip', plot), reader = $('[data-sample]', plot);
+    const timeLabel = $('[data-tick]', plot), valueLabel = $('[data-value]', plot), anomalyLabel = $('[data-anomaly]', plot);
+    const last = samples.length - 1;
+    let current = last;
+    function show(index, announce = false) {
+      current = Math.min(last, Math.max(0, index));
+      const sample = samples[current], left = 100 * current / last;
+      const y = 100 * yAt(sample.ms, ceiling) / PLOT_HEIGHT + '%';
+      plot.style.setProperty('--point-y', y);
+      crosshair.style.left = left + '%';
+      timeLabel.textContent = UTC.format(sample.time) + ' UTC';
+      valueLabel.textContent = sample.ms + ' ms';
+      anomalyLabel.textContent = sample.anomaly ? sample.anomaly.ref + ' · anomaly' : '';
+      tooltip.hidden = crosshair.hidden = false;
+      tooltip.style.left = Math.max(0, Math.min(plot.clientWidth - tooltip.offsetWidth, plot.clientWidth * left / 100 + 10)) + 'px';
+      if (announce) reader.textContent = [timeLabel.textContent, valueLabel.textContent, anomalyLabel.textContent].filter(Boolean).join(', ');
+    }
+    function hide() {
+      tooltip.hidden = crosshair.hidden = true;
+      plot.style.removeProperty('--point-y');
+    }
+    function pointerIndex(event) {
+      const box = plot.getBoundingClientRect();
+      return Math.round(last * (event.clientX - box.left) / box.width);
+    }
+    plot.addEventListener('pointermove', (event) => show(pointerIndex(event)));
+    plot.addEventListener('pointerleave', () => { if (document.activeElement !== plot) hide(); });
+    plot.addEventListener('focus', () => show(current, true));
+    plot.addEventListener('blur', hide);
+    plot.addEventListener('click', (event) => {
+      const index = pointerIndex(event);
+      // A physical hit area keeps dense sample counts usable without making every data mark a tab stop.
+      const hit = samples.findIndex(({ anomaly }, i) => anomaly && Math.abs(i - index) / last * plot.clientWidth <= 10);
+      show(hit >= 0 ? hit : index, true);
+      if (hit >= 0) openRecord(samples[hit].anomaly.id, ctx.query);
+    });
+    plot.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowLeft') show(current - 1, true);
+      else if (event.key === 'ArrowRight') show(current + 1, true);
+      else if (event.key === 'Home') show(0, true);
+      else if (event.key === 'End') show(last, true);
+      else if (event.key === 'Enter' && samples[current].anomaly) openRecord(samples[current].anomaly.id, ctx.query);
+      else return;
+      event.preventDefault();
+    });
+  }
+
+  // Record list: desktop and phone share the same view model.
+  const COLUMN_LABELS = { ref: 'Reference', customer: 'Customer', region: 'Region', status: 'Status', amount: 'Amount (USD)', time: 'UTC time' };
+  const densityFor = ({ query }) => query.density === 'comfortable' ? 'comfortable' : 'compact';
+  function filterBar(ctx, filters, loading) {
+    const chips = [
+      ['q', filters.q && 'Search: ' + filters.q],
+      ['status', STATUSES[filters.status]?.[1] && 'Status: ' + STATUSES[filters.status][1]],
+      ['region', filters.region && 'Region: ' + REGIONS[filters.region]],
+    ].flatMap(([key, label]) => label ? [button(' <span>' + esc(label) + '</span>' + icon('close'),
+      'data-remove="' + key + '" aria-label="Remove ' + esc(label) + '" title="' + esc(label) + '"', 'chip')] : []);
+    const sortOptions = {
+      '-time': 'Newest first', time: 'Oldest first', amount: 'Lowest amount', '-amount': 'Highest amount',
+      ref: 'Reference A–Z', '-ref': 'Reference Z–A', customer: 'Customer A–Z', '-customer': 'Customer Z–A',
+      region: 'Region A–Z', '-region': 'Region Z–A', status: 'Status A–Z', '-status': 'Status Z–A',
+    };
+    const disabled = loading ? ' disabled' : '';
+    return `<div class="filter-area" data-region="filters">
+      <form class="filters" aria-label="Filter items">
+        <input id="record-search" name="q" type="search" maxlength="120" autocomplete="off" placeholder="Find by ID, name, region" aria-label="Search items" value="${esc(filters.q)}"${disabled}>
+        <select name="status" aria-label="Filter by status"${disabled}>${optionList(STATUS_LABELS, filters.status, 'All statuses')}</select>
+        <select name="region" aria-label="Filter by region"${disabled}>${optionList(REGIONS, filters.region, 'All regions')}</select>
+        <select class="mobile-sort" name="sort" aria-label="Sort items"${disabled}>${optionList(sortOptions, sortFor(ctx))}</select>
+        <span class="filter-spacer"></span>
+        <div class="segments" role="group" aria-label="Row density">
+          ${['compact', 'comfortable'].map((density) => button(density === 'compact' ? 'Compact' : 'Comfortable',
+            'data-density-option="' + density + '" aria-pressed="' + (density === densityFor(ctx)) + '"')).join('')}
+        </div>
+      </form>
+      <div class="chips" aria-label="Active filters">${chips.length ? chips.join('') + button('Clear all', 'data-action="clear-filters"', 'ghost chip') : '<span class="meta">No filters applied</span>'}</div>
+    </div>`;
+  }
+  function sortHeader(key, label, sort, loading) {
+    const order = sort === key ? 'ascending' : sort === '-' + key ? 'descending' : '';
+    const numeric = key === 'amount';
+    const mark = order ? ' <span aria-hidden="true">' + (order === 'ascending' ? '↑' : '↓') + '</span>' : '';
+    return `<th scope="col"${numeric ? ' class="num"' : ''}${order ? ' aria-sort="' + order + '"' : ''}>
+      ${button(label + mark, 'data-sort="' + key + '" data-focus-key="sort-' + key + '"' + (loading ? ' disabled' : ''), 'ghost')}
+    </th>`;
+  }
+  function recordCheck(record, suffix) {
+    return `<label class="check-hit"><input type="checkbox" data-select data-focus-key="select-${record.id}-${suffix}" aria-label="Select ${record.ref}"></label>`;
+  }
+  function recordActions(record, ctx) {
+    return '<div class="row-actions">' + (record.status === 'failed' ? button('Ack', 'data-ack="' + record.id + '" aria-label="Acknowledge ' + record.ref + '" title="Acknowledge ' + record.ref + '"') : '')
+      + recordLink(record, ctx, 'Inspect', 'aria-label="Inspect ' + record.ref + '"') + '</div>';
+  }
+  function tableRow(ctx, record) {
+    const price = money(record.amount);
+    return `<tr data-row data-id="${record.id}" class="record-row">
+      <td>${recordCheck(record, 'table')}</td>
+      <td><a class="record-link mono" href="${esc(href(recordPath(record.id), ctx.query))}" data-open="${record.id}" data-focus-key="record-${record.id}">${record.ref}</a></td>
+      <td>${cut(record.customer, 'record-name')}</td>
+      <td class="meta" title="${REGIONS[record.region]}">${record.region}</td>
+      <td>${statusBadge(record.status)}</td>
+      <td class="num">${cut(price, 'num')}</td>
+      <td class="num meta">${UTC.format(createdAt(ctx, record))}</td>
+      <td>${recordActions(record, ctx)}</td>
+    </tr>`;
+  }
+  function cardRow(ctx, record) {
+    return `<li data-row data-id="${record.id}" class="record-row" role="row"><div class="card-content" role="gridcell">
+      ${recordCheck(record, 'card')}
+      <div class="card-title">
+        <a class="record-link mono" href="${esc(href(recordPath(record.id), ctx.query))}" data-open="${record.id}" data-focus-key="card-${record.id}">${record.ref}</a>
+        ${cut(record.customer, 'record-name')}
+      </div>
+      <div class="card-value"><div class="num">${money(record.amount)}</div>${statusBadge(record.status)}</div>
+      <div class="meta card-meta">${record.region} · <time>${UTC.format(createdAt(ctx, record))} UTC</time></div>
+      ${recordActions(record, ctx)}
+    </div></li>`;
+  }
+  function recordTable(ctx, rows, loading) {
+    const headers = Object.entries(COLUMN_LABELS).map(([key, label]) => sortHeader(key, label, sortFor(ctx), loading)).join('');
+    const colgroup = ['check', 'id', 'customer', 'region', 'status', 'amount', 'time', 'actions'].map((name) => '<col class="c-' + name + '">').join('');
+    const selectAll = loading ? '' : '<label class="check-hit"><input type="checkbox" data-select-all aria-label="Select all visible items"></label>';
+    const content = loading ? Array.from({ length: PAGE_SIZE }, () => '<tr aria-hidden="true"><td></td>' + Array.from({ length: 7 }, () => '<td>' + skeleton() + '</td>').join('') + '</tr>').join('')
+      : rows.map((record) => tableRow(ctx, record)).join('');
+    return `<table class="data-table" data-list="desktop" role="grid" aria-label="Payment records"><colgroup>${colgroup}</colgroup>
+      <thead><tr><th scope="col">${selectAll}<span class="sr">Selection</span></th>${headers}<th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>${content}</tbody></table>`;
+  }
+  function recordCards(ctx, rows, loading) {
+    const content = loading ? Array.from({ length: PAGE_SIZE }, () => `<li class="card-content" aria-hidden="true"><span></span>${skeleton('80%')}${skeleton('40px')}</li>`).join('')
+      : rows.map((record) => cardRow(ctx, record)).join('');
+    return '<ul class="cards" data-list="phone" role="grid" aria-label="Payment records">' + content + '</ul>';
+  }
+  function pager({ page, pages, shown, from, total }, loading) {
+    const text = loading ? skeleton('120px') : 'Showing ' + num(from + 1) + '–' + num(from + shown.length) + ' of ' + num(total);
+    return `<div class="pager" data-region="pager"><span class="meta" role="status">${text}</span><div class="row">
+      ${button('Previous', 'data-page="' + (page - 1) + '" data-focus-key="previous"' + (loading || page <= 1 ? ' disabled' : ''))}
+      ${button('Next', 'data-page="' + (page + 1) + '" data-focus-key="next"' + (loading || page >= pages ? ' disabled' : ''))}
+    </div></div>`;
+  }
+  function listContent(ctx, model, loading) {
+    const note = unavailable(ctx, 'payment records');
+    if (note) return note;
+    if (!loading && !model.total) {
+      const names = [model.filters.q && 'Search “' + esc(model.filters.q) + '”',
+        STATUSES[model.filters.status]?.[1], REGIONS[model.filters.region]].filter(Boolean).join(' · ');
+      return stateNote('No items match these filters', (names ? names + ' returned no records.' : 'These filters returned no records.'), button('Clear filters', 'data-action="clear-filters"'));
+    }
+    return recordTable(ctx, model.shown, loading) + recordCards(ctx, model.shown, loading) + pager(model, loading);
+  }
+  function itemsView(ctx) {
+    const loading = ctx.state === 'loading';
+    const model = loading || blocked(ctx) ? { filters: filtersFor(ctx), shown: [], page: 1, pages: 1, total: 0 } : listModel(ctx);
+    ctx.onMount((root) => mountItems(ctx, root));
+    return pageHead('Payment records', 'Find, inspect and update payment records.',
+      '<span class="badge meta" data-region="list-count">' + (loading ? skeleton('60px') : num(model.total) + ' records') + '</span>')
+      + `<section class="surface records" data-region="records" data-region-grow data-density="${densityFor(ctx)}" ${stateMarker(ctx)}>
+        ${filterBar(ctx, model.filters, loading)}
+        <div data-region="list-body" data-region-grow${loading ? ' aria-busy="true"' : ''}>${listContent(ctx, model, loading)}</div>
+      </section>
+      <div class="bulk-bar" aria-label="Bulk actions" hidden>
+        <span class="meta" data-count role="status"></span>
+        ${button('Move to pending', 'data-action="bulk-pending" data-key="e"', 'primary')}
+        ${button('Clear', 'data-action="clear-selection"')}
+      </div>
+      <aside class="inspector" role="dialog" aria-labelledby="inspector-title" hidden></aside>`;
+  }
+
+  // Inspector: route updates replace only the overlay, never the table underneath it.
+  const TABS = ['Overview', 'Timeline', 'Details'];
+  const property = (label, value) => '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>';
+  function inspectorTabs(disabled = false) {
+    return `<div class="inspector-tabs" role="tablist" aria-label="Record details">
+      ${TABS.map((tab, i) => button(tab, 'id="inspector-tab-' + i + '" role="tab" data-tab="' + i + '" aria-controls="inspector-panel" aria-selected="' + (i === 0) + '" tabindex="' + (i === 0 ? '0' : '-1') + '"' + (disabled ? ' disabled' : ''), 'ghost')).join('')}
+    </div>`;
+  }
+  function inspectorPanel(ctx, record, index) {
+    if (index === 1) {
+      const events = [{ time: createdAt(ctx, record), label: 'Payment received' }, ...record.events];
+      return '<ol class="timeline">' + events.toReversed().map(({ time, label }) => '<li><strong>' + esc(label) + '</strong><div class="meta">' + DATE_TIME.format(time) + ' UTC</div></li>').join('') + '</ol>';
+    }
+    if (index === 2) {
+      const { id, ref, customer, email, region, status, amount } = record;
+      const payload = JSON.stringify({ id, ref, customer, email, region, status, amount, currency: 'USD', createdAt: new Date(createdAt(ctx, record)).toISOString() }, null, 2);
+      return '<pre class="payload" id="record-payload">' + esc(payload) + '</pre>';
+    }
+    return '<dl class="kv">' + property('Customer', esc(record.customer ?? '—')) + property('Email', esc(record.email))
+      + property('Region', REGIONS[record.region]) + property('Amount', '<span class="num">' + money(record.amount) + '</span>')
+      + property('Received', DATE_TIME.format(createdAt(ctx, record)) + ' UTC')
+      + property('Status', '<select data-edit-status data-focus-key="inspector-status" aria-label="Payment status">' + optionList(
+        STATUS_LABELS, record.status
+      ) + '</select>') + '</dl>';
+  }
+  function inspectorMarkup(ctx, record) {
+    const close = button(icon('close'), 'data-action="close-inspector" data-autofocus aria-label="Close inspector" title="Close inspector"', 'ghost icon-only inspector-close');
+    const head = (title, eyebrow) => `<header class="inspector-head" data-region="inspector-head">
+      <div class="row"><span class="meta">${eyebrow}</span>${close}</div><h2 id="inspector-title">${title}</h2>
+      <div data-region="inspector-status">${record ? statusBadge(record.status) : skeleton('52px')}</div></header>`;
+    if (!record) {
+      const note = ctx.state === 'loading' ? '<div aria-busy="true">' + Array.from({ length: 6 }, () => '<p class="loading-property">' + skeleton('58%') + '</p>').join('') + '</div>'
+        : unavailable(ctx, 'this payment record') || stateNote('Payment record not found', 'Check the reference or return to the list.');
+      return head('Payment details', 'Record inspector') + inspectorTabs(true)
+        + '<div class="inspector-body" id="inspector-panel" role="tabpanel" aria-labelledby="inspector-tab-0" data-region="inspector-body">' + note + '</div>'
+        + '<footer class="inspector-foot row" data-region="inspector-foot">' + button('Copy ID', 'disabled') + '</footer>';
+    }
+    return head(record.ref, 'Record inspector') + inspectorTabs()
+      + '<div class="inspector-body" id="inspector-panel" role="tabpanel" aria-labelledby="inspector-tab-0" data-region="inspector-body" tabindex="0">' + inspectorPanel(ctx, record, 0) + '</div>'
+      + '<footer class="inspector-foot row" data-region="inspector-foot">'
+      + button(icon('copy') + ' Copy ID', 'data-copy="' + record.ref + '"')
+      + button('Copy JSON', 'data-action="copy-json" hidden')
+      + '</footer>';
+  }
+
+  const phone = matchMedia('(max-width: 760px)');
+  const root = $('#view');
+  const currentQuery = () => app.route.query;
+  function openRecord(id, query = currentQuery()) {
+    return app.navigate(recordPath(id), query);
+  }
+  const closeRecord = () => app.navigate('/items', currentQuery());
+  function focusFirst(selectors, scope = root) {
+    const target = selectors.flatMap((selector) => $(selector, scope)).find((node) => node?.checkVisibility() && !node.closest('[inert]'));
+    target?.focus({ preventScroll: true });
+  }
+  function mountInspector(slot, initial) {
+    let ctx = initial, currentId, currentTab = 0, control, opener;
+    function setTab(index) {
+      const panel = $('#inspector-panel', slot), record = currentRecord();
+      if (!record || !panel) return;
+      currentTab = index;
+      $$('[data-tab]', slot).forEach((tab, i) => {
+        tab.setAttribute('aria-selected', String(i === index));
+        tab.tabIndex = i === index ? 0 : -1;
+      });
+      panel.setAttribute('aria-labelledby', 'inspector-tab-' + index);
+      panel.innerHTML = inspectorPanel(ctx, record, index);
+      panel.scrollTop = 0;
+      $('[data-action="copy-json"]', slot).hidden = index !== 2;
+    }
+    function currentRecord() {
+      return blocked(ctx) || ctx.state === 'loading' ? null : recordsFor(ctx).find(({ id }) => id === currentId);
+    }
+    function returnTarget(id = currentId) {
+      if (opener?.isConnected && opener.checkVisibility() && !opener.closest('[inert]') && !slot.contains(opener)) return opener;
+      return $$('[data-row]', root).find((row) => row.dataset.id === id && row.checkVisibility()) || $('#record-search', root);
+    }
+    function sync(next, remount = false) {
+      ctx = next;
+      const id = ctx.params.id;
+      if (id === currentId && !remount) return;
+      const previous = currentId;
+      const hadFocus = slot.contains(document.activeElement);
+      control?.destroy();
+      control = null;
+      currentId = id;
+      if (!id) {
+        slot.hidden = true;
+        slot.replaceChildren();
+        if (hadFocus) returnTarget(previous)?.focus({ preventScroll: true });
+        opener = null;
+        return;
+      }
+      if (!previous) opener = document.activeElement;
+      if (id !== previous) currentTab = 0;
+      slot.dataset.screeningState = ctx.state;
+      slot.innerHTML = inspectorMarkup(ctx, currentRecord());
+      if (currentTab) setTab(currentTab);
+      control = drawer(slot, { modal: phone.matches, onClose: closeRecord, returnFocus: returnTarget });
+      control.open();
+    }
+    function onTabKey(event) {
+      if (!event.target.matches('[data-tab]:not(:disabled)') || event.altKey || event.metaKey || event.ctrlKey) return;
+      const tabs = $$('[data-tab]', slot);
+      const index = { ArrowLeft: (currentTab + tabs.length - 1) % tabs.length, ArrowRight: (currentTab + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+      if (index == null) return;
+      event.preventDefault();
+      setTab(index);
+      tabs[index].focus();
+    }
+    function revealFocusedControl(event) {
+      if (!control?.isOpen || phone.matches || slot.contains(event.target)) return;
+      const box = event.target.getBoundingClientRect();
+      const x = Math.min(innerWidth - 1, Math.max(0, box.left + box.width / 2));
+      const y = Math.min(innerHeight - 1, Math.max(0, box.top + box.height / 2));
+      // A desktop peek is non-modal, so keyboard focus must be able to leave it visibly.
+      if (slot.contains(document.elementFromPoint(x, y))) closeRecord();
+    }
+    slot.addEventListener('keydown', onTabKey);
+    root.addEventListener('focusin', revealFocusedControl);
+    sync(ctx);
+    return {
+      sync, setTab,
+      destroy() {
+        control?.destroy();
+        slot.removeEventListener('keydown', onTabKey);
+        root.removeEventListener('focusin', revealFocusedControl);
+      },
+    };
+  }
+
+  let lastUndo;
+  function updateStatuses(ctx, ids, next, { onlyFailed = false, bulk = false } = {}) {
+    if (blocked(ctx) || !isKnown(STATUSES, next)) return;
+    const selected = new Set(ids);
+    const changed = recordsFor(ctx).filter((record) => selected.has(record.id) && record.status !== next && (!onlyFailed || record.status === 'failed'));
+    if (!changed.length) return toast('No selected items can be moved to ' + STATUSES[next][1].toLowerCase());
+    const label = STATUSES[next][1];
+    const edits = changed.map((record) => {
+      const previous = record.status;
+      const event = { time: +ctx.now, label: 'Status changed to ' + label };
+      record.status = next;
+      record.events.push(event);
+      selected.delete(record.id);
+      return { record, previous, event };
+    });
+    if (bulk) app.setQuery({ sel: [...selected].join(',') }, { replace: true, render: false });
+    const message = bulk ? num(changed.length) + ' moved to ' + label.toLowerCase() + (selected.size ? ' · ' + num(selected.size) + ' skipped' : '')
+      : changed[0].ref + ' moved to ' + label.toLowerCase();
+    const undo = () => {
+      if (lastUndo?.undo === undo) lastUndo = null;
+      const restored = edits.filter(({ record, event }) => record.events.at(-1) === event);
+      for (const { record, previous } of restored) {
+        record.status = previous;
+        record.events.push({ time: +ctx.now, label: 'Restored ' + STATUSES[previous][1] + ' with Undo' });
+      }
+      toast(restored.length ? num(restored.length) + ' status change' + (restored.length === 1 ? '' : 's') + ' undone' : 'These records have since changed');
+      refreshStatus();
+    };
+    lastUndo = { undo, receipt: toast(message, { undo }) };
+    refreshStatus();
+  }
+  function refreshStatus() {
+    const focusedStatus = document.activeElement?.matches('[data-edit-status]');
+    const path = app.route.path;
+    app.refresh().then(() => {
+      if (focusedStatus && app.route.path === path) focusFirst(['[data-edit-status]']);
+    });
+  }
+
+  function mountItems(initial, region) {
+    let ctx = initial, listController;
+    const listeners = new AbortController(), options = { signal: listeners.signal };
+    const bulk = $('.bulk-bar', region), count = $('[data-count]', bulk), selectAll = $('[data-select-all]', region);
+    const inspector = mountInspector($('.inspector', region), ctx);
+    function paintSelection(ids) {
+      const selection = new Set(ids), visible = $$('[data-row]', activeList());
+      const visibleCount = visible.filter((row) => selection.has(row.dataset.id)).length;
+      const offscreen = selection.size - visibleCount;
+      if (selectAll) {
+        selectAll.checked = visible.length > 0 && visibleCount === visible.length;
+        selectAll.indeterminate = visibleCount > 0 && visibleCount < visible.length;
+      }
+      const hadFocus = bulk.contains(document.activeElement);
+      bulk.hidden = selection.size === 0;
+      count.textContent = num(selection.size) + ' selected';
+      if (offscreen) {
+        const hint = document.createElement('span');
+        hint.dataset.offscreen = '';
+        hint.textContent = ' · ' + num(offscreen) + ' off screen';
+        count.append(hint);
+      }
+      $$('[data-open]', region).forEach((link) => { link.href = href(recordPath(link.dataset.open), currentQuery()); });
+      if (hadFocus && bulk.hidden) focusFirst(['[data-row][data-current]:not([hidden])', '#record-search'], region);
+    }
+    const activeList = () => $('[data-list="' + (phone.matches ? 'phone' : 'desktop') + '"]', region);
+    function bindList() {
+      listController?.destroy();
+      listController = null;
+      const view = activeList();
+      if (view?.querySelector('[data-row]')) {
+        listController = listNav(view, {
+          selection: selectionOf({ query: currentQuery() }),
+          onOpen: (id) => openRecord(id),
+          onSelect(ids) {
+            app.setQuery({ sel: ids.join(',') }, { replace: true, render: false });
+            paintSelection(ids);
+          },
+        });
+      }
+      paintSelection(blocked(ctx) || ctx.state === 'loading' ? [] : selectionOf({ query: currentQuery() }));
+    }
+    const updateDensity = (density) => {
+      $('.records', region).dataset.density = density;
+      $$('[data-density-option]', region).forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.densityOption === density)));
+      app.setQuery({ density }, { replace: true, render: false });
+    };
+    function bulkPending() {
+      const ids = selectionOf({ query: currentQuery() });
+      if (!ids.length) return false;
+      updateStatuses(ctx, ids, 'pending', { onlyFailed: true, bulk: true });
+    }
+    function clearSelection() {
+      if (listController) listController.clear();
+      else {
+        app.setQuery({ sel: '' }, { replace: true, render: false });
+        paintSelection([]);
+      }
+    }
+    function click(event) {
+      const action = event.target.closest('button');
+      if (!action) return;
+      const { sort, page, densityOption, ack, tab } = action.dataset;
+      if (sort) app.setQuery({ sort: sortFor({ query: currentQuery() }) === sort ? '-' + sort : sort, page: '' });
+      else if (page) app.setQuery({ page });
+      else if (densityOption) updateDensity(densityOption);
+      else if (ack) updateStatuses(ctx, [ack], 'pending', { onlyFailed: true });
+      else if (tab != null) inspector.setTab(Number(tab));
+      else if (action.dataset.action === 'close-inspector') closeRecord();
+      else if (action.dataset.action === 'bulk-pending') bulkPending();
+      else if (action.dataset.action === 'clear-selection') clearSelection();
+      else if (action.dataset.action === 'copy-json') copyText($('#record-payload', region).textContent, 'JSON');
+    }
+    function change(event) {
+      const field = event.target;
+      if (field.matches('[data-select-all]')) listController?.selectAll(field.checked);
+      else if (field.matches('[data-edit-status]')) updateStatuses(ctx, [ctx.params.id], field.value);
+      else if (['status', 'region', 'sort'].includes(field.name)) app.setQuery({ [field.name]: field.value, page: '' });
+    }
+    let timer;
+    function search() {
+      const field = $('#record-search', region);
+      if (field) app.setQuery({ q: field.value.trim(), page: '', ...(ctx.state === 'filtered' ? { state: 'default' } : {}) }, { replace: true });
+    }
+    function input(event) {
+      if (!event.target.matches('#record-search')) return;
+      clearTimeout(timer);
+      timer = setTimeout(search, 160);
+    }
+    function submit(event) {
+      if (!event.target.matches('.filters')) return;
+      event.preventDefault();
+      clearTimeout(timer);
+      search();
+    }
+    function resize() { bindList(); inspector.sync(ctx, true); }
+    ctx.onUpdate((next) => { ctx = next; routeContext = next; inspector.sync(next); });
+    phone.addEventListener('change', resize, options);
+    region.addEventListener('click', click, options);
+    region.addEventListener('change', change, options);
+    region.addEventListener('input', input, options);
+    region.addEventListener('submit', submit, options);
+    const unbind = keys({ e: { run: () => (region.querySelector('.inspector:not([hidden])')?.contains(document.activeElement) ? false : bulkPending()), group: 'List', label: 'Move selected to pending' } });
+    bindList();
+    kbdHints(bulk);
+    return () => {
+      clearTimeout(timer);
+      listController?.destroy();
+      inspector.destroy();
+      unbind();
+      listeners.abort();
+    };
+  }
+
+  // Shell and global operations.
+  const shell = $('.app'), workspace = $('#workspace'), themeToggle = $('#theme-toggle');
+  const systemDark = matchMedia('(prefers-color-scheme: dark)');
+  const THEME_KEY = 'relay-starter-theme';
+  let savedTheme;
+  try { savedTheme = localStorage.getItem(THEME_KEY); } catch (err) { console.info('Theme preference is unavailable', err.name); }
+  if (savedTheme === 'light' || savedTheme === 'dark') document.documentElement.dataset.theme = savedTheme;
+  const isDark = () => (document.documentElement.dataset.theme || (systemDark.matches ? 'dark' : 'light')) === 'dark';
+  const syncTheme = () => themeToggle.setAttribute('aria-pressed', String(isDark()));
+  function toggleTheme() {
+    const value = isDark() ? 'light' : 'dark';
+    document.documentElement.dataset.theme = value;
+    try { localStorage.setItem(THEME_KEY, value); } catch (err) { console.info('Theme preference could not be saved', err.name); }
+    syncTheme();
+  }
+  systemDark.addEventListener('change', syncTheme);
+  themeToggle.addEventListener('click', toggleTheme);
+  syncTheme();
+
+  const onItems = (path) => path === '/items' || path.startsWith('/items/');
+  let routeContext;
+  function syncShell(ctx) {
+    routeContext = ctx;
+    const path = ctx.route.path, list = onItems(path), inOverview = path === '/';
+    workspace.value = workspaceOf(ctx);
+    const workspaceName = WORKSPACES[workspace.value];
+    workspace.parentElement.dataset.initial = workspaceName[0];
+    $('#workspace-label').textContent = workspaceName;
+    $('#current-view').textContent = inOverview ? 'Overview' : list ? 'Items' : 'Not found';
+    $('#time-range').hidden = !inOverview;
+    $$('[data-range]').forEach((el) => el.setAttribute('aria-pressed', String(el.dataset.range === rangeOf(ctx))));
+    const primary = $('#primary-action');
+    primary.hidden = (!inOverview && !list) || blocked(ctx);
+    primary.disabled = ctx.state === 'loading';
+    primary.textContent = ctx.query.status === 'failed' ? 'All records' : 'Review failures';
+    $$('[data-nav]').forEach((anchor) => {
+      const here = anchor.dataset.nav === '/' ? inOverview : list;
+      anchor.toggleAttribute('data-active', here);
+      if (here) anchor.setAttribute('aria-current', 'page'); else anchor.removeAttribute('aria-current');
+      anchor.href = href(anchor.dataset.nav, workspaceQuery());
+    });
+  }
+  function withShell(view) {
+    return (ctx) => { ctx.onMount(() => syncShell(ctx)); return view(ctx); };
+  }
+  const listRoute = withShell(itemsView);
+  const app = createApp({
+    root,
+    routes: { '/': withShell(overview), '/items': listRoute, '/items/:id': listRoute },
+    notFound: withShell(() => '<div class="route-note"><h1>Page not found</h1><p class="meta">This address doesn’t point to a payment record or view.</p><p><a href="#/items">Back to items</a></p></div>'),
+  });
+  function clearFilters() {
+    return app.setQuery({ q: '', status: '', region: '', page: '', state: 'default' });
+  }
+  function copyText(value, label) {
+    navigator.clipboard?.writeText(value).then(() => toast(label + ' copied'), () => toast('Couldn’t copy ' + label + ' to the clipboard'));
+    if (!navigator.clipboard) toast('Clipboard access is unavailable');
+  }
+  function routeClick(event) {
+    const link = event.target.closest('a[data-open]');
+    if (link && !(event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button)) {
+      event.preventDefault();
+      openRecord(link.dataset.open);
+      return;
+    }
+    const button = event.target.closest('button');
+    if (!button) return;
+    const { copy, remove, action } = button.dataset;
+    if (copy) copyText(copy, 'ID');
+    else if (remove) app.setQuery({ [remove]: '', page: '', ...(remove === 'q' ? { state: 'default' } : {}) });
+    else if (action === 'clear-filters') clearFilters();
+    else if (action === 'retry') app.setState('default');
+    else if (action === 'connect') toast('This starter is not connected to a payment service');
+  }
+  root.addEventListener('click', routeClick);
+  $('.skip').addEventListener('click', (event) => { event.preventDefault(); root.focus(); });
+  $('#time-range').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-range]');
+    if (button) app.setQuery({ range: button.dataset.range });
+  });
+  workspace.addEventListener('change', () => {
+    app.navigate(onItems(app.route.path) ? '/items' : '/', { workspace: workspace.value, state: currentQuery().state });
+  });
+  $('#primary-action').addEventListener('click', () => {
+    if (currentQuery().status === 'failed') clearFilters();
+    else app.navigate('/items', { ...currentQuery(), status: 'failed', q: '', region: '', page: '' });
+  });
+  $('#collapse-sidebar').addEventListener('click', (event) => {
+    const compact = shell.toggleAttribute('data-collapsed');
+    const button = event.currentTarget, label = compact ? 'Expand sidebar' : 'Collapse sidebar';
+    button.setAttribute('aria-expanded', String(!compact));
+    button.setAttribute('aria-label', label);
+    button.title = label;
+  });
+  $('#shortcut-sheet').addEventListener('click', () => keys.sheet());
+
+  function recordSearch(query) {
+    if (!query || !routeContext || blocked(routeContext) || routeContext.state === 'loading') return [];
+    const ctx = routeContext, needle = query.toLowerCase(), terms = needle.split(/\s+/);
+    return recordsFor(ctx).filter((record) => matchesTerms(record, terms))
+      .sort((a, b) => Number(b.ref.toLowerCase() === needle) - Number(a.ref.toLowerCase() === needle) || a.age - b.age)
+      .slice(0, 12).map((record) => ({
+        label: record.ref + ' · ' + (record.customer ?? 'Unnamed customer'),
+        detail: REGIONS[record.region] + ' · ' + STATUSES[record.status][1],
+        run: () => openRecord(record.id),
+        actions: [
+          { label: 'Open inspector', run: () => openRecord(record.id) },
+          ...(record.status === 'failed' ? [{ label: 'Acknowledge and move to pending', run: () => updateStatuses(ctx, [record.id], 'pending', { onlyFailed: true }) }] : []),
+          { label: 'Copy record ID', run: () => copyText(record.ref, 'ID') },
+        ],
+      }));
+  }
+  const paletteUi = palette([
+    { label: 'Go to overview', key: 'g o', run: () => app.navigate('/', workspaceQuery()) },
+    { label: 'Go to items', key: 'g i', run: () => app.navigate('/items', workspaceQuery()) },
+    { label: 'Search items', key: '/', run: focusSearch },
+    { label: 'Review failed payments', run: () => app.navigate('/items', { ...workspaceQuery(), status: 'failed' }) },
+    { label: 'Switch theme', run: toggleTheme },
+    { label: 'Show keyboard shortcuts', key: '?', run: () => keys.sheet() },
+  ], { providers: [recordSearch] });
+  async function focusSearch() {
+    if (!onItems(app.route.path)) await app.navigate('/items', workspaceQuery());
+    const field = $('#record-search', root);
+    if (field && !field.disabled) { field.focus(); field.select(); }
+  }
+  $('#open-palette').addEventListener('click', () => paletteUi.open());
+  keys({
+    '/': { run: focusSearch, label: 'Find in records', group: 'Navigation' },
+    'g o': { run: () => app.navigate('/', workspaceQuery()), label: 'Go to overview', group: 'Navigation' },
+    'g i': { run: () => app.navigate('/items', workspaceQuery()), label: 'Go to items', group: 'Navigation' },
+    'mod+z': { run: (event) => {
+      if (!lastUndo || event.target.matches('input, textarea, [contenteditable]')) return false;
+      lastUndo.receipt.dismiss();
+      lastUndo.undo();
+    }, label: 'Undo last status change', group: 'Records' },
+  });
+  kbdHints();
+</script>
+</body>
+</html>
