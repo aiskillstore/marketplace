@@ -13,6 +13,26 @@ const sha40 = /^[a-f0-9]{40}$/;
 const sha64 = /^[a-f0-9]{64}$/;
 const syncPath = '.github/workflows/sync-to-supabase.yml';
 
+// Original attempt 1 entered CLI 2.18.2, rejected the sole source before the
+// first Skill/artifact write, and skipped its published callback. Its parent
+// is the preceding successful push for a different, already completed PR.
+export const rejectedUpdate = Object.freeze({
+  run: 47770669524, job: 146466114558, publisher: 47770597943, pr: 4096,
+  sha: 'cd1738f044552d94ebfee5a3d37a15ecf20b8654', parent: 'ab27f2498f8a508987582e877d7a41ddb7f986e4',
+  prior: '90969b50562eaf7f5c69872d50feeb11e0119801', slug: 'cagdasyurekli-agy-worker', root: 'skills/cagdasyurekli/agy-worker',
+  submission: '7e6b215a-ca41-4936-a5ce-b384457de3d8',
+});
+export function inspectedUpdate(run, commit, baseline) {
+  if (run.id !== rejectedUpdate.run) return false;
+  trustedRun(run, 'push', 'failure');
+  assert.equal(run.run_attempt, 1);
+  assert.equal(run.head_sha, rejectedUpdate.sha);
+  assert.equal(commit.sha, rejectedUpdate.sha);
+  assert.equal(baseline.head_sha, rejectedUpdate.parent);
+  assert.deepEqual(commit.parents.map(p => p.sha), [rejectedUpdate.parent]);
+  return true;
+}
+
 export function publicationRoots(files, maxRoots = 25) {
   assert.ok(Number.isSafeInteger(maxRoots) && maxRoots >= 1 && maxRoots <= 1000);
   assert.ok(Array.isArray(files) && files.length > 0 && files.length <= 10000);
@@ -113,7 +133,7 @@ export function verifySubmissionRecovery(e, readCommit) {
     assert.deepEqual(e.unstartedRecovery.attempts.at(-1).jobs, e.originalJobs, 'Unstarted proof does not cover current original jobs');
   }
   assert.ok(e.commit.parents?.length === 1 && sha40.test(e.commit.parents[0].sha)
-    && (e.unstartedRecovery || e.publicationRecovered || e.commit.parents[0].sha === merge), 'Not a linear submission publication');
+    && (e.unstartedRecovery || e.publicationRecovered || (resumed && inspectedUpdate(e.push, e.commit, e.baseline)) || e.commit.parents[0].sha === merge), 'Not a linear submission publication');
   if (e.publicationRecovered) assert.ok(resumed && !cacheOnly && !e.scoreRecovery, 'Postpush recovery requires inspected provider resume');
   const p = e.pr;
   assert.ok(p.number === Number(number) && p.merged === true && p.merge_commit_sha === merge
@@ -261,7 +281,8 @@ export async function main() {
   trustedRun(baseline,'push','success');
   const commit=api(`${prefix}/git/commits/${push.head_sha}`);
   const parent=commit.parents?.length===1 ? api(`${prefix}/git/commits/${commit.parents[0].sha}`) : null;
-  if(parent?.message.includes('AgentCrew-Publication: submission-pr-')) {
+  const update = inspectedUpdate(push, commit, baseline);
+  if(!update && parent?.message.includes('AgentCrew-Publication: submission-pr-')) {
     assert.ok(!process.env.SCORE_RECOVERY_RUN_ID, 'Batch recovery cannot mix scoring modes');
     const { reconcileBatch }=await import('./batch-provider-recovery.mjs');
     return reconcileBatch(push.id,recovery);
@@ -296,6 +317,15 @@ export async function main() {
     }
     return [f];
   });
+  if (update) {
+    verifyNoOtherRecovery(push, recovery.id, api);
+    assert.equal(recovery.display_title, `Recover provider sync ${push.id}`);
+    assert.equal(recovery.run_attempt, 1);
+    assert.equal(submissionIdentity(pr, commit.message), rejectedUpdate.submission);
+    assert.ok(comparison.files.every(f => (f.filename.startsWith(rejectedUpdate.root + '/') && f.status === 'modified')
+      || (f.filename.startsWith(rejectedUpdate.root.replace('skills/', 'pending/') + '/') && f.status === 'removed')));
+    comparison.files = comparison.files.filter(f => f.status === 'modified');
+  }
   const roots=publicationRoots(comparison.files);
   assert.ok(roots.length>0 && roots.length<=25);
   const recoveryTrees=[];

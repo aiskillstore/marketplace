@@ -4,7 +4,7 @@ import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { verifiedPublicationRecovery } from './publication-postpush-recovery.mjs';
 import { loadUnstartedProviderRecovery, verifyUnstartedProviderRecovery, verifyNoOtherRecovery } from './unstarted-provider-recovery.mjs';
-import { publicationRoots, verifyRootIdentity, verifyProviderProjection, artifactSlugs, providerRead, submissionIdentity } from './reconcile-submission-sync.mjs';
+import { publicationRoots, verifyRootIdentity, verifyProviderProjection, artifactSlugs, providerRead, submissionIdentity, inspectedUpdate, rejectedUpdate, createGithubEvidenceReader } from './reconcile-submission-sync.mjs';
 
 const repo = 'aiskillstore/marketplace';
 const sha = /^[a-f0-9]{40}$/;
@@ -80,6 +80,40 @@ export function recoveryPlan({ run, jobs, latestPush, files, reports, trees, app
   return { commit: run.head_sha, roots, slugs, providerMode: providerComplete ? 'ancillary-only' : initialSync ? 'initial-sync' : 'resume-current', ...(providerComplete ? {providerComplete:true} : {}) };
 }
 
+export async function verifyRejectedUpdate({ run, jobs, submissionId, roots, reports, readProvider, log }) {
+  assert.equal(submissionId, rejectedUpdate.submission);
+  assert.deepEqual(roots, [rejectedUpdate.root]);
+  const sync = jobs.jobs.filter(job => job.id === rejectedUpdate.job && job.name === 'sync');
+  assert.equal(sync.length, 1);
+  const steps = sync[0].steps;
+  for (const [name, conclusion] of [['Sync skills to Supabase', 'failure'], ['Upload provider-complete synced slugs artifact', 'skipped'],
+    ['Notify skillstore - Published submissions', 'skipped'], ['Record durable publication provider result', 'success']]) {
+    assert.deepEqual(steps.filter(step => step.name === name).map(step => step.conclusion), [conclusion]);
+  }
+  const outcomes = log.split(/\r?\n/).map(line => line.replace(/^\d{4}-\d\d-\d\dT[0-9:.]+Z /, ''))
+    .filter(line => /^(?:✗ Error syncing |ℹ Sync complete:|✓ Synced )/.test(line));
+  assert.deepEqual(outcomes, [`✗ Error syncing ${rejectedUpdate.slug}: Source distribution is suppressed or could not be verified`,
+    'ℹ Sync complete: 0 synced, 1 errors']);
+  const callback = await readProvider('submissions', ['id', submissionId], 'status,pr_number,workflow_run_id,published_at,published_skill_slugs');
+  assert.equal(callback.length, 1);
+  assert.equal(callback[0].pr_number, rejectedUpdate.pr);
+  assert.equal(String(callback[0].workflow_run_id), String(rejectedUpdate.publisher));
+  assert.equal(callback[0].status, 'approved');
+  assert.equal(callback[0].published_at, null);
+  assert.ok(callback[0].published_skill_slugs == null || (Array.isArray(callback[0].published_skill_slugs) && !callback[0].published_skill_slugs.length));
+  const fields = 'id,slug,status,distribution_state,plugin_path,marketplace_commit_sha,content_hash,tree_hash,current_artifact_version_id,artifact_revision';
+  const old = await readProvider('skills', ['slug', rejectedUpdate.slug], fields);
+  assert.equal(old.length, 1);
+  assert.equal(old[0].status, 'approved');
+  assert.equal(old[0].distribution_state, 'active');
+  assert.equal(old[0].artifact_revision, 16);
+  const artifacts = await readProvider('skill_artifact_versions', ['id', old[0].current_artifact_version_id],
+    'id,skill_id,source_path,marketplace_commit_sha,content_hash,tree_hash,artifact_revision,snapshot_status');
+  verifyProviderProjection({root: rejectedUpdate.root, slug: rejectedUpdate.slug, marketplace_commit_sha: rejectedUpdate.prior,
+    tree_hash: reports[0].meta.previous_tree_hash, content_hash: '0b995266eaa9f4191c7d8fc63e43d66f41c0adb534dc19a63cce8a0c955cd33f'}, old, artifacts);
+  assert.deepEqual(await readProvider('skill_artifact_versions', ['marketplace_commit_sha', run.head_sha], 'id'), []);
+}
+
 export async function main() {
   const id = process.env.RESUME_FAILED_RUN;
   assert.ok(/^[1-9][0-9]*$/.test(id ?? '') && process.env.GITHUB_REF === 'refs/heads/main'
@@ -95,7 +129,8 @@ export async function main() {
   git(['fetch', '--no-tags', 'origin', run.head_sha, baseline.head_sha]);
   const commit = api(`git/commits/${run.head_sha}`);
   const parent = commit.parents?.length === 1 ? api(`git/commits/${commit.parents[0].sha}`) : null;
-  if (parent?.message.includes('AgentCrew-Publication: submission-pr-')) {
+  const update = inspectedUpdate(run, commit, baseline);
+  if (!update && parent?.message.includes('AgentCrew-Publication: submission-pr-')) {
     const { prepareBatch } = await import('./batch-provider-recovery.mjs');
     return prepareBatch(id);
   }
@@ -163,6 +198,15 @@ export async function main() {
     }
   }
   const plan = recoveryPlan({run, latestPush:runs[0], jobs, files, reports, trees, approvals, providerEvidence, publicationRecovered, unstartedRecovery});
+  if (update) {
+    assert.equal(process.env.GITHUB_RUN_ATTEMPT, '1');
+    assert.equal(plan.providerMode, 'resume-current');
+    assert.equal(approvals[0].number, rejectedUpdate.pr);
+    verifyNoOtherRecovery(run, Number(process.env.GITHUB_RUN_ID), endpoint => api(endpoint.slice(`repos/${repo}/`.length)));
+    const log = createGithubEvidenceReader()(`repos/${repo}/actions/jobs/${rejectedUpdate.job}/logs`).toString('utf8');
+    await verifyRejectedUpdate({run, jobs, submissionId, roots, reports, readProvider: providerRead, log});
+    plan.providerMode = 'verified-prior-update';
+  }
   appendFileSync(process.env.GITHUB_OUTPUT, `sync_commit_sha=${plan.commit}\nrecovery_slugs=${plan.slugs.join(',')}\nprovider_complete=${plan.providerComplete === true}\nprovider_mode=${plan.providerMode}\nrecovery_submission_id=${submissionId}\n`);
   console.log(JSON.stringify({ failedRunId:run.id, publicationSha:plan.commit, slugs:plan.slugs, mode:plan.providerMode }));
 }
