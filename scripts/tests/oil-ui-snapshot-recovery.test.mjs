@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { INCIDENT, validateEvidence, correctedReport } from '../recover-oil-ui-snapshot.mjs';
+import { INCIDENT, X402_UPDATE, validateEvidence, correctedReport } from '../recover-oil-ui-snapshot.mjs';
 
 function evidence() {
   return {
@@ -56,4 +56,18 @@ test('workflow is manual main-only, immutable checkout, no publication or merge 
  assert.doesNotMatch(yaml,/schedule:|pull_request_target:|secrets: inherit/);
  const script=readFileSync(new URL('../recover-oil-ui-snapshot.mjs',import.meta.url),'utf8');
  assert.doesNotMatch(script,/--admin|\/merges?['"`]|force: true/);
+});
+
+test('the inspected 4463 correction replaces exactly the two stale reviewed fields', () => {
+  const e = X402_UPDATE;
+  const before = {meta:{slug:e.slug,source_type:'community',source_ref:e.nextRef,
+    source_url:`https://github.com/${e.upstream}/tree/${e.nextRef}/${e.upstreamPath}`,content_hash:e.contentHash,tree_hash:e.treeHash,
+    previous_tree_hash:e.staleTree,previous_source_ref:e.staleRef},security_audit:{verdict:'preserved'}};
+  const correct = input => JSON.parse(correctedReport(JSON.stringify(input), e));
+  assert.deepEqual(correct(before),{...before,meta:{...before.meta,previous_tree_hash:e.previousTreeHash,previous_source_ref:e.previousRef}});
+  for (const key of ['previous_tree_hash','previous_source_ref','source_url']) {
+    const invalid=structuredClone(before);
+    delete invalid.meta[key]; assert.throws(()=>correct(invalid));
+    invalid.meta[key]='changed'; assert.throws(()=>correct(invalid));
+  }
 });
