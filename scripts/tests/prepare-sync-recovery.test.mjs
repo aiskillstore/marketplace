@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { recoveryPlan } from '../prepare-sync-recovery.mjs';
+import { recoveryPlan, verifyRejectedUpdate } from '../prepare-sync-recovery.mjs';
 import { unstartedEvidence } from './fixtures/unstarted-provider-evidence.mjs';
+
+import { inspectedUpdate, rejectedUpdate } from '../reconcile-submission-sync.mjs';
 
 const repo='aiskillstore/marketplace';
 function evidence() {
@@ -45,4 +47,33 @@ test('inspected unacquired/guard-skipped attempts permit initial sync only with 
   for (const mutate of [x=>x.approvals[0].number=99,x=>delete x.unstartedRecovery,x=>x.unstartedRecovery.attempts.pop(),x=>x.unstartedRecovery.run={...x.run,id:102},x=>delete x.providerEvidence,x=>x.providerEvidence.callback.status='published',x=>x.providerEvidence.projections[0].skills=[{id:'partial'}],x=>x.providerEvidence.projections[0].artifacts=[{id:'partial'}]]) {
     const invalid=structuredClone(e);mutate(invalid);assert.throws(()=>recoveryPlan(invalid));
   }
+});
+
+test('one inspected source rejection can update only its exact previous active artifact', async () => {
+  const entry = rejectedUpdate;
+  const run = { ...evidence().run, id: entry.run, head_sha: entry.sha, run_attempt: 1 };
+  const commit = { sha: entry.sha, parents: [{sha: entry.parent}] };
+  assert.equal(inspectedUpdate(run, commit, {head_sha: entry.parent}), true);
+  assert.equal(inspectedUpdate({...run, id: 1}, commit, {}), false);
+  assert.throws(() => inspectedUpdate({...run, run_attempt: 2}, commit, {head_sha: entry.parent}));
+  assert.throws(() => inspectedUpdate(run, commit, {head_sha: 'other'}));
+  const common = { marketplace_commit_sha: entry.prior, tree_hash: 'a'.repeat(64),
+    content_hash: '0b995266eaa9f4191c7d8fc63e43d66f41c0adb534dc19a63cce8a0c955cd33f', artifact_revision: 16 };
+  const skill = {...common, id:'s', slug: entry.slug, status:'approved', distribution_state:'active', plugin_path:entry.root, current_artifact_version_id:'v'};
+  const artifact = {...common, id:'v', skill_id:'s', source_path:entry.root, snapshot_status:'exact'};
+  const callback = {pr_number:entry.pr, workflow_run_id:entry.publisher, status:'approved', published_at:null, published_skill_slugs:[]};
+  const log = `✗ Error syncing ${entry.slug}: Source distribution is suppressed or could not be verified\nℹ Sync complete: 0 synced, 1 errors`;
+  const steps = [['Sync skills to Supabase','failure'], ['Upload provider-complete synced slugs artifact','skipped'],
+    ['Notify skillstore - Published submissions','skipped'], ['Record durable publication provider result','success']].map(([name,conclusion])=>({name, conclusion}));
+  let candidateArtifacts = [];
+  const input = {run, jobs:{jobs:[{id:entry.job,name:'sync',steps}]}, submissionId:entry.submission, roots:[entry.root],
+    reports:[{meta:{previous_tree_hash:common.tree_hash}}], log,
+    readProvider: async (table, filter) => table === 'submissions' ? [callback] : table === 'skills' ? [skill]
+      : filter[0] === 'id' ? [artifact] : candidateArtifacts };
+  await verifyRejectedUpdate(input);
+  await assert.rejects(verifyRejectedUpdate({...input, log:log.replace('0 synced','1 synced')}));
+  candidateArtifacts = [{id:'unexpected'}]; await assert.rejects(verifyRejectedUpdate(input)); candidateArtifacts = [];
+  artifact.marketplace_commit_sha = entry.sha; await assert.rejects(verifyRejectedUpdate(input)); artifact.marketplace_commit_sha = entry.prior;
+  skill.distribution_state = 'withdrawn'; await assert.rejects(verifyRejectedUpdate(input)); skill.distribution_state = 'active';
+  callback.status = 'published'; await assert.rejects(verifyRejectedUpdate(input));
 });
