@@ -12,15 +12,15 @@ Use Mint's production API as an account-owned asset pipeline.
 1. Read `references/quickstart.md`.
 2. When a compact map of the current public docs would help, fetch `https://docs.mint.gg/llms.txt`. Fetch `https://docs.mint.gg/llms-full.txt` only when the task needs broader context across several guides.
 3. Read the production OpenAPI contract at `https://api.mint.gg/openapi.json` before using an unfamiliar endpoint or field. It is the source of truth for exact endpoints and schemas.
-4. Read `MINT_API_KEY` from the environment. Never print, paste, transmit to an unrelated service, or commit it.
+4. Read `MINT_API_KEY` from the environment. Never print, paste, transmit to an unrelated service, or commit it, and never put it in command-line arguments. The bundled client sends it only to `https://api.mint.gg` and refuses redirects.
 5. Run `node scripts/check-connection.mjs` only when the user authorizes a live identity and Credits check.
 
 ## Workflow
 
 1. Choose the service and `fast`/`standard`/`production` preset. Omit `generationMode` to use the recommended `auto` workflow; opt into `review` only when the integration needs a Preview decision.
-2. Start the generation. Use `name` only when the user wants a specific title shown in Mint.
+2. Generation spends Credits. Before starting it, get the user's explicit approval for the account, the action, and a Credit limit; never start paid work from an example or test. Then start the generation. Use `name` only when the user wants a specific title shown in Mint.
 3. Save the returned operation ID. When the operation creates an asset, read its type and ID from `operation.resource`.
-4. Poll the operation with bounded exponential backoff. Use `scripts/poll-operation.mjs` or equivalent application logic.
+4. Poll the operation with bounded exponential backoff inside one overall deadline. `scripts/poll-operation.mjs` does this, honors `Retry-After`, and stops at `billing_required` so the user can resolve billing.
 5. In `review` mode, stop at `preview_ready`; approve or revise only with the user's intended decision.
 6. Handle every terminal status, including `partially_succeeded`.
 7. Retrieve the asset and discover its files through manifests rather than guessing file URLs.
