@@ -35,13 +35,44 @@ def check_timestamps(path, count, fps):
         raise ValueError(f'Frame timestamps differ from the requested CFR grid: {path}')
 
 
+def background_errors(frames, base, starts, regions, width, height):
+    """Compare only the background outside declared graphics at cut starts."""
+    rows, cols = frames.shape[1:3]
+    for region in regions:
+        keys = ('start_frame', 'end_frame_exclusive', 'x', 'y', 'width', 'height')
+        if any(type(region.get(k)) is not int for k in keys):
+            raise ValueError('Overlay regions require integer frames and pixel coordinates.')
+        if not (0 <= region['start_frame'] < region['end_frame_exclusive'] <= len(frames)
+                and 0 <= region['x'] < region['x'] + region['width'] <= width
+                and 0 <= region['y'] < region['y'] + region['height'] <= height):
+            raise ValueError('Overlay region is outside the video/time range.')
+    errors = []
+    for frame in starts:
+        mask = np.ones((rows, cols), dtype=bool)
+        for region in regions:
+            if region['start_frame'] <= frame < region['end_frame_exclusive']:
+                x0 = max(0, int(region['x'] * cols / width) - 1)
+                y0 = max(0, int(region['y'] * rows / height) - 1)
+                x1 = min(cols, int(np.ceil((region['x'] + region['width']) * cols / width)) + 1)
+                y1 = min(rows, int(np.ceil((region['y'] + region['height']) * rows / height)) + 1)
+                mask[y0:y1, x0:x1] = False
+        if mask.mean() < .5:
+            raise ValueError('Not enough unmasked background for a meaningful color check.')
+        errors.append(np.abs(frames[frame].astype(float) - base[frame].astype(float))[mask].mean())
+    return np.array(errors)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('edit', 'master', 'pcm', 'export', 'report'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--exclude-regions', type=Path, help='JSON rectangles for intentionally added graphics; recorded in the report.')
     args = parser.parse_args()
     if args.report.resolve() in {p.resolve() for p in (args.edit, args.master, args.pcm, args.export)}:
         raise ValueError('Report cannot replace an input.')
+    if args.exclude_regions and args.report.resolve() == args.exclude_regions.resolve():
+        raise ValueError('Report cannot replace the region declaration.')
+    regions = json.loads(args.exclude_regions.read_text()) if args.exclude_regions else []
     edit = json.loads(args.edit.read_text())
     fps, clips = edit['fps'], edit['clips']
     if type(fps) is not int or not 0 < fps <= 120 or not clips:
@@ -69,7 +100,7 @@ def main():
     check_timestamps(args.master, expected, fps)
     check_timestamps(args.export, expected, fps)
     starts = np.cumsum([0] + lengths[:-1])
-    errors = np.abs(frames[starts].astype(float) - base[starts].astype(float)).mean((1, 2, 3))
+    errors = background_errors(frames, base, starts, regions, reference['width'], reference['height'])
     if errors.max() > 2:
         raise ValueError(f'Unexpected cut-start color difference: {errors.tolist()}')
     pcm = np.fromfile(args.pcm, np.float32)
@@ -105,6 +136,7 @@ def main():
               'duration_seconds': float(info['format']['duration']), 'bytes': args.export.stat().st_size,
               'decode': 'passed', 'verified_fps': fps, 'video': {k: video.get(k) for k in properties},
               'cut_start_color_error_0_255': errors.tolist(), 'audio_sync': checks,
+              'intentional_overlay_regions': regions,
               'visual_review_required': 'Confirm real strike, full finish and all tracked/occluded ball positions.'}
     args.report.write_text(json.dumps(report, indent=2, ensure_ascii=False))
     print(json.dumps({'shots': len(clips), 'frames': expected, 'max_audio_delay_ms': max(abs(c['delay_ms']) for c in checks),

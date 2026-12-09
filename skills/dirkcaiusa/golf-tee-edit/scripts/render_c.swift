@@ -2,11 +2,116 @@ import Foundation
 import AVFoundation
 import CoreGraphics
 import VideoToolbox
+import CoreText
 
 struct Trace: Decodable { let start: Double; let end: Double; let points: [[Double]]; let times: [Double] }
+struct Scorecard: Decodable {
+    let start_frame: Int
+    let end_frame_exclusive: Int
+    let par: Int
+    let stroke: Int?
+    let shot_label: String?
+    let hole_label: String?
+    let gross_score: Int?
+    let completion: String?
+    let score_source: String?
+    let result_after_frame: Int?
+    let x: Double?
+    let y: Double?
+    let width: Double?
+}
+struct CardLayer { let mask: [UInt8]; let color: [UInt32] }
+struct CardRaster { let x: Int; let y: Int; let w: Int; let h: Int; let layers: [CardLayer] }
 struct ToolError: Error, CustomStringConvertible { let description: String }
 func require(_ ok: Bool, _ message: String) throws {
     if !ok { throw ToolError(description: message) }
+}
+
+// Rasterize only the small graphic region. The source picture never passes
+// through an SDR RGB compositor; masks blend into the native HLG P010 planes.
+func cardRaster(_ card: Scorecard, _ w: Int, _ h: Int, _ cw: Double, _ ch: Double) throws -> CardRaster {
+    let px = (card.x ?? cw * 0.06) * Double(w) / cw
+    let py = (card.y ?? ch * 0.085) * Double(h) / ch
+    let pw = (card.width ?? cw * 0.556) * Double(w) / cw
+    try require([px, py, pw].allSatisfy { $0.isFinite } && px >= 0 && py >= 0 && pw >= 120,
+                "Invalid scorecard position/width.")
+    try require(px + pw <= Double(w) && py + pw * 132 / 600 <= Double(h),
+                "Scorecard lies outside the frame.")
+    let x = Int(px) & ~1, y = Int(py) & ~1, width = Int(pw) & ~1
+    let height = Int(Double(width) * 132 / 600) & ~1
+    try require(x + width <= w && y + height <= h, "Scorecard lies outside the frame.")
+    let final = card.gross_score != nil
+    let diff = (card.gross_score ?? card.par) - card.par
+    let scoreText = diff == 0 ? "E" : (diff > 0 ? "+\(diff)" : "\(diff)")
+    let resultNames = [-2: "EAGLE", -1: "BIRDIE", 0: "PAR", 1: "BOGEY", 2: "DOUBLE BOGEY"]
+    var title = "PAR \(card.par)"
+    if let hole = card.hole_label, !hole.isEmpty { title = "\(hole) · \(title)" }
+    if let gross = card.gross_score { title += " · \(gross) 杆" }
+    let outcome = card.completion == "conceded" ? "免推" : (card.completion == "picked_up" ? "捡球" : "本洞完成")
+    let subtitle = final ? "\(outcome) · \(resultNames[diff] ?? scoreText)" : (card.shot_label ?? "本洞进行中")
+    var layers: [CardLayer] = []
+    func layer(_ color: [UInt32], _ paint: (CGContext) -> Void) {
+        var mask = [UInt8](repeating: 0, count: width * height)
+        mask.withUnsafeMutableBytes { bytes in
+            let ctx = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+            ctx.translateBy(x: 0, y: CGFloat(height)); ctx.scaleBy(x: CGFloat(width) / 600, y: -CGFloat(height) / 132)
+            ctx.setFillColor(gray: 1, alpha: 1)
+            ctx.addPath(CGPath(roundedRect: CGRect(x: 0, y: 0, width: 600, height: 132), cornerWidth: 6, cornerHeight: 6, transform: nil))
+            ctx.clip(); paint(ctx)
+        }
+        layers.append(CardLayer(mask: mask, color: color))
+    }
+    func text(_ ctx: CGContext, _ value: String, _ x: CGFloat, _ top: CGFloat, _ maxWidth: CGFloat, _ size: CGFloat, _ centered: Bool = false) {
+        func line(_ fontSize: CGFloat) -> CTLine {
+            let attrs = [kCTFontAttributeName: CTFontCreateWithName("PingFangSC-Semibold" as CFString, fontSize, nil),
+                         kCTForegroundColorAttributeName: CGColor(gray: 1, alpha: 1)] as CFDictionary
+            return CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, value as CFString, attrs)!)
+        }
+        var run = line(size)
+        var length = CGFloat(CTLineGetTypographicBounds(run, nil, nil, nil))
+        let fitted = length > maxWidth ? size * maxWidth / length : size
+        if fitted != size { run = line(fitted); length = CGFloat(CTLineGetTypographicBounds(run, nil, nil, nil)) }
+        ctx.saveGState()
+        ctx.translateBy(x: x + (centered ? (maxWidth - length) / 2 : 0), y: top + fitted)
+        ctx.scaleBy(x: 1, y: -1); ctx.textMatrix = .identity; ctx.textPosition = .zero
+        CTLineDraw(run, ctx); ctx.restoreGState()
+    }
+    layer([760, 512, 512]) { $0.fill(CGRect(x: 0, y: 0, width: 600, height: 132)) }
+    layer([250, 490, 465]) {
+        $0.fill(CGRect(x: 0, y: 80, width: 470, height: 52))
+        if !final { $0.fill(CGRect(x: 470, y: 0, width: 130, height: 132)) }
+    }
+    if final { layer([340, 485, 570]) { $0.fill(CGRect(x: 470, y: 0, width: 130, height: 132)) } }
+    layer([145, 512, 512]) { text($0, title, 24, 20, 422, 31) }
+    layer([760, 512, 512]) {
+        text($0, subtitle, 24, 90, 422, 22)
+        text($0, final ? scoreText : String(card.stroke!), 480, 12, 110, final ? 48 : 54, true)
+        text($0, final ? "本洞" : "SHOT", 480, 88, 110, 16, true)
+    }
+    return CardRaster(x: x, y: y, w: width, h: height, layers: layers)
+}
+
+func blendCard(_ card: CardRaster, _ buffer: CVPixelBuffer) {
+    let yp = CVPixelBufferGetBaseAddressOfPlane(buffer, 0)!.assumingMemoryBound(to: UInt16.self)
+    let uvp = CVPixelBufferGetBaseAddressOfPlane(buffer, 1)!.assumingMemoryBound(to: UInt16.self)
+    let ys = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0) / 2
+    let uvs = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1) / 2
+    for layer in card.layers {
+        for y in 0..<card.h { for x in 0..<card.w {
+            let a = UInt32(layer.mask[y * card.w + x]); if a == 0 { continue }
+            let i = (card.y + y) * ys + card.x + x
+            yp[i] = UInt16((UInt32(yp[i]) * (255 - a) + (layer.color[0] << 6) * a + 127) / 255)
+        } }
+        for y in stride(from: 0, to: card.h, by: 2) { for x in stride(from: 0, to: card.w, by: 2) {
+            let a = (UInt32(layer.mask[y * card.w + x]) + UInt32(layer.mask[y * card.w + x + 1]) +
+                     UInt32(layer.mask[(y + 1) * card.w + x]) + UInt32(layer.mask[(y + 1) * card.w + x + 1]) + 2) / 4
+            if a == 0 { continue }
+            let i = ((card.y + y) / 2) * uvs + card.x + x
+            uvp[i] = UInt16((UInt32(uvp[i]) * (255 - a) + (layer.color[1] << 6) * a + 127) / 255)
+            uvp[i + 1] = UInt16((UInt32(uvp[i + 1]) * (255 - a) + (layer.color[2] << 6) * a + 127) / 255)
+        } }
+    }
 }
 
 @main struct RenderC {
@@ -16,13 +121,14 @@ func require(_ ok: Bool, _ message: String) throws {
     }
     static func run() async throws {
         let args = CommandLine.arguments
-        try require(args.count == 7, "Usage: render_c INPUT.mov TRACES.json OUTPUT.mov FPS COORD_WIDTH COORD_HEIGHT")
+        try require(args.count == 7 || args.count == 8, "Usage: render_c INPUT.mov TRACES.json OUTPUT.mov FPS COORD_WIDTH COORD_HEIGHT [SCORECARDS.json]")
         guard let fps = Int32(args[4]), let cw = Double(args[5]), let ch = Double(args[6]) else {
             throw ToolError(description: "FPS must be an integer; coordinate dimensions must be numeric.")
         }
         try require(fps > 0 && fps <= 120 && cw.isFinite && ch.isFinite && cw > 0 && ch > 0, "Invalid FPS or coordinate dimensions.")
         try require(!FileManager.default.fileExists(atPath: args[3]), "Output exists; use a new path.")
         let traces = try JSONDecoder().decode([Trace].self, from: Data(contentsOf: URL(fileURLWithPath: args[2])))
+        let cards = args.count == 8 ? try JSONDecoder().decode([Scorecard].self, from: Data(contentsOf: URL(fileURLWithPath: args[7]))) : []
         let asset = AVURLAsset(url: URL(fileURLWithPath: args[1]))
         let tracks = try await asset.loadTracks(withMediaType: .video)
         try require(!tracks.isEmpty, "No video stream.")
@@ -48,6 +154,23 @@ func require(_ ok: Bool, _ message: String) throws {
         try require(abs(Double(w) / Double(h) - cw / ch) < 0.0001, "Tracking canvas and video have different aspect ratios.")
         let sx = Double(w) / cw, sy = Double(h) / ch
         let unit = CGFloat(min(w, h)) / 2160
+        var cardEnd = 0
+        var cardRasters: [CardRaster] = []
+        for card in cards {
+            try require(card.start_frame >= cardEnd && card.end_frame_exclusive > card.start_frame &&
+                        Double(card.end_frame_exclusive) / Double(fps) <= duration.seconds + 0.001, "Invalid/overlapping scorecard intervals.")
+            try require(card.par > 0, "Scorecard par must be positive.")
+            if let score = card.gross_score {
+                try require(score > 0 && !(card.score_source ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                            "Final score needs a positive confirmed score and its source.")
+                try require(["holed", "conceded", "picked_up"].contains(card.completion ?? ""), "Final score needs an honest completion state.")
+                try require(card.result_after_frame != nil && card.result_after_frame! >= 0 && card.start_frame >= card.result_after_frame!,
+                            "Do not show the final score before its confirmed result frame.")
+            } else {
+                try require((card.stroke ?? 0) > 0, "Playing scorecards need a confirmed stroke number.")
+            }
+            cardRasters.append(try cardRaster(card, w, h, cw, ch)); cardEnd = card.end_frame_exclusive
+        }
         var previousEnd = 0.0
         for tr in traces {
             try require(tr.start.isFinite && tr.end.isFinite && tr.start >= previousEnd - 1e-7
@@ -172,6 +295,9 @@ func require(_ ok: Bool, _ message: String) throws {
                             } }
                         }
                     }
+                }
+                if let index = cards.firstIndex(where: { frame >= $0.start_frame && frame < $0.end_frame_exclusive }) {
+                    blendCard(cardRasters[index], buffer)
                 }
                 CVPixelBufferUnlockBaseAddress(source, .readOnly); CVPixelBufferUnlockBaseAddress(buffer, [])
                 while !input.isReadyForMoreMediaData {

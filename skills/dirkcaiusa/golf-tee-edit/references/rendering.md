@@ -10,6 +10,8 @@ SDR、PQ、VFR、非整数帧率或混合方向素材不套用 HLG 标签。选�
 
 ## 文件约定
 
+单洞/多洞先按 [整洞流程](full-hole-editing.md) 建立 `holes.json`，用 `scripts/plan_holes.py` 生成下述 `edit.json` 和章节帧区间。计划器不做媒体兼容性检查；这一步仍需按上方支持范围执行。
+
 `edit.json`：`fps` 必须是与源片一致的正整数。切点是源片视频的帧编号，结束帧不包含在片段内。附加 `takeaway_frame`、`impact_frame`、拍摄时间等审查字段不会影响脚本。
 
 ```json
@@ -72,3 +74,7 @@ python3 "$SKILL_DIR/scripts/verify_export.py" "$WORK_DIR/edit.json" "$WORK_DIR/c
 - iPhone 的容器平均/名义帧率可能因末帧时长而略偏离 30。`native_cut` 校验选中区间的实际样本 PTS 与帧数，而不是只比较平均帧率；真正的变帧率或 29.97 仍需另行处理。
 - MOV edit list 可保留不显示的预滚帧，使 `avg_frame_rate` 看起来不等于播放帧率。验收用实际解码帧数和排除弃用预滚后的 PTS 检查时序，不以两段元数据字符串相同作为同步证明。
 - 命令中设置了颜色参数不等于输出实际携带了这些标签，先用 `ffprobe` 检查。`native_cut` 拒绝缺失色彩标签的源片，并在导出后核对标签；变化时以失败结束，留下的文件仅供排查，不得作为成片交付。
+
+## 整洞分组与记分卡
+
+使用 `auto_group_holes.py` 根据拍摄时间和已核实的击球场景分组，再由 `plan_holes.py` 生成剪辑点。`render_c` 支持可选 `SCORECARDS.json` 参数；HLG 记分卡只改变局部 P010 像素。调用示例、成绩时机和 `verify_export.py --exclude-regions` 见 [分洞与记分卡](scorecards-and-grouping.md)。
