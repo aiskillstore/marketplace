@@ -11,6 +11,29 @@ const TERMINAL_STATUSES = new Set([
 ]);
 // Statuses that need a decision outside the poller, such as resolving billing.
 const PAUSE_STATUSES = new Set(["billing_required"]);
+// POST actions that start, change, or charge paid work. pricing:estimate,
+// artifact-manifests, and reference-image uploads are free and not listed.
+const PAID_ACTIONS = new Set([
+  "generate",
+  "edit",
+  "animate",
+  "approve",
+  "regenerate-failed-items",
+  "retry",
+  "revise",
+  "convert",
+  "optimize",
+  "render",
+  "retopologize",
+  "resume",
+  "cancel",
+]);
+
+function paidAction(method, pathname) {
+  if (String(method || "GET").toUpperCase() !== "POST") return null;
+  const action = /:([a-z-]+)$/.exec(pathname)?.[1];
+  return action && PAID_ACTIONS.has(action) ? action : null;
+}
 
 function assertMintBaseUrl(baseUrl) {
   let parsed;
@@ -52,6 +75,12 @@ export async function mintApiRequest(pathname, options = {}) {
   const url = new URL(`${baseUrl}${pathname}`);
   if (url.origin !== MINT_API_ORIGIN) {
     throw new Error(`The Mint API key is only sent to ${MINT_API_ORIGIN}.`);
+  }
+  const action = paidAction(options.method, url.pathname);
+  if (action && options.paidWorkApproved !== true) {
+    throw new Error(
+      `Mint API :${action} can spend Credits. Pass paidWorkApproved: true only after the user approves the account, the action, and a Credit limit.`,
+    );
   }
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
@@ -113,6 +142,30 @@ export function isPausedOperation(operation) {
   return PAUSE_STATUSES.has(operation?.status);
 }
 
+// Non-secret operation fields for logs and transcripts. Fetch files through
+// asset manifests rather than printing URLs or server-provided error text.
+export function summarizeOperation(operation) {
+  const billing = operation?.billing;
+  return {
+    id: operation?.id ?? null,
+    type: operation?.type ?? null,
+    status: operation?.status ?? null,
+    resource: operation?.resource
+      ? { type: operation.resource.type ?? null, id: operation.resource.id ?? null }
+      : null,
+    credits: operation?.credits ?? null,
+    billing: billing
+      ? {
+          reason: billing.reason ?? null,
+          requiredCredits: billing.requiredCredits ?? null,
+          availableCredits: billing.availableCredits ?? null,
+          actionUrl: billing.actionUrl ?? null,
+        }
+      : null,
+    error: operation?.error ? { code: operation.error.code ?? null } : null,
+  };
+}
+
 function retryAfterMs(value, nowMs) {
   if (value === null || value === undefined || value === "") return null;
   const seconds = Number(value);
@@ -147,8 +200,12 @@ export async function pollMintOperation(operationId, options = {}) {
     if (remaining <= 0) throw timeoutError(operationId);
     let body;
     try {
+      // Status reads are plain GETs: no caller method, body, or retry key.
       ({ body } = await mintApiRequest(`/operations/${operationId}`, {
-        ...options,
+        config: options.config,
+        env: options.env,
+        fetchImpl: options.fetchImpl,
+        signal: options.signal,
         requestTimeoutMs: Math.min(requestTimeoutMs, remaining),
       }));
     } catch (error) {

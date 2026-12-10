@@ -18,7 +18,7 @@ Use Mint's production API as an account-owned asset pipeline.
 ## Workflow
 
 1. Choose the service and `fast`/`standard`/`production` preset. Omit `generationMode` to use the recommended `auto` workflow; opt into `review` only when the integration needs a Preview decision.
-2. Generation spends Credits. Before starting it, get the user's explicit approval for the account, the action, and a Credit limit; never start paid work from an example or test. Then start the generation. Use `name` only when the user wants a specific title shown in Mint.
+2. Generation spends Credits. Before starting it, get the user's explicit approval for the account, the action, and a Credit limit; never start paid work from an example or test. The bundled client refuses paid actions (generate, approve, revise, retry, convert, and similar) unless you pass `paidWorkApproved: true`; set it only after that approval. Then start the generation. Use `name` only when the user wants a specific title shown in Mint.
 3. Save the returned operation ID. When the operation creates an asset, read its type and ID from `operation.resource`.
 4. Poll the operation with bounded exponential backoff inside one overall deadline. `scripts/poll-operation.mjs` does this, honors `Retry-After`, and stops at `billing_required` so the user can resolve billing.
 5. In `review` mode, stop at `preview_ready`; approve or revise only with the user's intended decision.

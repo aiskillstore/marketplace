@@ -19,8 +19,11 @@ Minimal model request with the bundled client (Node 20+). It sends the key only 
 ```js
 import { mintApiRequest } from "./scripts/api-client.mjs";
 
+// Generation spends Credits: set paidWorkApproved only after the user approves
+// the account, the action, and a Credit limit. The client refuses paid actions otherwise.
 const { body: operation } = await mintApiRequest("/models:generate", {
   method: "POST",
+  paidWorkApproved: true,
   body: {
     prompt: "A hand-painted treasure chest",
     name: "Treasure chest",
@@ -30,18 +33,19 @@ const { body: operation } = await mintApiRequest("/models:generate", {
 console.log(operation.id);
 ```
 
-The same request with curl. The header goes in on standard input, so the key never appears in the process arguments:
+The same request with curl 8.3 or later. curl reads the key from the environment itself, so it never appears in the process arguments or in shell traces such as `set -x`:
 
 ```bash
-printf 'header = "Authorization: Bearer %s"\n' "$MINT_API_KEY" |
-  curl --config - https://api.mint.gg/v1/models:generate \
-    -X POST \
-    -H "Content-Type: application/json" \
-    -d '{
-      "prompt": "A hand-painted treasure chest",
-      "name": "Treasure chest",
-      "generationPreset": "standard"
-    }'
+curl --variable %MINT_API_KEY \
+  --expand-header 'Authorization: Bearer {{MINT_API_KEY}}' \
+  https://api.mint.gg/v1/models:generate \
+  -X POST \
+  -H "Content-Type: application/json" \
+  -d '{
+    "prompt": "A hand-painted treasure chest",
+    "name": "Treasure chest",
+    "generationPreset": "standard"
+  }'
 ```
 
 Use `GET /v1/me` when identity is relevant and `GET /v1/usage` before authorized paid testing or when diagnosing Credits. They are not prerequisites for every ordinary generation.

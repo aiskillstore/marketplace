@@ -4,6 +4,7 @@ import {
   mintApiRequest,
   pollMintOperation,
   readMintApiConfig,
+  summarizeOperation,
 } from "./api-client.mjs";
 
 const config = {
@@ -35,6 +36,7 @@ test("sends bearer auth and an optional retry key", async () => {
   await mintApiRequest("/models:generate", {
     config,
     method: "POST",
+    paidWorkApproved: true,
     idempotencyKey: "model-001",
     body: { prompt: "A crate" },
     fetchImpl: async (url, init) => {
@@ -52,6 +54,7 @@ test("omits retry keys from normal mutations", async () => {
   await mintApiRequest("/models:generate", {
     config,
     method: "POST",
+    paidWorkApproved: true,
     body: { prompt: "A crate" },
     fetchImpl: async (url, init) => {
       request = { url, init };
@@ -224,4 +227,66 @@ test("connection summary omits the key prefix and email", async () => {
     credits: { totalAvailable: 120, totalReserved: 5 },
   });
   assert.doesNotMatch(JSON.stringify(summary), /mint_live_ab|owner@example\.com/);
+});
+
+test("refuses paid actions without explicit approval", async () => {
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return jsonResponse({ object: "operation", id: "op_9" }, 202);
+  };
+  for (const path of ["/models:generate", "/models/m_1:convert", "/operations/op_1:resume"]) {
+    await assert.rejects(
+      mintApiRequest(path, { config, method: "POST", body: {}, fetchImpl }),
+      /paidWorkApproved/,
+    );
+  }
+  assert.equal(calls, 0);
+  await mintApiRequest("/pricing:estimate", { config, method: "POST", body: {}, fetchImpl });
+  await mintApiRequest("/models:generate", {
+    config,
+    method: "POST",
+    paidWorkApproved: true,
+    body: {},
+    fetchImpl,
+  });
+  assert.equal(calls, 2);
+});
+
+test("polls with plain GET requests even when given mutation options", async () => {
+  let request;
+  await pollMintOperation("op_5", {
+    config,
+    method: "POST",
+    body: { prompt: "A crate" },
+    idempotencyKey: "model-001",
+    paidWorkApproved: true,
+    fetchImpl: async (url, init) => {
+      request = { url, init };
+      return jsonResponse({ object: "operation", id: "op_5", status: "succeeded" });
+    },
+  });
+  assert.equal(request.url, "https://api.mint.gg/v1/operations/op_5");
+  assert.equal(request.init.method, "GET");
+  assert.equal(request.init.body, undefined);
+  assert.equal(request.init.headers["Idempotency-Key"], undefined);
+});
+
+test("operation summary omits asset URLs and server error text", () => {
+  const summary = summarizeOperation({
+    object: "operation",
+    id: "op_6",
+    type: "world",
+    status: "billing_required",
+    prompt: "A private prompt",
+    resource: { type: "world", id: "w_1" },
+    assets: { panoUrl: "https://cdn.example/pano.jpg?signature=abc" },
+    credits: { estimated: 40, reserved: 0, finalized: null, availableAfterReservation: 10 },
+    billing: { reason: "insufficient_credits", requiredCredits: 40, availableCredits: 10, actionUrl: "https://mint.gg/packs" },
+    error: { code: "billing_required", message: "Server detail" },
+  });
+  assert.deepEqual(summary.resource, { type: "world", id: "w_1" });
+  assert.equal(summary.billing.actionUrl, "https://mint.gg/packs");
+  assert.deepEqual(summary.error, { code: "billing_required" });
+  assert.doesNotMatch(JSON.stringify(summary), /signature=abc|Server detail|A private prompt/);
 });
