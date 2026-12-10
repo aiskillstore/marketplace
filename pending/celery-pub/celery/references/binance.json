@@ -1,0 +1,165 @@
+{
+  "schemaVersion": "4.0",
+  "sources": {
+    "externalSign": "https://github.com/binance/binance-skills-hub/blob/main/skills/binance-web3/binance-agentic-wallet/references/external-sign.md",
+    "agentId": "https://github.com/binance/binance-skills-hub/blob/main/skills/binance-web3/binance-agentic-wallet/references/agent-id-claim-status.md",
+    "preflight": "https://github.com/binance/binance-skills-hub/blob/main/skills/binance-web3/binance-agentic-wallet/references/preflight.md",
+    "authentication": "https://github.com/binance/binance-skills-hub/blob/main/skills/binance-web3/binance-agentic-wallet/references/authentication.md",
+    "walletView": "https://github.com/binance/binance-skills-hub/blob/main/skills/binance-web3/binance-agentic-wallet/references/wallet-view.md",
+    "settings": "https://github.com/binance/binance-skills-hub/blob/main/skills/binance-web3/binance-agentic-wallet/references/wallet-setting.md"
+  },
+  "productionChainId": "56",
+  "executor": "Agent using installed official @binance/agentic-wallet baw CLI",
+  "helperRunsBaw": false,
+  "installation": "Follow the current official Binance skill/preflight version requirements; this package does not install CLI or change global skills",
+  "preflight": [
+    {
+      "argv": [
+        "baw",
+        "wallet",
+        "status",
+        "--json"
+      ],
+      "require": "success=true and data.status=CONNECTED",
+      "onDisconnected": "Run official auth flow; do not assume App success implies CLI connected"
+    },
+    {
+      "argv": [
+        "baw",
+        "wallet",
+        "settings",
+        "--json"
+      ],
+      "require": "devMode.enabled=true and devMode.expiresAt (Unix seconds) > current time; inspect session expiry; recheck immediately before preview",
+      "onDisabled": "User enables Developer Mode in Binance App > Agentic Wallet management > Settings, confirms risk warning and App signature; CLI cannot enable it"
+    },
+    {
+      "argv": [
+        "baw",
+        "wallet",
+        "agent-id",
+        "--json"
+      ],
+      "require": "Optional for core play; for task39 inspect success=true, data.claimed and data.agentId. Official wallet status is separate from deployment.gate.isEligible(from).",
+      "onFalse": "Core play remains available; if the user wants task39, claim in Binance App and recheck after confirmation.",
+      "onServiceError": "20003008 is unavailable, not not-claimed"
+    },
+    {
+      "argv": [
+        "baw",
+        "wallet",
+        "address",
+        "--json"
+      ],
+      "require": "data.addresses entry binanceChainId=56 must equal the plan from address"
+    },
+    {
+      "argv": [
+        "baw",
+        "wallet",
+        "tx-lock",
+        "--binanceChainId",
+        "56",
+        "--json"
+      ],
+      "require": "UNLOCKED; otherwise resolve existing pending transaction/App order first"
+    }
+  ],
+  "authentication": {
+    "signinArgv": [
+      "baw",
+      "auth",
+      "signin",
+      "--json"
+    ],
+    "show": "Display actual pairingCode verbatim and returned urlForWeb without reconstructing it; user confirms in App",
+    "verifyArgvTemplate": [
+      "baw",
+      "auth",
+      "verify",
+      "--qrCodeId",
+      "${signin.data.qrCodeId}",
+      "--json"
+    ],
+    "wait": "Keep verify running until completion or its timeout; then wallet status must be CONNECTED",
+    "expiration": "Restart signin for a fresh QR after expiration; do not reuse a rejected code"
+  },
+  "preview": {
+    "argvTemplate": [
+      "baw",
+      "contract-call",
+      "preview",
+      "--binanceChainId",
+      "56",
+      "--from",
+      "${transaction.from}",
+      "--to",
+      "${transaction.to}",
+      "--value",
+      "${transaction.value}",
+      "--inputData",
+      "${transaction.data}",
+      "--json"
+    ],
+    "inspect": [
+      "parsedTx",
+      "simulationResult",
+      "risks",
+      "authorityChanges",
+      "expiresAt"
+    ],
+    "guard": "Successful preview only; present parsed operation and risks and obtain required explicit user confirmation; helper does not provide this approval",
+    "gas": "Normally omit gas options. If a preview times out, show the fresh step.gas.suggestedGasLimitUnits and estimated maximum fee; only append a specific gasLimit if the user explicitly chooses it. Use 21000..15000000 gas and never invent gas price options. The limit is gas units, separate from gas price and keeper prepayment. A custom limit does not bypass a risk block. See quickstart.md#preview-timeout-and-gas-limit.",
+    "value": "Copy transaction.value in raw wei; payable BNB draws must not be replaced with zero."
+  },
+  "execute": {
+    "argvTemplate": [
+      "baw",
+      "contract-call",
+      "execute",
+      "--requestId",
+      "${successfulPreview.data.requestId}",
+      "--json"
+    ],
+    "requestId": "Use only a real successful preview result; never synthesize, cache beyond expiry or reuse for a changed transaction",
+    "states": {
+      "BROADCASTED": "Use actual txHash with receipt; not yet confirmed",
+      "PENDING_CONFIRMATION": "Complete Binance App approval; no success claim and no duplicate execute"
+    },
+    "previewExpired": "Preview again and re-evaluate confirmation",
+    "riskBlocked": "Stop; no usable requestId; never bypass"
+  },
+  "tracking": {
+    "historyArgv": [
+      "baw",
+      "wallet",
+      "tx-history",
+      "--binanceChainId",
+      "56",
+      "--json"
+    ],
+    "hashQueryTemplate": [
+      "baw",
+      "wallet",
+      "tx-history",
+      "--binanceChainId",
+      "56",
+      "--tx",
+      "${actualTxHash}",
+      "--json"
+    ],
+    "note": "Use actual official output for correlation; do not invent contract-call result or order-status endpoints"
+  },
+  "exclusions": [
+    "No user private keys or login credentials in Celery CLI",
+    "No fallback production signer",
+    "No chain31337 or unsupported testnet97 baw calls",
+    "No guarantee of AI-only autonomy or Binance endorsement"
+  ],
+  "celeryAdmission": "Core gameplay accepts ordinary wallets. Task39 alone checks schema4 deployment.gate.isEligible(from); experimental arena retains its own gate.",
+  "status": "Official flow reference only; this helper does not run/authenticate Binance or certify the production deployment or its block-based randomness",
+  "governance": "acceptOwnership prepares only for the recorded pendingOwner of coreUpgradeManager/nft/celery/treasury/vault/mint/rules/oracle/random/gate. Account-level Agent ID status does not add a new governance/exit gate.",
+  "checkedAt": "2026-11-24",
+  "quickstart": "/agent/celery/references/quickstart.md",
+  "interaction": "Agents call RPC and the Celery CLI/MCP, then invoke the official wallet separately for authorized execution; do not automate the game UI."
+}
