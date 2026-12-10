@@ -5,8 +5,8 @@
 先由具备视觉能力的 Agent 检查画面并识别正式击球事件、类型和切点，再运行规则分洞。不是仅凭文件名分组，也不是无人值守的视频分类模型。
 
 ```bash
-python3 "$SKILL_DIR/scripts/auto_group_holes.py" "$WORK_DIR/events.json" "$WORK_DIR/holes.json"
-python3 "$SKILL_DIR/scripts/plan_holes.py" "$WORK_DIR/holes.json" "$WORK_DIR/planned"
+python3 "$SKILL_DIR/scripts/auto_group_holes.py" "$WORK_DIR/events.json" "$WORK_DIR/holes.json" --work-dir "$WORK_DIR" --media-root "$MEDIA_DIR"
+python3 "$SKILL_DIR/scripts/plan_holes.py" "$WORK_DIR/holes.json" "$WORK_DIR/planned" --work-dir "$WORK_DIR"
 ```
 
 `events.json` 使用 `{"fps": 30, "events": [...], "confirmed_holes": {...}}`。每个事件沿用 [整洞清单](full-hole-editing.md) 中的 shot 字段，另可提供：
@@ -22,10 +22,10 @@ python3 "$SKILL_DIR/scripts/plan_holes.py" "$WORK_DIR/holes.json" "$WORK_DIR/pla
 
 ## HLG 记分卡
 
-`render_c.swift` 可选第八个参数是 `scorecards.json`。使用空轨迹数组 `[]` 可只渲染记分卡；旧七参数调用不变。输出为原色 HLG 画面上的局部图形，不能将 SDR/PQ 视频改标签后送入本工具。
+`render_c.swift` 可选第八个参数是 `scorecards.json`。使用空轨迹数组 `[]` 可只渲染记分卡；位置参数保留原顺序，0.2.1 起另外必传 `--work-dir`；Swift 编译同时加入 `media_scope.swift`，见 [渲染说明](rendering.md)。输出为原色 HLG 画面上的局部图形，不能将 SDR/PQ 视频改标签后送入本工具。
 
 ```bash
-"$WORK_DIR/render_c" "$WORK_DIR/clean_upright.mov" "$WORK_DIR/traces.json" "$WORK_DIR/cards_video.mov" 30 1080 1920 "$WORK_DIR/scorecards.json"
+"$WORK_DIR/render_c" "$WORK_DIR/clean_upright.mov" "$WORK_DIR/traces.json" "$WORK_DIR/cards_video.mov" 30 1080 1920 "$WORK_DIR/scorecards.json" --work-dir "$WORK_DIR"
 ```
 
 布局借鉴 GolfCam 的信息层级：白底 Par/洞号、深绿场景栏、右侧当前杆数；结果出现后显示成绩和结束方式。没有洞号时只显示 Par。不要复制品牌标识。`x/y/width` 使用跟踪画布坐标，卡片高度为宽度的 `132/600`，输出像素按比例换算；逐镜头检查球、人物、球洞与平台控件是否被挡。
@@ -58,7 +58,7 @@ python3 "$SKILL_DIR/scripts/plan_holes.py" "$WORK_DIR/holes.json" "$WORK_DIR/pla
 ```
 
 ```bash
-python3 "$SKILL_DIR/scripts/verify_export.py" "$WORK_DIR/edit.json" "$WORK_DIR/clean_upright.mov" "$WORK_DIR/original_audio.f32" "$WORK_DIR/final.mov" "$WORK_DIR/verification.json" --exclude-regions "$WORK_DIR/overlay_regions.json"
+python3 "$SKILL_DIR/scripts/verify_export.py" "$WORK_DIR/edit.json" "$WORK_DIR/clean_upright.mov" "$WORK_DIR/original_audio.f32" "$WORK_DIR/final.mov" "$WORK_DIR/verification.json" --exclude-regions "$WORK_DIR/overlay_regions.json" --work-dir "$WORK_DIR"
 ```
 
 只排除实际图形覆盖范围；至少保留半幅背景用于比较。工具仍检查完整解码、帧数、PTS、HLG 标签与逐段原声同步。另看卡片字形、球路、真实结束状态、记分时机，并比较原片与干净母版，不能只比较两个已被改变的输出。

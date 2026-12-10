@@ -46,7 +46,7 @@
 `scripts/plan_holes.py` 把人工核实的洞/杆清单展开成现有渲染器接受的 `edit.json`，并生成 `chapters.json`（每洞在母版中的帧区间、秒数、已拍杆数、经确认的成绩和缺片提示）。它不读取画面、不自动找切点，也不把片段数量换算成成绩。
 
 ```bash
-python3 "$SKILL_DIR/scripts/plan_holes.py" "$WORK_DIR/holes.json" "$WORK_DIR/planned"
+python3 "$SKILL_DIR/scripts/plan_holes.py" "$WORK_DIR/holes.json" "$WORK_DIR/planned" --work-dir "$WORK_DIR"
 ```
 
 输出目录必须不存在。将 `planned/edit.json` 交给 [现有渲染流程](rendering.md)。源视频存在性、实际帧数、帧率/色彩兼容性仍须由盘点和渲染预检核对。29.97/VFR 不通过此整数帧计划器强转；用准确 PTS 的替代流程。

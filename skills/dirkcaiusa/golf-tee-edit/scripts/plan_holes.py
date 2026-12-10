@@ -6,6 +6,7 @@ No media detection, scoring inference, scorecard rendering or uploads.
 import argparse
 import json
 from pathlib import Path
+from media_io import FileScope, add_scope_arguments
 
 
 def integer(value, label, minimum=0):
@@ -120,7 +121,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('ledger', type=Path)
     parser.add_argument('output_directory', type=Path)
+    add_scope_arguments(parser)
     args = parser.parse_args()
+    scope = FileScope(args.work_dir, args.media_root)
+    args.ledger = scope.input(args.ledger)
+    args.output_directory = scope.output(args.output_directory)
     edit, report = build_plan(json.loads(args.ledger.read_text()))
     args.output_directory.mkdir(parents=True, exist_ok=False)
     for name, data in (('edit.json', edit), ('chapters.json', report)):

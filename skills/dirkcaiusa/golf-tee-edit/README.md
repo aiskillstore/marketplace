@@ -1,6 +1,6 @@
 # Golf Tee Edit · 高尔夫开球与整洞剪辑
 
-作者 **dirkcaiusa** · **0.2.0** · [MIT](LICENSE)
+作者 **dirkcaiusa** · **0.2.1** · [MIT](LICENSE)
 
 [English guide](#english) · [中文说明](#能做什么)
 
@@ -34,15 +34,25 @@ Agent 需要能够读取本地视频、查看视频帧、执行命令并保存�
 
 本地脚本不调用云端服务、不要求 API Key、不自带上传或发布功能。Agent 如何处理输入文件仍取决于所用宿主及其配置。
 
+**0.2.1 安全修复：** 工具必须传入授权的 `--work-dir`，原片目录另用 `--media-root`；拒绝越界路径、URL、播放列表和外部媒体引用。报告采用独占创建，已有文件与软链接不会被覆盖。Swift 编译须加入 `media_scope.swift`，详见 [当前调用方式](references/rendering.md)。
+
 ## 安装与调用
+
+推荐使用固定的 [v0.2.1 发布包](https://github.com/dirkcaiusa/golf-tee-edit/releases/tag/v0.2.1)，下载 `golf-tee-edit-0.2.1-standard.zip` 与 `SHA256SUMS`，先校验再解压安装：
+
+```bash
+awk '$2 == "golf-tee-edit-0.2.1-standard.zip" {print}' SHA256SUMS | shasum -a 256 -c -
+```
+
+发布者是 `dirkcaiusa`；源码对应 Git 标签 `v0.2.1`。校验确认下载字节与作者发布内容一致，不等于独立安全背书。GitHub 和 npm 链接用于显式安装/升级，剪辑时不会从这些地址下载或执行远程指令。
 
 也可通过通用 `skills` CLI 安装（需要 Node.js 22.20 或更新版本）：
 
 ```bash
-npx skills add dirkcaiusa/golf-tee-edit --skill golf-tee-edit
+npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.2.1 --skill golf-tee-edit
 ```
 
-命令会让你选择安装到哪个 Agent。仅查看仓库中的技能可用 `npx skills add dirkcaiusa/golf-tee-edit --list`。CLI 能发现并安装此仓库，不代表 skills.sh 排行榜已经收录；榜单按实际安装数据更新。
+命令会让你选择安装到哪个 Agent。仅查看仓库中的技能可用 `npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.2.1 --list`。该命令固定安装包版本；升级时明确选择新发布标签。市场收录和安全审核状态以对应页面为准。
 
 下载 [Releases](https://github.com/dirkcaiusa/golf-tee-edit/releases) 的标准技能包，解压出 `golf-tee-edit` 文件夹，放入所用 Agent 的 skills 目录。例如：
 
@@ -86,7 +96,7 @@ GitHub Release 可下载不代表腾讯或豆包市场已审核上架；市场�
 
 ## English
 
-**Golf Tee Edit 0.2.0 · by dirkcaiusa · [MIT license](LICENSE)**
+**Golf Tee Edit 0.2.1 · by dirkcaiusa · [MIT license](LICENSE)**
 
 Turn long golf tee-shot recordings into an edit that keeps the real swings, their full finishes and the original on-course sound. Export a clean version and, if wanted, a matching version with a short, fading white ball trail.
 
@@ -108,12 +118,22 @@ This is an **agent workflow and local toolset**, not an unattended video editor 
 - About **one second before the real takeaway through the full finish**, adjusted to each shot.
 - Original framing, playback speed, colors and location audio. Filters, music, titles and progress graphics are optional requests, not defaults.
 - An optional **style C white trail** with a subtle dark edge and approximately **0.45 seconds of fading history**. Its head follows the visible ball center.
-- Short-term estimation after tracking is lost **only when you permit it**. The working record distinguishes observed and predicted positions; tracking returns to observed positions when the ball reappears. Without permission, the trail ends and fades at the last reliable position.
+- Short-term estimation after tracking is lost **only when you permit it**. The working record and delivery notes identify predicted intervals; publication copy should also disclose estimation. Tracking returns to observed positions when the ball reappears. Without permission, the trail ends and fades at the last reliable position.
 - Technical export checks and a visual/listening review of shot selection, full finishes, colors, ball positions and impact sound.
 
 There is no fixed shot count or assumed course layout. Predicted flight is not a distance measurement or proof of where the ball landed. The skill does not promise viral reach, a particular completion rate or a two-second exit-rate target.
 
+**0.2.1 security update:** all tools require an authorized `--work-dir`; use `--media-root` for source directories. Local readers reject paths outside those roots, URLs, playlists and external media references. Reports are created exclusively and cannot replace existing files or symlinks. Swift builds now include `media_scope.swift`; see the [current invocation guide](references/rendering.md#file-boundaries-english).
+
 ### Install and start
+
+For a reproducible install, download `golf-tee-edit-0.2.1-standard.zip` and `SHA256SUMS` from [release v0.2.1](https://github.com/dirkcaiusa/golf-tee-edit/releases/tag/v0.2.1), then verify before extracting:
+
+```bash
+awk '$2 == "golf-tee-edit-0.2.1-standard.zip" {print}' SHA256SUMS | shasum -a 256 -c -
+```
+
+The publisher is `dirkcaiusa`; source is pinned to Git tag `v0.2.1`. Checksums establish consistency with the publisher's bytes, not independent security approval. GitHub/npm links are distribution options used only for an explicitly requested install/update, not runtime-loaded editing instructions.
 
 From AgentSkill, use the install command shown on the listing:
 
@@ -124,7 +144,7 @@ From AgentSkill, use the install command shown on the listing:
 Alternatively, use the `skills` CLI with Node.js 22.20 or newer and select your target agent:
 
 ```bash
-npx skills add dirkcaiusa/golf-tee-edit --skill golf-tee-edit
+npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.2.1 --skill golf-tee-edit
 ```
 
 You can also download the standard package from [GitHub Releases](https://github.com/dirkcaiusa/golf-tee-edit/releases), extract the `golf-tee-edit` folder into your host's skills directory, then reload its skill discovery. For example, Codex can use `~/.codex/skills/golf-tee-edit/`. Installation alone does not establish that a host can read videos, inspect frames or execute the local tools.

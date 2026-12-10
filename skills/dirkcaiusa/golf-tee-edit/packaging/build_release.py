@@ -17,6 +17,7 @@ FILES = [
     "scripts/plan_holes.py", "scripts/auto_group_holes.py",
     "scripts/finish_audio.py", "scripts/native_cut.swift",
     "scripts/render_c.swift", "scripts/verify_export.py",
+    "scripts/media_io.py", "scripts/media_scope.swift",
 ]
 _, header, body = (ROOT / "SKILL.md").read_text().split("---", 2)
 BASE = yaml.safe_load(header)

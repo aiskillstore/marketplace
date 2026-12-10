@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts' / 'plan_holes.py'
 SPEC = importlib.util.spec_from_file_location('plan_holes', SCRIPT)
@@ -123,7 +125,7 @@ class HolePlanTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             ledger, output = Path(folder) / 'holes.json', Path(folder) / 'planned'
             ledger.write_text(json.dumps(sample()))
-            command = [sys.executable, str(SCRIPT), str(ledger), str(output)]
+            command = [sys.executable, str(SCRIPT), str(ledger), str(output), '--work-dir', folder]
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             edit = json.loads((output / 'edit.json').read_text())

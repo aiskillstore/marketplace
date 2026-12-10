@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+from media_io import FileScope, MEDIA_INPUT, add_scope_arguments
 
 
 def timestamp(value):
@@ -24,7 +25,7 @@ def timestamp(value):
 
 def media_time(path):
     info = json.loads(subprocess.check_output([
-        'ffprobe', '-v', 'error', '-show_entries', 'format_tags', '-of', 'json', str(path)]))
+        'ffprobe', '-v', 'error', *MEDIA_INPUT, '-show_entries', 'format_tags', '-of', 'json', str(path)]))
     tags = info['format'].get('tags', {})
     value = tags.get('com.apple.quicktime.creationdate') or tags.get('creation_time')
     if not value:
@@ -102,12 +103,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('events', type=Path)
     parser.add_argument('output', type=Path)
+    add_scope_arguments(parser)
     args = parser.parse_args()
-    if args.output.exists():
-        raise ValueError('Output exists; use a new path.')
+    scope = FileScope(args.work_dir, args.media_root)
+    args.events, args.output = scope.input(args.events), scope.output(args.output)
     data = json.loads(args.events.read_text())
     cache = {}
     for event in data['events']:
+        for clip in event.get('clips', []):
+            clip['source_path'] = str(scope.input(clip['source_path'], media=True))
         if not event.get('capture_time'):
             path = event['clips'][0]['source_path']
             if path not in cache:

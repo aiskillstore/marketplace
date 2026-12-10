@@ -7,17 +7,18 @@ import subprocess
 import sys
 import numpy as np
 from scipy.signal import correlate, correlation_lags
+from media_io import FileScope, MEDIA_INPUT, add_scope_arguments
 
 
 def probe(path):
     return json.loads(subprocess.check_output([
-        'ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', str(path)]))
+        'ffprobe', '-v', 'error', *MEDIA_INPUT, '-show_streams', '-show_format', '-of', 'json', str(path)]))
 
 
 def decode(path, height):
     hardware = ['-hwaccel', 'videotoolbox'] if sys.platform == 'darwin' else []
     result = subprocess.run([
-        'ffmpeg', '-v', 'error', *hardware, '-i', str(path), '-map', '0:v:0',
+        'ffmpeg', '-v', 'error', *hardware, *MEDIA_INPUT, '-i', str(path), '-map', '0:v:0',
         '-vf', f'scale=72:{height}', '-fps_mode', 'passthrough', '-pix_fmt', 'rgb24',
         '-f', 'rawvideo', '-'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
     if result.stderr:
@@ -27,7 +28,7 @@ def decode(path, height):
 
 def check_timestamps(path, count, fps):
     data = json.loads(subprocess.check_output([
-        'ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_packets',
+        'ffprobe', '-v', 'error', *MEDIA_INPUT, '-select_streams', 'v:0', '-show_packets',
         '-show_entries', 'packet=pts_time,flags', '-of', 'json', str(path)]))
     times = sorted(float(p['pts_time']) for p in data['packets']
                    if 'D' not in p.get('flags', '') and -0.00001 <= float(p['pts_time']) < count/fps-0.00001)
@@ -67,11 +68,14 @@ def main():
     for name in ('edit', 'master', 'pcm', 'export', 'report'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--exclude-regions', type=Path, help='JSON rectangles for intentionally added graphics; recorded in the report.')
+    add_scope_arguments(parser)
     args = parser.parse_args()
-    if args.report.resolve() in {p.resolve() for p in (args.edit, args.master, args.pcm, args.export)}:
-        raise ValueError('Report cannot replace an input.')
-    if args.exclude_regions and args.report.resolve() == args.exclude_regions.resolve():
-        raise ValueError('Report cannot replace the region declaration.')
+    scope = FileScope(args.work_dir, args.media_root)
+    args.report = scope.output(args.report)
+    for name in ('edit', 'master', 'pcm', 'export'):
+        setattr(args, name, scope.input(getattr(args, name)))
+    if args.exclude_regions:
+        args.exclude_regions = scope.input(args.exclude_regions)
     regions = json.loads(args.exclude_regions.read_text()) if args.exclude_regions else []
     edit = json.loads(args.edit.read_text())
     fps, clips = edit['fps'], edit['clips']
@@ -109,7 +113,7 @@ def main():
         raise ValueError('Reference PCM length differs from edit list.')
     original = pcm.reshape(-1, 2).mean(axis=1)
     audio = np.frombuffer(subprocess.check_output([
-        'ffmpeg', '-v', 'error', '-i', str(args.export), '-map', '0:a:0',
+        'ffmpeg', '-v', 'error', *MEDIA_INPUT, '-i', str(args.export), '-map', '0:a:0',
         '-ac', '1', '-ar', '48000', '-f', 'f32le', '-']), np.float32)
     if len(audio) < len(original):
         raise ValueError('Export audio is shorter than source PCM.')
@@ -138,7 +142,8 @@ def main():
               'cut_start_color_error_0_255': errors.tolist(), 'audio_sync': checks,
               'intentional_overlay_regions': regions,
               'visual_review_required': 'Confirm real strike, full finish and all tracked/occluded ball positions.'}
-    args.report.write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    with args.report.open('x') as output:
+        json.dump(report, output, indent=2, ensure_ascii=False)
     print(json.dumps({'shots': len(clips), 'frames': expected, 'max_audio_delay_ms': max(abs(c['delay_ms']) for c in checks),
                       'max_color_error_0_255': float(errors.max()), 'report': str(args.report)}, ensure_ascii=False))
 

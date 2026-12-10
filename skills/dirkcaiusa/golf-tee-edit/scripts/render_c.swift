@@ -120,16 +120,17 @@ func blendCard(_ card: CardRaster, _ buffer: CVPixelBuffer) {
         catch { fputs("Error: \(error)\n", stderr); exit(1) }
     }
     static func run() async throws {
-        let args = CommandLine.arguments
-        try require(args.count == 7 || args.count == 8, "Usage: render_c INPUT.mov TRACES.json OUTPUT.mov FPS COORD_WIDTH COORD_HEIGHT [SCORECARDS.json]")
+        let scope = try MediaScope(CommandLine.arguments)
+        let args = scope.arguments
+        try require(args.count == 7 || args.count == 8, "Usage: render_c INPUT.mov TRACES.json OUTPUT.mov FPS COORD_WIDTH COORD_HEIGHT [SCORECARDS.json] --work-dir DIR")
         guard let fps = Int32(args[4]), let cw = Double(args[5]), let ch = Double(args[6]) else {
             throw ToolError(description: "FPS must be an integer; coordinate dimensions must be numeric.")
         }
         try require(fps > 0 && fps <= 120 && cw.isFinite && ch.isFinite && cw > 0 && ch > 0, "Invalid FPS or coordinate dimensions.")
-        try require(!FileManager.default.fileExists(atPath: args[3]), "Output exists; use a new path.")
-        let traces = try JSONDecoder().decode([Trace].self, from: Data(contentsOf: URL(fileURLWithPath: args[2])))
-        let cards = args.count == 8 ? try JSONDecoder().decode([Scorecard].self, from: Data(contentsOf: URL(fileURLWithPath: args[7]))) : []
-        let asset = AVURLAsset(url: URL(fileURLWithPath: args[1]))
+        let outputURL = try scope.output(args[3])
+        let traces = try JSONDecoder().decode([Trace].self, from: Data(contentsOf: scope.input(args[2])))
+        let cards = args.count == 8 ? try JSONDecoder().decode([Scorecard].self, from: Data(contentsOf: scope.input(args[7]))) : []
+        let asset = localAsset(try scope.input(args[1]))
         let tracks = try await asset.loadTracks(withMediaType: .video)
         try require(!tracks.isEmpty, "No video stream.")
         let track = tracks[0]
@@ -190,7 +191,7 @@ func blendCard(_ card: CardRaster, _ buffer: CVPixelBuffer) {
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange])
         output.alwaysCopiesSampleData = false
         reader.add(output)
-        let writer = try AVAssetWriter(outputURL: URL(fileURLWithPath: args[3]), fileType: .mov)
+        let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mov)
         let settings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: w, AVVideoHeightKey: h,
             AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_2020,

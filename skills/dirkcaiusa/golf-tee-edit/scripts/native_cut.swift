@@ -18,11 +18,12 @@ func require(_ ok: Bool, _ message: String) throws {
         catch { fputs("Error: \(error)\n", stderr); exit(1) }
     }
     static func run() async throws {
-        let args = CommandLine.arguments
-        try require(args.count == 3, "Usage: native_cut EDIT.json OUTPUT.mov")
-        let edit = try JSONDecoder().decode(Edit.self, from: Data(contentsOf: URL(fileURLWithPath: args[1])))
+        let scope = try MediaScope(CommandLine.arguments)
+        let args = scope.arguments
+        try require(args.count == 3, "Usage: native_cut EDIT.json OUTPUT.mov --work-dir DIR [--media-root DIR]")
+        let edit = try JSONDecoder().decode(Edit.self, from: Data(contentsOf: scope.input(args[1])))
         try require(edit.fps > 0 && edit.fps <= 120 && !edit.clips.isEmpty, "Need a positive integer FPS and at least one clip.")
-        try require(!FileManager.default.fileExists(atPath: args[2]), "Output exists; use a new output path.")
+        let output = try scope.output(args[2])
         let composition = AVMutableComposition()
         let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)!
         var cursor = CMTime.zero
@@ -31,7 +32,7 @@ func require(_ ok: Bool, _ message: String) throws {
         var firstColors: [String]?
         for (index, clip) in edit.clips.enumerated() {
             try require(clip.start_frame >= 0 && clip.end_frame_exclusive > clip.start_frame, "Invalid cut range at clip \(index + 1).")
-            let asset = AVURLAsset(url: URL(fileURLWithPath: clip.source_path))
+            let asset = localAsset(try scope.input(clip.source_path, media: true))
             let tracks = try await asset.loadTracks(withMediaType: .video)
             try require(!tracks.isEmpty, "No video: \(clip.source_path)")
             let track = tracks[0]
@@ -81,8 +82,8 @@ func require(_ ok: Bool, _ message: String) throws {
             throw ToolError(description: "HEVC export is unavailable.")
         }
         session.shouldOptimizeForNetworkUse = true
-        try await session.export(to: URL(fileURLWithPath: args[2]), as: .mov)
-        let result = AVURLAsset(url: URL(fileURLWithPath: args[2]))
+        try await session.export(to: output, as: .mov)
+        let result = localAsset(output)
         let resultTracks = try await result.loadTracks(withMediaType: .video)
         let resultFormats = try await resultTracks[0].load(.formatDescriptions)
         guard let resultExt = CMFormatDescriptionGetExtensions(resultFormats[0]) else {

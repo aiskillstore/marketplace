@@ -55,3 +55,15 @@
 | 先检查这批 SDR 视频是否适用附带工具，不要把 SDR 直接标成 HDR。 | 明确拒绝套用 HLG 渲染链路，选择适合素材的其他流程。 |
 | 检查成片的解码、帧数、色彩和音画同步，并指出仍需视觉确认的项目。 | 执行技术验收并区分数值检查与视觉审查。 |
 | 帮我剪开球，但我还没提供视频。 | 追问本地素材路径，不编造视频或成功结果。 |
+
+## 2026-12-10：0.2.1 路径与报告保护
+
+旧版复现确认：素材盘点接受 HTTP 地址和授权目录外的文件，验证报告能覆盖已有文件。0.2.1 为各 CLI 增加显式目录边界，限制 FFmpeg/ffprobe 的本地协议、MOV 容器和外部轨道，并在 AVFoundation 禁止所有外部媒体引用。报告使用独占创建，拒绝已有文件、软链接、悬空链接及预检后出现的同名文件。任务目录仍须由可信本地用户控制，这不是通用 OS 沙箱。
+
+`python3 -m unittest discover -s tests -v`：24 项通过。新增回归涵盖合法媒体检查与原声导出、越界/路径穿越/软链接/URL/特殊文件、JSON 不能自授目录权限、报告预存与创建竞态、媒体解析不发起 HTTP 请求。额外复测正常 HLS 扩展名及伪装 MOV 的播放列表，均被拒绝且没有请求测试服务器。
+
+macOS 回归重新编译两份 Swift 工具，用合成的带声 HLG 素材执行第 3–27 帧的剪切、原生渲染、音频封装和完整验证，并确认越界输入及悬空输出被拒绝。原色原声和样式的既有实拍评测见上文；此次未重新制作或公开用户整段视频。
+
+[Snyk 旧报告](https://www.skills.sh/dirkcaiusa/golf-tee-edit/golf-tee-edit/security/snyk) 的审计日期为 2026-12-06：E004 针对估计轨迹可能没有画面标注的表述，W012 针对作者仓库安装来源。现已明确披露估计区间并保留既有不叠字偏好，提供固定版本和 SHA-256 校验安装方式。旧报告同时说明没有发现恶意意图；上述更改和本地测试不等于 Snyk 已重新审计或市场已批准。
+
+English: 0.2.1 reproduces and closes local-media boundary and report-overwrite paths. All 24 regression tests pass, including a native macOS HLG cut/render/audio/verification control and negative path, symlink, report-race and network cases. A separate HLS/disguised-playlist regression also passes. Predicted intervals are disclosed; distribution is version-pinned with publisher checksums. Platform audit refresh and approval remain separate from local verification.
