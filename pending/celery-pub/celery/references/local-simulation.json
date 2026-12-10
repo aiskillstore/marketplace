@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "4.0",
+  "scope": "Separately authorized local31337 replay only. These examples are not imported or invoked by the CLI.",
+  "production": "No mainnet execution, real Binance account session or real VRF validation is established by this package. An optional local experimental Arena fixture can use a separate arenaVrf mock; production games continue to use random.",
+  "requirements": [
+    "schema4 deployment.localSimulation=true",
+    "private/loopback base and RPC; actual chainId31337",
+    "current same deployment graph and actual public ABI",
+    "project protocol/scripts/chain.mjs test signers only, with local gas funds",
+    "use actual event request IDs; queued-block uses eligible block entropy according to the deployed Random implementation and the local keeper, never an arbitrary test seed",
+    "do not reset/redeploy/advance time or grant identities to make a plan appear successful"
+  ],
+  "repositoryOnlyForLocalSigner": "The standalone read/prepare site client needs no repository. Only these optional local replay examples import the project test signer; run as modules from the repository root or adjust imports in a script in the project workspace.",
+  "executionExampleJavascript": "import { clients } from \"./protocol/scripts/chain.mjs\";\nimport { loadContext, loadPool, prepare, validateInput } from \"./protocol/scripts/agent.mjs\";\nimport { decodeFunctionData } from \"viem\";\n\n// Invoke only for a separately authorized local replay; never for production.\nexport async function executePreparedLocal(plan) {\n  const step = plan.steps?.[0];\n  if (plan.chainId !== 31337 || !step?.actionable || step.dependsOn.length || step.simulation.status !== \"passed\")\n    throw Error(\"Only the first simulated dependency-free local step is eligible\");\n  const tx = step.transaction;\n  const nativeValue = BigInt(tx.value);\n  if (nativeValue < 0n) throw Error(\"Negative native value\");\n  const ctx = await loadContext({ baseUrl: plan.baseUrl, from: tx.from });\n  if (ctx.chainId !== 31337) throw Error(\"Local simulation only\");\n  for (const [key, target] of Object.entries(ctx.addresses))\n    if (target.toLowerCase() !== String(plan.contracts[key]).toLowerCase()) throw Error(\"Deployment changed; reprepare\");\n  const freshInput = validateInput(\"prepare\", { ...plan.reprepareInput, baseUrl: plan.baseUrl, from: tx.from });\n  const fresh = await prepare(ctx, freshInput);\n  const current = fresh.steps?.[0];\n  if (!current?.actionable || current.simulation.status !== \"passed\" || [\"from\", \"to\", \"data\", \"value\"].some(k => String(current.transaction[k]).toLowerCase() !== String(tx[k]).toLowerCase()))\n    throw Error(\"Plan is stale or outside supported operations; reprepare before signing\");\n  const target = step.contract === \"pool\" ? (await loadPool(ctx, tx.to)).address : ctx.addresses[step.contract];\n  if (!target || target.toLowerCase() !== tx.to.toLowerCase()) throw Error(\"Unexpected target\");\n  const { p, wallets } = clients(ctx.rpcUrl);\n  const wallet = wallets.find(w => w.account.address.toLowerCase() === tx.from.toLowerCase());\n  if (!wallet) throw Error(\"from is not one of the project's local test signers\");\n  const decoded = decodeFunctionData({ abi: ctx.abis[step.contract], data: tx.data });\n  if (decoded.functionName !== step.method) throw Error(\"Plan description/calldata mismatch\");\n  const { request } = await p.simulateContract({ address: tx.to, abi: ctx.abis[step.contract], functionName: decoded.functionName, args: decoded.args, account: wallet.account, value: nativeValue });\n  const hash = await wallet.writeContract({ ...request, abi: ctx.abis[step.contract] });\n  const mined = await p.waitForTransactionReceipt({ hash });\n  if (mined.status !== \"success\") throw Error(\"Local transaction reverted; inspect before retrying\");\n  return { hash, expected: tx, next: \"CLI receipt must verify business events; then inspect/reprepare\" };\n}",
+  "flow": [
+    "inspect current state; do not assume old seed/demo state",
+    "prepare one action; only first actionable step may be replayed after authorization",
+    "verify ordinary action with CLI receipt, then reprepare with the returned reprepareInput",
+    "CLI receipt intentionally does not certify the internal mock fulfill operation; use the dedicated example checks"
+  ],
+  "stateNotGuaranteed": "The shared test site may be changed by other tests. Treat stale quote/nonce/deployment/ownership as a reason to inspect, not to overwrite state.",
+  "examplesAreTemplates": true
+}
