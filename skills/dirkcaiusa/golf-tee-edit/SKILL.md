@@ -4,7 +4,7 @@ description: Edit golf tee shots, full holes and multi-hole rounds; group review
 license: MIT
 metadata:
   author: dirkcaiusa
-  version: "0.2.1"
+  version: "0.2.2"
   homepage: https://github.com/dirkcaiusa/golf-tee-edit
   compatibility: 需要能读取本地视频、逐帧审查并执行命令的 Agent。附带 Swift 渲染脚本仅适用于 macOS；需要 Xcode Command Line Tools、FFmpeg、Python 3、NumPy 和 SciPy。
 ---
@@ -68,7 +68,7 @@ Turn the user's footage into a tee-shot compilation, a complete-hole record or a
 
 This skill provides editing instructions, visual review criteria and local rendering tools. **It does not include an automatic ball detector.** An agent with vision capabilities or a human must verify the actual shots, edit points and ball coordinates. Confirm access to the footage, video frames and required local tools before editing. If inputs or permissions are missing, request the specific missing item; do not invent footage, tracking data or successful results.
 
-Version **0.2.1** adds explicit local file boundaries and exclusive report creation to the 0.2 complete-hole, grouping and timed native-HLG scorecard workflow. Review [real-footage style screenshots](https://github.com/dirkcaiusa/golf-tee-edit/blob/v0.2.0/references/styles.md) and the [grouping/card interface](references/scorecards-and-grouping.md). Scores and concessions must come from confirmed information.
+Version **0.2.2** enforces source authorization in planning as well as media execution, with exclusive report creation to the 0.2 complete-hole, grouping and timed native-HLG scorecard workflow. Review [real-footage style screenshots](https://github.com/dirkcaiusa/golf-tee-edit/blob/v0.2.0/references/styles.md) and the [grouping/card interface](references/scorecards-and-grouping.md). Scores and concessions must come from confirmed information.
 
 ### Editing and tracking rules
 

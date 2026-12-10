@@ -46,10 +46,10 @@
 `scripts/plan_holes.py` 把人工核实的洞/杆清单展开成现有渲染器接受的 `edit.json`，并生成 `chapters.json`（每洞在母版中的帧区间、秒数、已拍杆数、经确认的成绩和缺片提示）。它不读取画面、不自动找切点，也不把片段数量换算成成绩。
 
 ```bash
-python3 "$SKILL_DIR/scripts/plan_holes.py" "$WORK_DIR/holes.json" "$WORK_DIR/planned" --work-dir "$WORK_DIR"
+python3 "$SKILL_DIR/scripts/plan_holes.py" "$WORK_DIR/holes.json" "$WORK_DIR/planned" --work-dir "$WORK_DIR" --media-root "$MEDIA_DIR"
 ```
 
-输出目录必须不存在。将 `planned/edit.json` 交给 [现有渲染流程](rendering.md)。源视频存在性、实际帧数、帧率/色彩兼容性仍须由盘点和渲染预检核对。29.97/VFR 不通过此整数帧计划器强转；用准确 PTS 的替代流程。
+输出目录必须不存在。将 `planned/edit.json` 交给 [现有渲染流程](rendering.md)。计划器先验证每个源文件存在、是普通本地文件且解析软链接后仍在授权目录内，输出使用规范化路径。实际帧数、帧率/色彩兼容性仍须由盘点和渲染预检核对。29.97/VFR 不通过此整数帧计划器强转；用准确 PTS 的替代流程。
 
 结构示例（**虚构帧号与路径，不是可直接导出的素材**；此处故意表示漏拍的部分记录）：
 
@@ -97,6 +97,6 @@ Original framing, speed, color, sound and style C remain the defaults. Score gra
 
 Keep airborne trails, bounces and ground roll distinct. Putts do not receive a fake airborne arc. Reset trails at each cut; follow the existing permission for any extrapolation and retain observed/predicted evidence. The bundled grouping stage proposes hole boundaries from visually reviewed events and capture times. The native HLG renderer accepts timed scorecards as well as supplied trail points; see [grouping and scorecards](scorecards-and-grouping.md). These tools do not classify raw footage or infer scores. Visually verify every group, graphic position and score-update time.
 
-The JSON example and command above define the planning interface. IDs and array order come from human/visual review. Each shot has one or more source-frame clips, or a `missing_reason`. Mark real `impact_frame`, full-swing `finish_frame`, and visible `result_frame` inside their respective retained clips. `result_status` is `observed`, `reported` or `unknown`; score provenance belongs in `score_source`. Only a genuinely complete record may use `coverage: complete`. The planner validates frame ranges, duplicate intervals and missing-shot declarations; it cannot prove that those annotations match the video. It writes frame-accurate cuts and chapter offsets, never invents scores, and requires a new output directory. Continue with the existing renderer and audio/export checks after media preflight.
+The JSON example and command above define the planning interface. IDs and array order come from human/visual review. Each shot has one or more source-frame clips, or a `missing_reason`. Mark real `impact_frame`, full-swing `finish_frame`, and visible `result_frame` inside their respective retained clips. `result_status` is `observed`, `reported` or `unknown`; score provenance belongs in `score_source`. Only a genuinely complete record may use `coverage: complete`. The planner requires an explicit file scope, validates each existing regular source against the authorized roots, and stores canonical paths. It also validates frame ranges, duplicate intervals and missing-shot declarations; it cannot prove that those annotations match the video. It writes frame-accurate cuts and chapter offsets, never invents scores, and requires a new output directory. Continue with the existing renderer and audio/export checks after media preflight.
 
 Before filming, record the hole/par, keep the camera running from setup through the ball's final result, and note missing shots, penalties and confirmed scores. Before delivery, review every hole for continuity, full putting rolls, honest completion states, score timing, color and real sound alignment.

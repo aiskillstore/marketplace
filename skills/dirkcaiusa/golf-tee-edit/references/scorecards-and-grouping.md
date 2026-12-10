@@ -6,7 +6,7 @@
 
 ```bash
 python3 "$SKILL_DIR/scripts/auto_group_holes.py" "$WORK_DIR/events.json" "$WORK_DIR/holes.json" --work-dir "$WORK_DIR" --media-root "$MEDIA_DIR"
-python3 "$SKILL_DIR/scripts/plan_holes.py" "$WORK_DIR/holes.json" "$WORK_DIR/planned" --work-dir "$WORK_DIR"
+python3 "$SKILL_DIR/scripts/plan_holes.py" "$WORK_DIR/holes.json" "$WORK_DIR/planned" --work-dir "$WORK_DIR" --media-root "$MEDIA_DIR"
 ```
 
 `events.json` 使用 `{"fps": 30, "events": [...], "confirmed_holes": {...}}`。每个事件沿用 [整洞清单](full-hole-editing.md) 中的 shot 字段，另可提供：

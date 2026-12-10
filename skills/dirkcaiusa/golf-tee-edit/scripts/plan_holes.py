@@ -22,7 +22,7 @@ def identifier(value, seen, label):
     return value
 
 
-def build_plan(ledger):
+def build_plan(ledger, scope):
     fps = integer(ledger['fps'], 'fps', 1)
     if fps > 120 or not isinstance(ledger['holes'], list) or not ledger['holes']:
         raise ValueError('Need FPS <= 120 and at least one hole.')
@@ -66,14 +66,12 @@ def build_plan(ledger):
                 raise ValueError(f'{shot_id}: need clips or missing_reason.')
             evidence = set()
             for segment in shot['clips']:
-                path = Path(segment['source_path'])
-                if not path.is_absolute():
-                    raise ValueError(f'{shot_id}: source_path must be absolute.')
+                path = scope.input(segment['source_path'], media=True)
                 start = integer(segment['start_frame'], 'start_frame')
                 end = integer(segment['end_frame_exclusive'], 'end_frame_exclusive', 1)
                 if start >= end:
                     raise ValueError(f'{shot_id}: start must be before end.')
-                key = str(path.resolve())
+                key = str(path)
                 if any(start < old_end and old_start < end for old_start, old_end in ranges.get(key, [])):
                     raise ValueError(f'{shot_id}: overlapping source ranges; review duplicate/replay footage.')
                 ranges.setdefault(key, []).append((start, end))
@@ -87,7 +85,7 @@ def build_plan(ledger):
                         segment[k] < segment['impact_frame']
                         for k in ('finish_frame', 'result_frame') if k in segment):
                     raise ValueError(f'{shot_id}: finish/result cannot precede impact.')
-                clips.append(dict(segment, hole_id=hole_id, shot_id=shot_id,
+                clips.append(dict(segment, source_path=key, hole_id=hole_id, shot_id=shot_id,
                                   kind=shot['kind'], result_status=shot['result_status'],
                                   master_start_frame=cursor))
                 cursor += end - start
@@ -126,7 +124,7 @@ def main():
     scope = FileScope(args.work_dir, args.media_root)
     args.ledger = scope.input(args.ledger)
     args.output_directory = scope.output(args.output_directory)
-    edit, report = build_plan(json.loads(args.ledger.read_text()))
+    edit, report = build_plan(json.loads(args.ledger.read_text()), scope)
     args.output_directory.mkdir(parents=True, exist_ok=False)
     for name, data in (('edit.json', edit), ('chapters.json', report)):
         (args.output_directory / name).write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n')

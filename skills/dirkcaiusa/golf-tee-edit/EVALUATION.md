@@ -67,3 +67,11 @@ macOS 回归重新编译两份 Swift 工具，用合成的带声 HLG 素材执�
 [Snyk 旧报告](https://www.skills.sh/dirkcaiusa/golf-tee-edit/golf-tee-edit/security/snyk) 的审计日期为 2026-12-06：E004 针对估计轨迹可能没有画面标注的表述，W012 针对作者仓库安装来源。现已明确披露估计区间并保留既有不叠字偏好，提供固定版本和 SHA-256 校验安装方式。旧报告同时说明没有发现恶意意图；上述更改和本地测试不等于 Snyk 已重新审计或市场已批准。
 
 English: 0.2.1 reproduces and closes local-media boundary and report-overwrite paths. All 24 regression tests pass, including a native macOS HLG cut/render/audio/verification control and negative path, symlink, report-race and network cases. A separate HLS/disguised-playlist regression also passes. Predicted intervals are disclosed; distribution is version-pinned with publisher checksums. Platform audit refresh and approval remain separate from local verification.
+
+## 2026-12-10：0.2.2 规划阶段补充校验
+
+Skillstore 对 0.2.1 的新报告指出规划器仍会将未授权路径写入剪辑计划。复现确认越界文件、`../` 穿越、越界软链接、缺失文件和目录五类输入均曾被接受；后续媒体执行工具已有边界保护，但规划入口也应拒绝。`build_plan` 现在必须接收由调用方授权目录构造的 `FileScope`，每段素材校验后才进入计划，并保存规范化路径。JSON 不能自授素材目录权限。
+
+`python3 -m unittest discover -s tests -v`：25 项通过，包括上述五类拒绝且不创建输出目录、合法目录内软链接解析、既有分洞/记分/HLG 渲染和报告保护回归。中英文调用示例同步传入 `--media-root`。平台后续审核结果以实际报告为准。
+
+English: 0.2.2 also enforces source authorization while building edit plans. The planner rejects out-of-scope paths, traversal, escaping symlinks, missing files and directories before creating output. Allowed symlinks are resolved to canonical file paths. All 25 regression tests pass; marketplace review remains a separate result.
