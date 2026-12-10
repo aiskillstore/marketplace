@@ -123,6 +123,33 @@ do {
         card['completed_holes'].append(hole('H02', 3, 4, 30))
         self.render(card, valid=False)
 
+    def map_card(self):
+        return dict(start_frame=0, end_frame_exclusive=30, hole_map=dict(
+            course='Test Club', hole_label='C5', par=4, attribution='© OpenStreetMap',
+            tee=[.5, .9], green=[.5, .1], features=[dict(kind='fairway',
+                points=[[.3, .8], [.7, .8], [.6, .2], [.4, .2]])]))
+
+    def test_map_only_and_map_with_scorecard_render_in_both_corners(self):
+        card = self.map_card()
+        right = self.render(card)['graphics']
+        self.assertEqual(len(right), 1)
+        self.assertGreater(right[0]['x'], 540)
+        card['hole_map']['corner'] = 'left'
+        left = self.render(card)['graphics']
+        self.assertLess(left[0]['x'], 540)
+        self.assertEqual(left[0]['pixels'], right[0]['pixels'])
+        card.update(par=4, stroke=1, hole_label='C5')
+        self.render(card, valid=False)  # map and scorecard collide on the left
+        card['hole_map']['corner'] = 'right'
+        self.assertEqual(len(self.render(card)['graphics']), 2)
+
+    def test_map_rejects_invalid_geometry_and_conflicting_hole_identity(self):
+        for key, value in [('corner', 'middle'), ('tee', [1.2, .8]), ('features', []), ('attribution', '')]:
+            card = self.map_card(); card['hole_map'][key] = value
+            with self.subTest(key=key): self.render(card, valid=False)
+        card = self.map_card(); card.update(par=4, stroke=1, hole_label='C6')
+        self.render(card, valid=False)
+
 
 if __name__ == '__main__':
     unittest.main()

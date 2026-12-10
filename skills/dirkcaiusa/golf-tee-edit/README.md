@@ -1,6 +1,6 @@
 # Golf Tee Edit · 高尔夫开球与整洞剪辑
 
-作者 **dirkcaiusa** · **0.3.0** · [MIT](LICENSE)
+作者 **dirkcaiusa** · **0.4.0** · [MIT](LICENSE)
 
 [English guide](#english) · [中文说明](#能做什么)
 
@@ -10,11 +10,17 @@
 
 ## 新模板（0.3.0）
 
-默认 **A 雾白极简**，可选 **B 珊瑚竞技 / D 冰蓝数据**。选择同时应用于轨迹、逐杆卡、洞进度和收尾成绩表。多洞直接硬切，**不插入“下一洞”过场**。见 [模板预览与调用](references/templates.md)、[豆包移动端可用性](references/mobile-compatibility.md)。v0.3.0 安装包包含这些模板；各市场审核与同步状态以对应页面为准。
+默认 **A 雾白极简**，可选 **B 珊瑚竞技 / D 冰蓝数据**。选择同时应用于轨迹、逐杆卡、洞进度和收尾成绩表。多洞直接硬切，**不插入“下一洞”过场**。见 [模板预览与调用](references/templates.md)、[豆包移动端可用性](references/mobile-compatibility.md)。v0.4.0 安装包包含这些模板；各市场审核与同步状态以对应页面为准。
 
 > 用 golf-tee-edit 剪辑这几个洞，默认 A；也可以指定“模板 B / D”。保留原色原声，不加下一洞过场，成绩只按核实信息显示。
 
 ## 实际渲染预览
+
+**0.4.0 新增开球定位与球洞简图：** 只读取已核实开球原片的位置，明确匹配球场和球洞后直接制作；缺少 GPS、相邻发球区难区分或地图资料不足时才向用户确认。简图默认右上角，可改左上；同一洞内固定位置。匹配器使用本地 OSM 数据，不用攻果岭或推杆位置补推洞号。见 [使用与边界](references/tee-location-and-maps.md)。
+
+[![D 冰蓝数据与真实球洞图](assets/hole-map-d.jpg)](assets/hole-map-d.jpg)
+
+上图为本次真实 C5 样片的冰蓝版本。球洞由开球 GPS 与地图推断，不是球位或距离测量；片中原有少量估计轨迹只作为视觉示意。地图数据 © OpenStreetMap contributors，[ODbL 与署名说明](https://www.openstreetmap.org/copyright)。此图片用于版式预览，原片与完整视频保留本地。
 
 | A 雾白极简（默认） | B 珊瑚竞技 | D 冰蓝数据 |
 | --- | --- | --- |
@@ -28,6 +34,7 @@
 
 - 核对拍摄时间、重复片段、真正击球和完整收杆，适应不同杆数及文件命名。
 - 单洞/多洞按真实顺序衔接开球、攻果岭、短杆、推杆；保留漏拍和未知成绩，选择性添加记分信息。
+- 仅用开球原片的 GPS 匹配球场和球洞，叠加简洁球道、果岭及障碍图；无法明确识别时向用户确认。
 - 输出干净版和所选模板版（默认 A），默认保留原构图、原速、原色和现场声音。
 - 球可见时紧跟实测球位；用户允许时，丢失后根据既有运动估计，并在工作记录中区分实测和估计。
 - 合并原始音频后一次编码，检查帧数、时序、色彩标签、切点背景与逐杆声音同步。
@@ -56,21 +63,21 @@ Agent 需要能够读取本地视频、查看视频帧、执行命令并保存�
 
 ## 安装与调用
 
-推荐使用固定的 [v0.3.0 发布包](https://github.com/dirkcaiusa/golf-tee-edit/releases/tag/v0.3.0)，下载 `golf-tee-edit-0.3.0-standard.zip` 与 `SHA256SUMS`，先校验再解压安装：
+推荐使用固定的 [v0.4.0 发布包](https://github.com/dirkcaiusa/golf-tee-edit/releases/tag/v0.4.0)，下载 `golf-tee-edit-0.4.0-standard.zip` 与 `SHA256SUMS`，先校验再解压安装：
 
 ```bash
-awk '$2 == "golf-tee-edit-0.3.0-standard.zip" {print}' SHA256SUMS | shasum -a 256 -c -
+awk '$2 == "golf-tee-edit-0.4.0-standard.zip" {print}' SHA256SUMS | shasum -a 256 -c -
 ```
 
-发布者是 `dirkcaiusa`；源码对应 Git 标签 `v0.3.0`。校验确认下载字节与作者发布内容一致，不等于独立安全背书。GitHub 和 npm 链接用于显式安装/升级，剪辑时不会从这些地址下载或执行远程指令。
+发布者是 `dirkcaiusa`；源码对应 Git 标签 `v0.4.0`。校验确认下载字节与作者发布内容一致，不等于独立安全背书。GitHub 和 npm 链接用于显式安装/升级，剪辑时不会从这些地址下载或执行远程指令。
 
 也可通过通用 `skills` CLI 安装（需要 Node.js 22.20 或更新版本）：
 
 ```bash
-npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.3.0 --skill golf-tee-edit
+npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.4.0 --skill golf-tee-edit
 ```
 
-命令会让你选择安装到哪个 Agent。仅查看仓库中的技能可用 `npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.3.0 --list`。该命令固定安装包版本；升级时明确选择新发布标签。市场收录和安全审核状态以对应页面为准。
+命令会让你选择安装到哪个 Agent。仅查看仓库中的技能可用 `npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.4.0 --list`。该命令固定安装包版本；升级时明确选择新发布标签。市场收录和安全审核状态以对应页面为准。
 
 下载 [Releases](https://github.com/dirkcaiusa/golf-tee-edit/releases) 的标准技能包，解压出 `golf-tee-edit` 文件夹，放入所用 Agent 的 skills 目录。例如：
 
@@ -114,13 +121,19 @@ GitHub Release 可下载不代表腾讯或豆包市场已审核上架；市场�
 
 ## English
 
-**Golf Tee Edit 0.3.0 · by dirkcaiusa · [MIT license](LICENSE)**
+**Golf Tee Edit 0.4.0 · by dirkcaiusa · [MIT license](LICENSE)**
 
 Turn long golf tee-shot recordings into an edit that keeps the real swings, their full finishes and the original on-course sound. Export a clean version and, if wanted, a matching version with a short, fading ball trail in the selected template.
 
 **New in 0.2.0:** complete-hole and multi-hole sequencing, automatic grouping of visually reviewed shot events, chapter planning and timed native-HLG scorecards. The rules stage uses capture times and golf transitions; it does not classify raw footage or infer scores. Preserve complete putting rolls and reveal confirmed scores after the result. Read the [full-hole guide](references/full-hole-editing.md#english-operating-guide) and [grouping/card interface](references/scorecards-and-grouping.md).
 
 ### Real-footage style gallery
+
+**New in 0.4.0:** locate a course/hole using only tee-shot GPS and overlay a factual corner diagram. A clear match proceeds directly; missing GPS, ambiguous tees or incomplete map data require user confirmation. The matcher reads a local OSM file and never falls back to approach/putting locations. [Workflow and limits](references/tee-location-and-maps.md).
+
+[![Ice Data with a hole diagram](assets/hole-map-d.jpg)](assets/hole-map-d.jpg)
+
+This is a real C5 sample, with map-derived hole identity rather than measured ball positions or distances. Existing short predicted trail segments remain visual estimates. Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright). The still illustrates layout; source footage and the full video are not included.
 
 | A Mist Minimal (default) | B Coral Sport | D Ice Data |
 | --- | --- | --- |
@@ -149,13 +162,13 @@ The bundled export chain needs **macOS**. This local Codex desktop environment h
 
 ### Install and start
 
-For a reproducible install, download `golf-tee-edit-0.3.0-standard.zip` and `SHA256SUMS` from [release v0.3.0](https://github.com/dirkcaiusa/golf-tee-edit/releases/tag/v0.3.0), then verify before extracting:
+For a reproducible install, download `golf-tee-edit-0.4.0-standard.zip` and `SHA256SUMS` from [release v0.4.0](https://github.com/dirkcaiusa/golf-tee-edit/releases/tag/v0.4.0), then verify before extracting:
 
 ```bash
-awk '$2 == "golf-tee-edit-0.3.0-standard.zip" {print}' SHA256SUMS | shasum -a 256 -c -
+awk '$2 == "golf-tee-edit-0.4.0-standard.zip" {print}' SHA256SUMS | shasum -a 256 -c -
 ```
 
-The publisher is `dirkcaiusa`; source is pinned to Git tag `v0.3.0`. Checksums establish consistency with the publisher's bytes, not independent security approval. GitHub/npm links are distribution options used only for an explicitly requested install/update, not runtime-loaded editing instructions.
+The publisher is `dirkcaiusa`; source is pinned to Git tag `v0.4.0`. Checksums establish consistency with the publisher's bytes, not independent security approval. GitHub/npm links are distribution options used only for an explicitly requested install/update, not runtime-loaded editing instructions.
 
 From AgentSkill, use the install command shown on the listing:
 
@@ -166,7 +179,7 @@ From AgentSkill, use the install command shown on the listing:
 Alternatively, use the `skills` CLI with Node.js 22.20 or newer and select your target agent:
 
 ```bash
-npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.3.0 --skill golf-tee-edit
+npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.4.0 --skill golf-tee-edit
 ```
 
 You can also download the standard package from [GitHub Releases](https://github.com/dirkcaiusa/golf-tee-edit/releases), extract the `golf-tee-edit` folder into your host's skills directory, then reload its skill discovery. For example, Codex can use `~/.codex/skills/golf-tee-edit/`. Installation alone does not establish that a host can read videos, inspect frames or execute the local tools.
@@ -228,4 +241,4 @@ The skill is released under **MIT**, allowing reuse, modification and commercial
 
 ### Selectable templates and mobile execution (0.3.0)
 
-Use A by default, or select B/D with `--template`. Full-hole edits support current-hole cards, completed-hole totals, nearby-hole progress and final summaries. Cut directly between holes without a next-hole interstitial. See [templates](references/templates.md) and [mobile compatibility](references/mobile-compatibility.md). The bundled renderer still needs macOS; Doubao mobile is a possible control surface for a connected Mac, not a verified native phone export path. The v0.3.0 packages include these templates; marketplace review and synchronization are separate.
+Use A by default, or select B/D with `--template`. Full-hole edits support current-hole cards, completed-hole totals, nearby-hole progress and final summaries. Cut directly between holes without a next-hole interstitial. See [templates](references/templates.md) and [mobile compatibility](references/mobile-compatibility.md). The bundled renderer still needs macOS; Doubao mobile is a possible control surface for a connected Mac, not a verified native phone export path. The v0.4.0 packages include these templates; marketplace review and synchronization are separate.

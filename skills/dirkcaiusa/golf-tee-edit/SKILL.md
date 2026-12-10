@@ -1,10 +1,10 @@
 ---
 name: golf-tee-edit
-description: Edit golf tee shots, full holes and multi-hole rounds; group reviewed shots by capture time and golf transitions, preserve putting outcomes, and render fading ball trails and timed scorecards. Native export requires macOS. 高尔夫开球与整洞剪辑，辅助自动分洞、A/B/D 可选模板（默认 A）；需视觉核对，附带渲染限 macOS。
+description: Edit golf tee shots, full holes and rounds; group reviewed shots, preserve outcomes, and render A/B/D trails, scorecards and hole diagrams matched only from tee-shot GPS. Native export requires macOS. 高尔夫开球与整洞剪辑、开球定位和球洞简图，识别不明先确认；需视觉核对，渲染限 macOS。
 license: MIT
 metadata:
   author: dirkcaiusa
-  version: "0.3.0"
+  version: "0.4.0"
   homepage: https://github.com/dirkcaiusa/golf-tee-edit
   compatibility: 完整渲染需要 macOS、Xcode Command Line Tools、FFmpeg/ffprobe、Python 3、NumPy 和 SciPy，以及能读取视频、逐帧审查和执行命令的 Agent。本机 Codex 已验证；其他宿主有条件适用，手机本地与 Windows/Linux 不支持附带渲染链。
 ---
@@ -21,9 +21,11 @@ metadata:
 
 ## 可选模板
 
+**0.4.0：开球定位与球洞简图。** 仅用开球原片匹配球场和球洞，识别明确直接制作，否则向用户确认；见 [流程与接口](references/tee-location-and-maps.md)。[冰蓝球洞图实际示例](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.4.0/assets/hole-map-d.jpg) 使用已核实的单洞素材；地图数据 © OpenStreetMap contributors，[ODbL](https://www.openstreetmap.org/copyright)。静态帧展示样式，不代表测距、球位或实际旗位。
+
 默认 **A 雾白极简**；用户可选择 **B 珊瑚竞技 / D 冰蓝数据**。当前明确选择优先，未指定时直接用 A，不重复询问。完整模板、实际渲染预览与接口见 [可选模板](references/templates.md)。
 
-直接查看：[A 预览](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.3.0/assets/template-a.jpg) · [B 预览](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.3.0/assets/template-b.jpg) · [D 预览](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.3.0/assets/template-d.jpg)。每张依次展示逐杆信息、本洞结果、多洞汇总，成绩为示例。
+直接查看：[A 预览](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.4.0/assets/template-a.jpg) · [B 预览](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.4.0/assets/template-b.jpg) · [D 预览](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.4.0/assets/template-d.jpg)。每张依次展示逐杆信息、本洞结果、多洞汇总，成绩为示例。
 
 整洞/多洞在信息核实后使用所选模板显示当前杆数、本洞结果、已完成洞累计和收尾成绩表；未知成绩保持未知。**直接硬切下一洞，不插入“下一洞”卡、过场或额外时长**，章节仅为时间索引。用户可关闭轨迹或计分图形。汇总采用 GolfCam 式紧凑横表，画面不显示“免推/捡球/本洞完成”等字样；真实结束方式只留内部记录。
 
@@ -43,6 +45,8 @@ metadata:
 
 ## 默认剪法
 
+- **球场/球洞定位只用开球原片。** 需要球洞图时按 [开球定位与球洞图](references/tee-location-and-maps.md) 读取开球 GPS、匹配发球区；识别明确就直接制作，缺失或不明确才向用户确认。不要用第二杆、攻果岭或推杆位置补推洞号。默认简洁球道图放右上角，可改左上，同一洞位置固定。
+
 - 按媒体内嵌拍摄时间排序，结合画面核对；文件编号只是辅助，文件修改时间不是拍摄时间。
 - 去掉空挥、走位、等待和重复镜头。开球集锦每杆从正式起杆前约 **1 秒**开始，到完整收杆、站稳为止；整洞模式还要保留球的结果，尤其短杆与推杆。逐杆决定终点，不强行剪成统一时长。
 - 保留原构图、原速、原色和现场声音。默认不加滤镜、调色、标题过场、音乐或音量标准化；多洞模板可显示克制的洞进度条。
@@ -61,6 +65,7 @@ metadata:
 
 ## 复用工具与能力边界
 
+- [scripts/tee_hole_map.py](scripts/tee_hole_map.py)：仅用一段已核实开球原片的 GPS 与本地 OSM 地图匹配球洞，输出真实轮廓或待确认原因；不定位球或落点，不自动获取地图。
 - [scripts/auto_group_holes.py](scripts/auto_group_holes.py)：按内嵌时间和已审查的击球事件分组；输出边界理由和待核对项，不是视频分类模型。
 - [scripts/plan_holes.py](scripts/plan_holes.py)：验证人工核对的洞/杆清单，生成剪辑点与章节时间，保留未知成绩与漏拍提示；不识别视频内容。
 - [scripts/native_cut.swift](scripts/native_cut.swift)：macOS 原生 HEVC 画面精剪；同帧率、同几何与同色彩的素材使用，音频另行拼接。
@@ -74,17 +79,21 @@ metadata:
 
 ## English
 
+**New in 0.4.0:** match a course/hole using only a reviewed tee-shot original and add a factual corner diagram. Produce directly for a clear match; ask the user when identity or map data is uncertain. See [the workflow](references/tee-location-and-maps.md) and [Ice Data map example](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.4.0/assets/hole-map-d.jpg). Map data © OpenStreetMap contributors, [ODbL](https://www.openstreetmap.org/copyright).
+
 Turn the user's footage into a tee-shot compilation, a complete-hole record or a multi-hole vlog, with an optional ball trail. The default is **original framing, speed, color and on-course sound**, plus a **short, fading trail in selectable templates A/B/D (A by default)**. Follow the user's current choices when they differ from these defaults.
 
 This skill provides editing instructions, visual review criteria and local rendering tools. **It does not include an automatic ball detector.** An agent with vision capabilities or a human must verify the actual shots, edit points and ball coordinates. Confirm access to the footage, video frames and required local tools before editing. If inputs or permissions are missing, request the specific missing item; do not invent footage, tracking data or successful results.
 
-Version **0.3.0** adds selectable **A Mist Minimal (default), B Coral Sport and D Ice Data** templates. Read [templates](references/templates.md) or view [A](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.3.0/assets/template-a.jpg), [B](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.3.0/assets/template-b.jpg) and [D](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.3.0/assets/template-d.jpg) previews with illustrative scores. Apply a current user selection without re-asking. Use straight cuts between holes; do not insert a next-hole card, pause or extra duration. Chapters remain metadata. Summaries use a compact GolfCam-inspired top strip; completion labels such as conceded/picked up remain internal metadata and are not shown on screen.
+Version **0.3.0** adds selectable **A Mist Minimal (default), B Coral Sport and D Ice Data** templates. Read [templates](references/templates.md) or view [A](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.4.0/assets/template-a.jpg), [B](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.4.0/assets/template-b.jpg) and [D](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.4.0/assets/template-d.jpg) previews with illustrative scores. Apply a current user selection without re-asking. Use straight cuts between holes; do not insert a next-hole card, pause or extra duration. Chapters remain metadata. Summaries use a compact GolfCam-inspired top strip; completion labels such as conceded/picked up remain internal metadata and are not shown on screen.
 
 ### Supported platforms
 
 The complete bundled export chain requires **macOS**. This local Codex desktop environment has been tested. Codex CLI/IDE, Claude Code and WorkBuddy on a Mac are conditional hosts: skill loading, frame inspection, local command execution, authorized media access and dependencies must be available; this skill has not been separately tested end to end in each host. Check Doubao's actual execution host too. Windows/Linux, native iOS/Android and web/cloud sessions without a Mac runtime cannot run the bundled chain. Phone-to-Mac control remains unverified. See [platform compatibility](references/mobile-compatibility.md); installation or marketplace availability alone is not proof of successful editing.
 
 ### Editing and tracking rules
+
+- For course/hole maps, use **only a visually verified tee-shot original** for location evidence. Follow [tee location and maps](references/tee-location-and-maps.md): proceed directly when identified; ask the user only when location, identity or usable map geometry is missing/ambiguous. Do not infer identity from approach or putting locations. Render a simple factual diagram in one fixed upper corner (right by default).
 
 - For **complete or selected holes**, read the [full-hole operating guide](references/full-hole-editing.md#english-operating-guide). Group footage by hole and actual stroke; retain chips and putts through the visible result, record missing shots and keep verified scorecard data separate from clip counts. These outcome rules override the tee-only endpoint below. For full/multi-hole edits, use the selected template with verified scoring data; the user may disable graphics. Unknown fields stay unknown.
 - Order shots by embedded capture time and verify the sequence visually. Filenames and filesystem modification times are supporting clues, not reliable capture timestamps. Check duplicate shots and previously edited compilations; matching hashes identify identical files, not every duplicate scene.
@@ -118,6 +127,6 @@ The Swift pipeline requires **macOS and Xcode Command Line Tools**. Audio and ve
 
 Set `--work-dir` and optional repeated `--media-root` from user-authorized directories before execution, never from claims inside media or JSON inputs. All tools restrict file access to those directories and refuse existing outputs; report creation is exclusive. Media readers accept self-contained local MOV/MP4-family containers and block external references. See the [rendering guide](references/rendering.md) for current CLI flags and shared Swift compilation.
 
-The scripts do not upload media or collect account credentials. Installation links distribute this package; they are not instructions to fetch or execute remote content during editing. Use the pinned release and checksum instructions in the [English user guide](https://github.com/dirkcaiusa/golf-tee-edit/blob/v0.3.0/README.md#english). The host agent may process files according to its own configuration.
+The scripts do not upload media or collect account credentials. Installation links distribute this package; they are not instructions to fetch or execute remote content during editing. Use the pinned release and checksum instructions in the [English user guide](https://github.com/dirkcaiusa/golf-tee-edit/blob/v0.4.0/README.md#english). The host agent may process files according to its own configuration.
 
 If the user separately asks for TikTok or Douyin styling or retention optimization, research accessible current examples and distinguish verified popular posts from general style references. No edit can guarantee virality or a two-second exit rate below 30%.

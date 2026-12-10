@@ -1,6 +1,6 @@
-# Golf Tee Edit 0.2 评测记录
+# Golf Tee Edit 评测记录
 
-作者：dirkcaiusa。版本：0.2.0；保留 0.1.0 的历史评测。检查日期：2026-12-06、2026-12-10。
+作者：dirkcaiusa。当前版本：0.4.0；以下保留各版历史评测。检查日期：2026-12-06、2026-12-10。
 
 ## 本次已执行的技术检查
 
@@ -86,4 +86,16 @@ English: 0.2.2 also enforces source authorization while building edit plans. The
 - Skill 结构检查通过。五种 0.3.0 ZIP 的版本、文件、SHA-256 和归档完整性检查通过；WorkBuddy 小于 3 MiB 且目录层级合规。包内仅含新的 A/B/D 与汇总截图，无视频或旧 C/结束标签预览。
 - 豆包移动端为文档调研：手机可作为控制入口的证据不能证明本包端到端成功；原生渲染需要 Mac，具体手机安装、连接与回传未实测。结论与来源见 [移动端可用性](references/mobile-compatibility.md)。
 
-以上是本地代码、预览和包的验证，不表示 GitHub Release、市场版本或手机端已更新。公开链接仍固定在 0.2.2。
+以上记录 0.3.0 发布前的本地验证；市场提交和审核状态另行核对。
+
+## 2026-12-10：0.4.0 开球定位与球洞简图
+
+仅从指定开球原片读取 GPS 与定位精度，离线匹配调用方提供的 OpenStreetMap XML。候选球场、洞号、发球端及真实球道/果岭形状须满足匹配条件；缺失、重复或接近的候选返回 `needs_confirmation`，不输出猜测球洞图。不使用后续进攻或推杆视频的位置补认球洞。
+
+- 42 项单元与集成回归覆盖唯一匹配、精度不足、候选歧义、重复洞号、几何缺失、无 GPS、路径授权，以及地图单独显示、成绩卡搭配、身份冲突和时间重叠拒绝；既有模板、分洞、原声、HLG 与文件边界检查继续通过。测试不能证明任意球场的自动识别准确率。
+- 一份真实开球原片定位到金立肇庆 C5（Par 4）；已在同一段 2160×3840、30 fps、676 帧、22.533 秒的整洞素材上完成 A 与 D 冰蓝图形及球洞简图。仅用开球原片定位；成绩沿用用户确认的 5 杆、+1、末杆给推。
+- D 版全片解码、帧数、PTS、10-bit BT.2020 HLG 标签及原声验证通过，检测音频延迟最大 0 ms；排除实际叠加区域后，背景误差最高约 0.138/255。人工查看击球与结果截图，球洞图、来源署名和文字无裁切。
+- 这次复用的轨迹含先前授权的短时估计：成片 9.500–9.567、11.233–11.267、11.433–11.567 秒；没有新增长估计或测距结论。地图上的发球端和果岭来自地图几何，不代表实测落点或当天旗位。
+- 公开包只增加一张授权的冰蓝球洞图截图；原视频、完整成片、精确 GPS 与追踪工作记录留在本地。地图数据按 ODbL 使用，画面和说明保留 OpenStreetMap 贡献者署名及许可链接。
+
+English: Version 0.4.0 uses only the tee-shot source location to match supplied OSM geometry, returns ambiguous cases for confirmation, and renders attributed hole diagrams. All 42 regression tests pass. One real-hole A/D export was checked; this does not establish general location-recognition accuracy, measured shot distances or live pin positions. Marketplace review remains separate from local validation.

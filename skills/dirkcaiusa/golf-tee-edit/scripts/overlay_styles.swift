@@ -65,6 +65,17 @@ struct HoleScore: Decodable {
     let score_source: String?
     let result_after_frame: Int
 }
+struct HoleMapFeature: Decodable { let kind: String; let points: [[Double]] }
+struct HoleMap: Decodable {
+    let course: String
+    let hole_label: String
+    let par: Int?
+    let attribution: String
+    let tee: [Double]
+    let green: [Double]
+    let features: [HoleMapFeature]
+    let corner: String?
+}
 struct Scorecard: Decodable {
     let start_frame: Int
     let end_frame_exclusive: Int
@@ -85,6 +96,8 @@ struct Scorecard: Decodable {
     let x: Double?
     let y: Double?
     let width: Double?
+    let hole_map: HoleMap?
+    var mapOnly: Bool { hole_map != nil && par == nil && stroke == nil && gross_score == nil && summary != true && completed_holes == nil }
 }
 struct CardLayer { let mask: [UInt8]; let color: [UInt32] }
 struct CardRaster { let x: Int; let y: Int; let w: Int; let h: Int; let layers: [CardLayer] }
@@ -96,6 +109,22 @@ func scoreTotals(_ holes: [HoleScore]) -> (gross: Int?, relative: Int?) {
     return (gross, holes.allSatisfy({ $0.par != nil }) ? gross - holes.reduce(0) { $0 + $1.par! } : nil)
 }
 func validateScorecard(_ card: Scorecard) throws {
+    if let map = card.hole_map {
+        func point(_ p: [Double]) -> Bool { p.count == 2 && p.allSatisfy { $0.isFinite && $0 >= 0 && $0 <= 1 } }
+        try require(["left", "right"].contains(map.corner ?? "right") && point(map.tee) && point(map.green), "Invalid hole-map corner or landmarks.")
+        try require(!map.course.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && map.course.count <= 100 &&
+                    !map.hole_label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && map.hole_label.count <= 24 &&
+                    !map.attribution.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && map.attribution.count <= 80,
+                    "Hole maps need a course, hole label and source attribution.")
+        try require(map.par == nil || (map.par! > 0 && map.par! <= 20), "Invalid hole-map par.")
+        try require(!map.features.isEmpty && map.features.count <= 256 && map.features.allSatisfy {
+            ["fairway", "green", "tee", "bunker", "water"].contains($0.kind) &&
+            $0.points.count >= 3 && $0.points.count <= 4096 && $0.points.allSatisfy(point)
+        }, "Invalid hole-map geometry.")
+        try require(card.summary != true && (card.hole_label == nil || card.hole_label == map.hole_label) &&
+                    (card.par == nil || map.par == nil || card.par == map.par), "Hole map conflicts with scorecard identity.")
+        if card.mapOnly { return }
+    }
     let holes = card.completed_holes ?? []
     try require(["selected", "round"].contains(card.scope ?? "selected"), "Score scope must be selected or round.")
     try require(holes.count <= 18, "Split score summaries longer than 18 holes.")
@@ -187,6 +216,35 @@ func cardRasters(_ card: Scorecard, _ w: Int, _ h: Int, _ cw: Double, _ ch: Doub
         layer(style.ink) { ctx in paint(ctx, layer, text) }
         rasters.append(CardRaster(x: x, y: y, w: width, h: height, layers: layers))
     }
+    if let map = card.hole_map {
+        let mapX = Double(w) * (map.corner == "left" ? 0.06 : 0.70)
+        try raster(mapX, Double(h) * 0.10, Double(w) * 0.24, 900) { ctx, layer, text in
+            layer(style.background) { background in
+                background.setFillColor(gray: 0.82, alpha: 1)
+                background.fill(CGRect(x: 0, y: 0, width: 600, height: 900))
+            }
+            let colors: [String: [UInt32]] = ["fairway": [590, 450, 460], "green": [720, 445, 450],
+                "tee": [760, 475, 480], "bunker": [800, 470, 530], "water": [530, 590, 455]]
+            func mapped(_ p: [Double]) -> CGPoint { CGPoint(x: 40 + p[0] * 520, y: 150 + p[1] * 640) }
+            for feature in map.features {
+                layer(colors[feature.kind]!) { shape in
+                    shape.beginPath(); shape.move(to: mapped(feature.points[0]))
+                    for p in feature.points.dropFirst() { shape.addLine(to: mapped(p)) }
+                    shape.closePath(); shape.fillPath()
+                }
+            }
+            text(ctx, map.course, 28, 20, 544, 38)
+            text(ctx, [map.hole_label, map.par.map { "PAR \($0)" }].compactMap { $0 }.joined(separator: " · "), 28, 69, 544, 52)
+            text(ctx, map.attribution, 28, 845, 544, 24)
+            let tee = mapped(map.tee), green = mapped(map.green)
+            ctx.fillEllipse(in: CGRect(x: tee.x - 5, y: tee.y - 5, width: 10, height: 10))
+            ctx.fill(CGRect(x: green.x - 1, y: green.y - 25, width: 2, height: 25))
+            ctx.beginPath(); ctx.move(to: CGPoint(x: green.x, y: green.y - 25))
+            ctx.addLine(to: CGPoint(x: green.x + 16, y: green.y - 18))
+            ctx.addLine(to: CGPoint(x: green.x, y: green.y - 11)); ctx.closePath(); ctx.fillPath()
+        }
+        if card.mapOnly { return rasters }
+    }
     let scopeLabel = card.scope == "round" ? "累计" : "所选累计"
     try raster(px, py, pw, designHeight) { ctx, layer, text in
         if isSummary {
@@ -262,6 +320,11 @@ func cardRasters(_ card: Scorecard, _ w: Int, _ h: Int, _ cw: Double, _ ch: Doub
                 for (i, value) in entries.enumerated() { text(ctx, value, 20 + CGFloat(i) * cell, 16, cell - 10, 23) }
             }
         }
+    }
+    if card.hole_map != nil, let map = rasters.first {
+        let bounds = CGRect(x: map.x, y: map.y, width: map.w, height: map.h)
+        try require(rasters.dropFirst().allSatisfy { !bounds.intersects(CGRect(x: $0.x, y: $0.y, width: $0.w, height: $0.h)) },
+                    "Hole map overlaps the scorecard; move the scorecard or choose the other map corner.")
     }
     return rasters
 }

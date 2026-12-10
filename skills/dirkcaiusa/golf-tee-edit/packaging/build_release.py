@@ -14,8 +14,10 @@ FILES = [
     "references/editing-and-tracking.md", "references/rendering.md",
     "references/templates.md", "references/mobile-compatibility.md",
     "assets/template-a.jpg", "assets/template-b.jpg", "assets/template-d.jpg", "assets/summary-a.jpg",
+    "assets/hole-map-d.jpg",
     "references/full-hole-editing.md", "references/scorecards-and-grouping.md", "references/styles.md",
-    "scripts/plan_holes.py", "scripts/auto_group_holes.py",
+    "scripts/plan_holes.py", "scripts/auto_group_holes.py", "scripts/tee_hole_map.py",
+    "references/tee-location-and-maps.md",
     "scripts/finish_audio.py", "scripts/native_cut.swift",
     "scripts/overlay_styles.swift", "scripts/render_c.swift", "scripts/verify_export.py",
     "scripts/media_io.py", "scripts/media_scope.swift",
@@ -28,15 +30,15 @@ ZH = "高尔夫开球与整洞剪辑"
 EN = "Golf Tee Edit"
 DESCRIPTION_ZH = (
     "剪辑高尔夫开球、完整一洞与多洞实战：去空挥、按真实顺序保留每杆及短杆推杆结果；"
-    "辅助自动分洞，渲染原色原声、A/B/D 模板（默认 A）、短尾轨迹和多洞记分卡；需视觉复核，附带渲染限 macOS HLG。"
+    "辅助分洞，仅用开球 GPS 匹配球洞并加简图，识别不明先确认；原色原声、A/B/D 模板（默认 A）、短尾和记分卡；需视觉复核，渲染限 macOS HLG。"
 )
 DESCRIPTION_EN = (
     "Edit tee shots, complete holes and multi-hole vlogs; preserve shot outcomes, "
-    "original look and sound, with reviewed-event grouping, selectable A/B/D trails (A by default) and timed scorecards. "
+    "original look and sound, with reviewed-event grouping, tee-GPS hole diagrams, selectable A/B/D trails (A by default) and scorecards. "
     "Requires visual review and local execution; bundled renderers target macOS HLG footage."
 )
 PROMPTS = [
-    "按拍摄时间整理这些高尔夫开球视频，先检查重复镜头和实际杆数。",
+    "只用开球原片的位置匹配球场和球洞，能确定就加球洞简图，不能确定先问我。",
     "去掉空挥，每杆保留正式起杆前约一秒到完整收杆，保留原色原声。",
     "把这些素材按拍摄时间和击球场景分成完整三洞，保留短杆推杆结果；核对成绩后添加记分卡，输出干净版和默认 A 模板版，不加下一洞过场。",
     "球看不清时结束轨迹，不估计不可见球位。",
@@ -61,7 +63,7 @@ def main():
                 description_zh=DESCRIPTION_ZH, description_en=DESCRIPTION_EN,
                 version=VERSION, author=BASE["metadata"]["author"],
                 examples_zh=PROMPTS[:3], examples_en=[
-                    "Sort these golf tee-shot videos by capture time and check duplicates and shot count.",
+                    "Use only the tee-shot source location to identify the course and hole; add a hole diagram when clear, otherwise ask me to confirm.",
                     "Remove practice swings; keep roughly one second before takeaway through the full finish, preserving the original look and sound.",
                     "Group reviewed shots into three complete holes, retain putting outcomes, confirm scores and add scorecards; export clean and default template A versions without next-hole interstitials.",
                 ],
@@ -70,7 +72,7 @@ def main():
             meta.update(
                 slug=NAME, displayName=ZH, version=VERSION,
                 author=BASE["metadata"]["author"],
-                summary="高尔夫开球与整洞剪辑，辅助分洞、默认 A 与 B/D 模板、短尾和多洞记分卡；需视觉核对，渲染工具限 macOS HLG。",
+                summary="高尔夫开球与整洞剪辑，仅用开球 GPS 匹配球洞简图，辅助分洞、A/B/D 模板和记分卡；需视觉核对，渲染限 macOS HLG。",
                 tags=["golf", "video-editing", "macos"],
                 homepage=BASE["metadata"]["homepage"],
             )

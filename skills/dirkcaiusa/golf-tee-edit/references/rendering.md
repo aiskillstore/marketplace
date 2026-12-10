@@ -83,6 +83,8 @@ python3 "$SKILL_DIR/scripts/verify_export.py" "$WORK_DIR/edit.json" "$WORK_DIR/c
 
 ## 整洞分组与记分卡
 
+球洞小地图使用 `scorecards.json` 中的可选 `hole_map`，也支持只有地图的条目；定位仅用开球原片，识别明确后直接制作，否则向用户确认。数据准备、左右角布局和来源记录见 [开球定位与球洞图](tee-location-and-maps.md)。编译命令保持不变。
+
 使用 `auto_group_holes.py` 根据拍摄时间和已核实的击球场景分组，再由 `plan_holes.py` 生成剪辑点。`render_c` 支持可选 `SCORECARDS.json` 参数；HLG 记分卡只改变局部 P010 像素。调用示例、成绩时机和 `verify_export.py --exclude-regions` 见 [分洞与记分卡](scorecards-and-grouping.md)。
 
 ## File boundaries (English)

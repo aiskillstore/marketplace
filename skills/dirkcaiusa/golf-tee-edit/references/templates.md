@@ -8,9 +8,9 @@
 | B 珊瑚竞技 | 珊瑚外线、白色细芯、收尖短尾 | 黑白底与珊瑚数字块 |
 | D 冰蓝数据 | 冰蓝外线、白色细芯 | 深灰分栏、冰蓝细线、等宽数字 |
 
-预览：[A](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.3.0/assets/template-a.jpg) · [B](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.3.0/assets/template-b.jpg) · [D](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.3.0/assets/template-d.jpg)。这些是实际渲染器在真实画面上的测试截图，计分数据为示例，不代表画面里的真实多洞成绩。
+预览：[A](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.4.0/assets/template-a.jpg) · [B](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.4.0/assets/template-b.jpg) · [D](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.4.0/assets/template-d.jpg)。这些是实际渲染器在真实画面上的测试截图，计分数据为示例，不代表画面里的真实多洞成绩。
 
-[汇总布局预览：所选 3 洞、完整 9 洞、完整 18 洞](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.3.0/assets/summary-a.jpg)（示例成绩）。
+[汇总布局预览：所选 3 洞、完整 9 洞、完整 18 洞](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.4.0/assets/summary-a.jpg)（示例成绩）。
 
 所有模板保持原色原声、最多 0.45 秒、画面高度 12% 的渐隐短尾、每次切镜重置。模板只改变轨迹和信息图形，不改变剪辑切点、跟踪真实性、比分来源或色彩管理。
 
