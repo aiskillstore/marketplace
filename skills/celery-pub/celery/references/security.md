@@ -6,9 +6,9 @@ CELERY gameplay uses the Gateway allowance. A reusable approval can exceed the a
 
 ## Queued settlement
 
-Draws, reforges, upgrades, fusions and wheel spins commit to a future block and settle in a later transaction. The keeper normally triggers settlement; anyone can call the queue when the request is ready. Wheel jobs settle in FIFO order. A queued request cannot be refunded or rerolled. Verify its target block, status and receipt before taking another action.
+Draws, reforges, upgrades, fusions and wheel spins commit to a future block and settle in a later transaction. The legacy queue allows anyone to trigger settlement. After the planned restricted upgrade, only the configured keeper can trigger it; if the keeper is unavailable, requests wait. Wheel jobs settle in FIFO order. A queued request cannot be refunded or rerolled. Verify its target block, status and receipt before taking another action.
 
-Block producers can influence future block hashes. The queue also depends on a caller, gas and an available RPC; a delay or missing historical data can prevent immediate settlement. Follow [draws, probabilities and fairness](randomness-and-odds.md) and wait for appropriate chain confirmations.
+Block producers can influence future block hashes. On Random implementations supporting selected entropy, the authorized recorder can observe candidate blocks and choose when to record, which can influence the result; legacy implementations can permit anyone, while the planned restriction limits recording to keeper or queue; the initial block is only the earliest eligible block. Older implementations use its fixed hash and can require historical recovery. The queue also depends on a caller, gas and an available RPC; delays can prevent immediate settlement. Follow [draws, probabilities and fairness](randomness-and-odds.md) and wait for appropriate chain confirmations.
 
 ## Upgradeable NFT attributes
 
@@ -16,7 +16,7 @@ Read traits through `nft.getToken`. For additional fields, use `inspect` with `i
 
 ## Governance and upgrades
 
-Core assets, rules, gameplay ledgers and the shared random queue use upgradeable proxies. CoreUpgradeManager proposals take seven days; ordinary upgrades require both settlement queues and NFT locks to drain. A separately proposed compatible repair for supported dependencies may proceed under its pause and authorization conditions. GameAttributes, Celery Gateway and GameInvites have separate upgrade governance. Upgrades can change assets, custody, rewards and the effect of existing approvals; inspect the current implementations and governance before relying on them.
+Core assets, rules, gameplay ledgers and the shared random queue use upgradeable proxies. Governance and waiting periods depend on the deployed manager and module implementations. The recorded BSC deployment used a seven-day CoreUpgradeManager delay and separate GameAttributes, Celery Gateway and GameInvites governance; a proposed manager upgrade can change these rules only after it is executed. Inspect live proposals, implementations, ownership, permissions, pending queues and locks before relying on an upgrade. Upgrades can change assets, custody, rewards and the effect of existing approvals.
 
 The NFT's non-upgradeable ControllerGuard binds controller changes to the NFT. A matching code hash does not establish the safety of the deployment or future governance. Verify the relevant owners, bindings and delayed proposals. Changes affecting NFT attributes or rules can invalidate market revisions; outstanding offers may need cancellation to recover escrow.
 

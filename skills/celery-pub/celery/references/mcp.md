@@ -31,7 +31,7 @@ For batch task claims, pass `operation:"claimTasks"` and an explicit `input.task
 
 For every daily task, `inspect.account.tasks[].eligible` means the task is unclaimed and meets its on-chain eligibility conditions for the current UTC day. It does not include action pauses or gas, and self-attestation is not proof that an external action occurred.
 
-For queued-block, the keeper normally settles requests; the catalog has no direct gameplay completion or refund operations. The optional user-paid queue trigger is not a CLI/MCP operation: use the authorized direct-RPC and official-wallet flow in [quickstart](quickstart.md#optional-manual-queue-trigger).
+For queued-block, the keeper normally settles requests; the catalog has no direct gameplay completion or refund operations. Legacy queues permit public triggers, while the planned upgrade restricts triggering to the configured keeper. Check the deployed permissions and request status in [quickstart](quickstart.md#queued-draws-chain-operations).
 
 Server error codes: `SECRET_REJECTED`, `INPUT`, `INPUT_TOO_LARGE` (arguments over 64 KiB), `BASEURL_LOCKED`, `TIMEOUT`, `OUTPUT_TOO_LARGE`, `AGENT_FAILED` (agent exited without a JSON result), `INTERNAL`. Unknown tools and malformed parameters use JSON-RPC `-32602`; unknown methods `-32601`; invalid JSON `-32700`.
 

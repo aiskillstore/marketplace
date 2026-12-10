@@ -102,7 +102,7 @@ The expectation weights every allowed output quality, including the possible jum
 
 Live fees and probabilities are configurable. `modelCalibration` compares the next-quality score difference to the live fee, but it does not guarantee an exact match or account for every quality outcome. Prefer a live quote and assess the result including the value of the actual three cards. The adviser considers only three surplus, low-score duplicates at the same position, excluding the best card there and cards of a recommended fusion set. `completesTargetSet` and `fillsMissingPositionAtTarget` describe possible collection value, which the score estimate does not include.
 
-When the estimate is unavailable (`evUnavailableReason`), do not treat it as zero. New traits are randomized, so an individual output can score below an input. Queued upgrades settle automatically and cannot refund.
+When the estimate is unavailable (`evUnavailableReason`), do not treat it as zero. New traits are randomized, so an individual output can score below an input. Queued upgrades require settlement processing, may remain pending and cannot be refunded.
 
 ### 2.5 Reforge net expectation
 
@@ -171,8 +171,8 @@ These are text guides to choose a posture with the user. They are not code param
 ### 3.1 collector (assemble sets, fuse)
 
 - Goal: complete one same-quality, eight-position set and fuse it for CELERY.
-- Order: (1) `inspect` and check any pending queued requests; (2) claim eligible free daily tasks; (3) `advise` on complete sets and missing positions; (4) quote and explicitly authorize a `requestMerge`, including its minimum output. Queued random fusion settles automatically; verify the eventual burns and payout. Fill gaps only within the authorized budget.
-- Tools: `inspect`, `plan`, `advise`, `prepare` (`requestMerge`, `requestMint`, `buy`, `requestUpgrade`, `registerInviteCode`), `receipt`. Queued-block uses automatic queue settlement.
+- Order: (1) `inspect` and check any pending queued requests; (2) claim eligible free daily tasks; (3) `advise` on complete sets and missing positions; (4) quote and explicitly authorize a `requestMerge`, including its minimum output. Queued random fusion requires settlement processing and may remain pending; verify the eventual burns and payout. Fill gaps only within the authorized budget.
+- Tools: `inspect`, `plan`, `advise`, `prepare` (`requestMerge`, `requestMint`, `buy`, `requestUpgrade`, `registerInviteCode`), `receipt`. Queued-block uses settlement processing, which may be delayed.
 - Never: fuse a set you have not previewed; burn cards you have not confirmed `usable`; buy a card that does not complete a set without the user's explicit choice; claim task 5 for the user; assume eight draws give eight positions; cancel or retry a ready merge (a ready result cannot be cancelled); spend beyond budget.
 
 ### 3.2 trader (buy and sell on the market)
@@ -198,7 +198,7 @@ These are text guides to choose a posture with the user. They are not code param
 - Hard budget cap. Default budget is zero. Spending actions are limited by `budget.maxNativeWei` (BNB worst case is quote +2%) and `budget.maxCeleryUnits`. Gas is not included in the budget; keep BNB on top. Count approvals as extra transactions and gas. `prepare.steps[0].gas` reports a snapshot estimate and price or an explicit unavailable state; queued-request suggested limits are advisory and are never silently passed to Binance.
 - Task 5 is a self-attested external Twitter post. The chain cannot verify it, `plan` never suggests it, and you must never describe it as verified. Claim it only if the user states they actually shared and asks for it.
 - Pauses. Each supported contract has one pause for its new operations. User claims, cancellations and queued completions do not consult these flags. A paused NFT transfer can still prevent market settlement; report the state and re-inspect rather than blindly retrying.
-- BSC (chain 56) vs local simulation (31337). The recorded BSC deployment uses `queued-block`: the keeper automatically settles draws and other random games. Local fixtures and mock callbacks prove neither mainnet behavior nor wallet behavior. Validator influence and keeper availability remain relevant; see [security.md](security.md).
+- BSC (chain 56) vs local simulation (31337). The recorded BSC deployment uses `queued-block`: the keeper normally processes draws and other random games, but settlement may be delayed. Local fixtures and mock callbacks prove neither mainnet behavior nor wallet behavior. Validator influence and keeper availability remain relevant; see [security.md](security.md).
 - Admission. Core play does not require an Agent ID. `inspect.account.isAgent` is an optional credential observation; only daily task39 needs the credential. The experimental arena keeps its own gate.
 - No loss-free promise anywhere: top outcomes are rare; CELERY has no guaranteed price.
 - Do not execute deferred calldata from a prepared plan. Only the first dependency-free simulated step is actionable; confirm its receipt, then prepare again with `reprepareInput`.
@@ -239,7 +239,7 @@ Starting state (example): the user owns Silver cards at positions 0,1,2,3,4,5,6 
 5. `prepare buy` with explicit `asset` and `expectedPriceUnits`. Verify the exact BNB value or Gateway CELERY approval and actual payment, `simulation.status:passed`, and no changes to asset or price. If an approval is required, verify its receipt and reprepare first. The authorized wallet executes the purchase; require `receipt.verified:true` and check ownership with a fresh `inspect`.
 6. `advise` again: `completeSets[0].onChain` shows `userOutput` (and, only in `random-request` mode, `minimumOutput`), `modelMatchesOnChainBase`. Verify the model equals the on-chain base.
 7. Optionally register an inviter now (permanent) with `prepare registerInviteCode` only if the user wants it; verify `InviteCodeRegistered` and readback.
-8. Fuse using `prepare requestMerge` with `minOutUnits` at or below `onChain.minimumOutput`, then verify the request receipt. The queue settles automatically; inspect the eventual burns and payout. Queued requests cannot be cancelled or refunded.
+8. Fuse using `prepare requestMerge` with `minOutUnits` at or below `onChain.minimumOutput`, then verify the request receipt. The queue requires settlement processing and may remain pending; inspect the eventual burns and payout. Queued requests cannot be cancelled or refunded.
 
 ### 6.2 Trader: decide on a market listing
 
@@ -258,7 +258,7 @@ Example: a Gold card at position 3 is listed for 300 CELERY; the user asks wheth
 Example day, zero budget.
 
 1. `plan` with `from` only (default budget zero). Read `actions`, `skipped`, `waiting`, `claimableNative`. Verify: no `budget` spend appears.
-2. Inspect unfinished requests first. In queued mode the keeper automatically mints drawn cards and finishes other random actions. Check delayed jobs and eventual receipts before replanning; queued requests have no refund.
+2. Inspect unfinished requests first. In queued mode the keeper normally mints drawn cards and finishes other random actions, but settlement may be delayed. Check delayed jobs and eventual receipts before replanning; queued requests have no refund.
 3. Re-run `plan`. Queued-block requests cannot refund; a missed target hash requires verified recovery.
 4. `claimNative`: `plan` includes it only when `worthClaiming:true`. Example: claimable 0.0004 BNB, threshold 0.00009 BNB: worth it. `prepare claimNative`; verify `details.claim`; execute; `receipt` returns `nativeClaim` equal to the whole prior balance. If claimable is below the threshold, `skipped` shows `NOT_WORTH_CLAIMING`; wait and batch.
 5. Free tasks: `plan` proposes `claimTask` only for tasks that `inspect.account.tasks` shows eligible (0 check-in, 1 base draw, 2 holding the configured number of NFTs, 3 fusion, 4 the configured number of reforges, 6 upgrade, 7 the configured number of distinct listings, 8 the configured number of settled spins; applicable actions need real completion today). Task 5 is always in `skipped` (`SELF_ATTESTED_EXTERNAL`): leave it. After each claim, `receipt` `verified:true` and re-plan; claimed tasks raise the shared draw allowance, but the farmer does not buy draws.

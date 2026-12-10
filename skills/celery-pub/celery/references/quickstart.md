@@ -6,20 +6,22 @@ CELERY can be acquired through fusion, timely card recycling, transfers, or CELE
 
 Agents operate through RPC, the Celery CLI / MCP and the official wallet. The website is for people to browse and play manually; do not automate its draw, approval or wallet buttons. This guide describes an execution workflow, not an instruction to spend without the user's authorization.
 
-Read [security, fairness and verification](security.md) and [draws, probabilities and fairness](randomness-and-odds.md) before executing. The recorded BSC deployment uses `randomnessMode:"queued-block"`: each draw, reforge, upgrade, random fusion and wheel entry commits a future block and enters an automatic settlement queue. The keeper records the fixed hash and triggers the finish for the original player; no second player action is required and queued requests cannot be refunded. Block producers may influence the hash and settlement depends on keeper and historical RPC availability. Check deployed code, rules, fees and results directly on chain; local tests do not establish mainnet behavior or an audit.
+For a first look without installing the client or connecting a wallet, use the [no-install JSON-RPC inspection](#no-install-json-rpc-inspection).
+
+Read [security, fairness and verification](security.md) and [draws, probabilities and fairness](randomness-and-odds.md) before executing. The recorded BSC deployment uses `randomnessMode:"queued-block"`: each draw, reforge, upgrade, random fusion and wheel entry sets an earliest future block and enters a settlement queue. The keeper normally triggers the finish for the original player; no second player action is normally required, but a request may remain pending and cannot be refunded. Check the live Random implementation: legacy deployments use a fixed target, while selected-block implementations use the latest completed eligible block at first recording. An authorized recorder can influence the result by choosing when to record; block producers may also influence the hash. Check deployed code, permissions, fees and results directly on chain; local tests do not establish mainnet behavior or an audit.
 
 ## Main path: draw → collect / recycle → fuse → choose how to use CELERY
 
-The main path includes fusion and the predeployed wheel: build an eight-position collection of one quality, quote a fusion for CELERY, then choose a budgeted spin or further card building. Check the current deployment and whether the wheel has opened. Each paid action requires its own authorization and remaining budget. Queued results commit to a future block, which remains influenceable by block producers; automatic settlement depends on the keeper.
+The main path includes fusion and the predeployed wheel: build an eight-position collection of one quality, quote a fusion for CELERY, then choose a budgeted spin or further card building. Check the current deployment and whether the wheel has opened. Each paid action requires its own authorization and remaining budget. Queued results use an eligible future block; in selected-block mode an authorized recorder can influence outcomes by choosing when to record, and block producers can influence hashes. Settlement depends on the keeper.
 
 1. **Connect and set limits.** Establish the approved deployment, wallet, BNB spend cap, CELERY spend cap and gas reserve. Record which card sales, recycling and fusion the user authorizes. Missing spend authorization means read-only planning, not an invented allowance. Follow the wallet setup below before quoting custom calls.
 2. **Inspect.** Read chain identity, eligibility, balances, inventory and outstanding requests. The keeper handles queued finishes; inspect any delayed request and its queue before making another decision. For the full Treasury source ledger, explicitly set `includeFeeSources: true`; rows use Treasury source IDs and include `routedWheel` and BNB `routedNative`. Account `claimableGatewayNative` is separate from Treasury `claimableNative`; if funded, prepare `claimGatewayNative` with the original recipient's wallet and verify its receipt.
 3. **Choose a pack, then quote.** Discover active rounds; inspect each candidate with an explicit `roundId`. Compare live `qualityWeights`, `packTier`, `mintPayment.packs[].initialSetWeightsBps`, CELERY holding threshold, stock, price and remaining slots. All packs and credits, including claimed invitation rewards, share one daily BNB discount sequence; Invitation rewards do not raise the credit-purchase tier. To buy extra credits only when explicitly authorized, use `prepare buyDrawCredits` with `creditQuantity` and a CELERY budget; review the quote, approval and UTC-midnight expiry. Each draw still costs BNB. Start with one draw, or an explicitly approved batch, within the remaining budget.
 4. **Prepare, execute, verify.** Run `prepare requestMint` with the selected `roundId` and quantity for a BNB draw. The helper solves work and quotes the fee. Keep its fee caps, native `value`, intended account and deployment. Execute only the actionable step using the wallet flow below; verify each receipt before proceeding.
-5. **Verify the queued draw.** The receipt confirms `MintRequested`; save its request ID and inspect `mint.getRequest(id)`, `random.futureRequests(id)` and the queue. The keeper mints all cards automatically for the original buyer. A missed target hash requires verified recovery, not a refund. Do not draw again merely because settlement is pending.
+5. **Verify the queued draw.** The receipt confirms `MintRequested`; save its request ID and inspect `mint.getRequest(id)`, `random.futureRequests(id)` and the queue. The keeper normally mints the cards for the original buyer, but settlement may be delayed indefinitely. Older Random implementations may require verified historical recovery for a missed target; selected-block implementations do not. There is no refund. Do not draw again merely because settlement is pending.
 6. **Keep or recycle deliberately.** Inspect the actual NFT and `recycleUntil`. The saved window begins at minting and locks trading; its early recycle rate starts at 80%. After it ends, including after a sale, the current owner can recycle at the later rate, initially 50%. Cards without a draw window use the later rate immediately. Rates are adjustable; quote the current base-only output. Reforging never resets the window. Recycling is separately authorized destruction: preserve `minOutUnits`, verify the burn and payout, and keep intended fusion/ladder cards. `plan` does not automatically choose recycling.
-7. **Complete and fuse.** Run `advise` to see complete sets and missing positions. Register an intended inviter before completing a qualifying draw. Quote eight owned, unlocked, same-quality cards covering positions 0–7 and preserve the minimum output. In queued mode `requestMerge` locks the cards; the keeper finishes automatically and pays the original buyer. Verify the eventual burns and CELERY received.
-8. **Choose a CELERY branch: wheel or cards.** If a wheel is deployed, inspect the live pool, `minStake`, `maxBet`, outcomes, stake fee, source-5 Celery Gateway policy and balance before an explicitly authorized spin. Use a separate CELERY budget; when needed explicitly confirm unlimited CELERY approval to Celery Gateway (revocable in the wallet), then submit `spin` or `spinBatch` with a per-spin stake and count of 2–100. Save all request IDs and wait for automatic FIFO settlement. The transaction checks the confirmed wheel terms and fee-split versions and saves them at submission; each payout uses the live pool at its own settlement, so current-pool previews may change. See [wheel rules](randomness-and-odds.md#wheel-settlement). Queued spins cannot be refunded. Verify actual payouts before another decision.
+7. **Complete and fuse.** Run `advise` to see complete sets and missing positions. Register an intended inviter before completing a qualifying draw. Quote eight owned, unlocked, same-quality cards covering positions 0–7 and preserve the minimum output. In queued mode `requestMerge` locks the cards; the keeper normally finishes and pays the original buyer, but settlement may be delayed. Verify the eventual burns and CELERY received.
+8. **Choose a CELERY branch: wheel or cards.** If a wheel is deployed, inspect the live pool, `minStake`, `maxBet`, outcomes, stake fee, source-5 Celery Gateway policy and balance before an explicitly authorized spin. Use a separate CELERY budget; when needed explicitly confirm unlimited CELERY approval to Celery Gateway (revocable in the wallet), then submit `spin` or `spinBatch` with a per-spin stake and count of 2–100. Save all request IDs and track FIFO settlement, which may be delayed. The transaction checks the confirmed wheel terms and fee-split versions and saves them at submission; each payout uses the live pool at its own settlement, so current-pool previews may change. See [wheel rules](randomness-and-odds.md#wheel-settlement). Queued spins cannot be refunded. Verify actual payouts before another decision.
 
 For either spin operation, `prepare.details.wheel.approvalTarget` is `Celery Gateway`, and `prepare.details.payments[].spender` gives its address. An approval transaction is sent to the CELERY token with the Gateway as spender; the actual spin transaction is sent to the wheel.
 
@@ -28,32 +30,21 @@ For several eligible daily tasks, `prepare` supports `claimTasks` with an explic
 
 The same Gateway allowance covers supported CEL gameplay payments. A planner's budget constrains intended spends; it does not constrain an unlimited token allowance, and the Gateway implementation can be upgraded. Verify the deployed proxy, owner and upgrade proposals before approving. `inspect.account.celeryGateway` reports the current Gateway allowance; `approveToken` with `amountUnits:"0"` revokes a selected configured spender.
 
-Random-source permissions belong to gameplay contracts. For current allowlisted `CeleryRandom` deployments, do not request that a player wallet be added. If a gameplay request fails with `UnauthorizedConsumer`, inspect `deployment.random.allowedConsumers(moduleAddress)` via RPC and report the deployment configuration issue. Granting permissions is an administrator action, not part of gameplay authorization. Future-block randomness may be influenced by block producers despite this access restriction.
+Random-source permissions belong to gameplay contracts. For current allowlisted `CeleryRandom` deployments, do not request that a player wallet be added. If a gameplay request fails with `UnauthorizedConsumer`, inspect `deployment.random.allowedConsumers(moduleAddress)` via RPC and report the deployment configuration issue. Granting permissions is an administrator action, not part of gameplay authorization. Future-block randomness may be influenced by block producers; selected-block implementations also let an authorized recorder influence the outcome through timing.
 
 For a configured secondary BNB fee recipient, use `prepare claimGatewayNative` to prepare withdrawal of that recipient's entire Celery Gateway claimable balance. This is distinct from `prepare claimNative`, which withdraws a failed market payout or refund from Treasury. Verify the target contract and intended receiving address, obtain the recipient's explicit wallet authorization, and check the receipt and cleared balance.
 
 ## Queued draws: chain operations
 
-For `drawMode:"queued-draw"`, the paid draw fixes its target block and queues automatic minting for the original buyer. Track the real ID from `MintRequested`, inspect `mint.getRequest(id)` and verify eventual NFTs; no second wallet transaction is needed. The queue first records the target hash, then calls `DailyMint.finishMint`, which mints the cards, settles the fee and starts their one-hour recycle window. There is no pack inventory or manual opening.
+For `drawMode:"queued-draw"`, the paid draw sets the earliest target block and queues minting for the original buyer; settlement processing may be delayed. Track the real ID from `MintRequested`, inspect `mint.getRequest(id)` and verify eventual NFTs; no second wallet transaction is needed. The queue records entropy, then calls `DailyMint.finishMint`, which mints the cards, settles the fee and starts their one-hour recycle window. Check `supportsSelectedEntropy()` and `selectedEntropy(id)` on the actual Random: an authorized recorder can influence results by choosing the recording time under the new mode. There is no pack inventory or manual opening.
 
-Anyone can trigger the queue and pay the gas; the queue alone can finish queued requests. The keeper normally pays and sends these transactions, so no player action is required. A player can instead trigger their own ready request via the human UI. Wheel spins must be at the wheel FIFO head; a failed wheel head blocks later spins, but not other games. General requests may settle in any order, including after another general job fails. Invitation qualification follows the completed draw; a failed notification can be retried.
+The keeper pays and sends settlement transactions, so no player action is required. Legacy queues allow anyone to trigger; the planned restricted upgrade permits only the configured keeper. Check the deployed queue permissions. Wheel spins must be at the wheel FIFO head; a failed wheel head blocks later spins, but not other games. General requests may settle in any order, including after another general job fails. Invitation qualification follows the completed draw; a failed notification can be retried.
 
-A missed 256-block window can be recovered using verified historical block headers; the request cannot refund or reroll. See [security.md](security.md).
-
-### Optional manual queue trigger
-
-This is an optional gas-paying action, not a required follow-up. Use it only when the user explicitly authorizes settling their own request; otherwise wait for the keeper. The Celery CLI/MCP does not prepare this queue call. Use direct RPC reads and the official wallet's supported contract-call flow; do not automate the website.
-
-1. Confirm `randomnessMode:"queued-block"`, chain and `deployment.settlementQueue`; save the real request ID from the original receipt. Read `job(id)` and `laneOf(id)` from the queue. Independently read the matching module's request (for draws, `mint.getRequest(id)`) and verify its buyer is the user's wallet. Reject an unknown consumer, a different buyer, a missing job or a changed deployment.
-2. Wait until the current block is strictly after the target block. If its unrecorded hash is outside the 256-block window, wait for verified recovery; never substitute a hash. For lane 1 (wheel), read `pending(1, 0, 1)` and require that the first request ID equals the user's request; never skip an earlier spin. Lane 0 covers the other games and permits the user's own request to be processed independently.
-3. Prepare `triggerBatch(lane, [id], [6000000])` against the verified queue ABI. The human UI supplies a 6,400,000 transaction gas limit; if using another wallet, use its supported gas-limit mechanism and show the maximum gas exposure before authorization. A low automatic gas estimate can lead to a no-op. Use the official wallet's actual preview and confirmation flow; do not invent a preview request ID or silently change the amount or recipient.
-4. After execution, verify a `Completed` event emitted by the queue for that exact ID and lane, then inspect the actual game result, assets and fees. A successful transaction receipt alone is insufficient: an unready or stale job, failed finish, or changed wheel head can leave it pending. Never duplicate an unknown transaction.
-
-Wheel FIFO fixes the order among queued spins, but anyone can choose the trigger time and the live pool can change the payout. Gas is paid by the caller; neither the keeper nor the caller supplies the result or beneficiary.
+Older Random implementations recover missed 256-block targets using verified historical headers. The new selected-block mode does not need this recovery. Queued requests cannot refund; already recorded seeds remain fixed. See [security.md](security.md).
 
 ## NFT branches and ladder preparation
 
-For modular deployments, read NFT traits through `nft.getToken` and use `inspect` with `includeAttributes:true` and 1–20 explicit `tokenIds` for additional namespace/key/value fields. `attributeSystem` reports the bound proxy, owner, implementation, delay, NFT epoch and whether an upgrade can currently execute. Inspect checks the ERC-1967 slot against the proxy getter and verifies that implementation code exists at the snapshot block; independently verify its source and governance. Upgrades are controlled by the NFT owner and can change attribute semantics. New fields do not automatically affect existing gameplay. See [attribute security](security.md#upgradeable-nft-attributes).
+For modular deployments, read NFT traits through `nft.getToken` and use `inspect` with `includeAttributes:true` and 1–20 explicit `tokenIds` for additional namespace/key/value fields. `attributeSystem` reports the bound proxy, owner, implementation, NFT epoch and whether an upgrade can currently execute. Inspect checks the ERC-1967 slot against the proxy getter and verifies that implementation code exists at the snapshot block; independently verify its source and governance. Upgrades are controlled by the NFT owner and can change attribute semantics. New fields do not automatically affect existing gameplay. See [attribute security](security.md#upgradeable-nft-attributes).
 
 Each NFT can stay in the collection, fill a same-quality eight-position fusion set, be reforged, join a three-card quality upgrade, be the main or material of a tier upgrade, or be traded after its fresh-draw trading lock. Unlocked cards also have a separate recycle choice at the current early or later rate. Fusion, quality upgrade and recycling consume all inputs; a tier upgrade keeps the main NFT and consumes two materials even on failure; a planned ladder lineup needs cards you keep.
 
@@ -77,7 +68,7 @@ Choose this branch explicitly, with a main NFT, two consumable materials and a C
 
 Read `inspect.tierUpgrade` and `quoteTierUpgrade` before spending. Success rates, the fee percentage and the CELERY burn share are configurable; there is no pity. Both settled outcomes consume two materials and the full quoted fee. Success raises the main T by one and independently grows all three battle attributes; failure keeps its T. TokenId, quality, position, base, affixes, genes, reroll usage and original early-rate boundary remain unchanged. Review `prepare.details.tierUpgrade.battleBefore` and `battleOnSuccess.minimum/maximum`; these ranges are conditional on success. The receipt includes the verified `growthBps` and `battleAfter`. There is no CELERY payout or promise of profitable fusion.
 
-Preserve the three `expectedRevisions` and `maxFeeUnits`, verify the Gateway approval and re-prepare before executing. For `queued-block`, save the `TierUpgradeRequested` ID; the keeper finishes automatically after the fixed target block. Both successful and failed rolls consume the two materials and fee; neither can be refunded. Inspect the request and eventual settlement, then verify the main card's T and battle stats. A completed attempt counts for task 6. `plan` does not initiate paid T cultivation automatically.
+Preserve the three `expectedRevisions` and `maxFeeUnits`, verify the Gateway approval and re-prepare before executing. For `queued-block`, save the `TierUpgradeRequested` ID; the keeper normally finishes after the earliest target block. Both successful and failed rolls consume the two materials and fee; neither can be refunded. Inspect the request and eventual settlement, then verify the main card's T and battle stats. A completed attempt counts for task 6. `plan` does not initiate paid T cultivation automatically.
 
 ## Wallet setup on BSC
 
@@ -130,7 +121,7 @@ export CELERY_AGENT_RPC_URL=https://YOUR-TRUSTED-RPC
 node protocol/scripts/agent.mjs inspect '{"from":"WALLET_ADDRESS"}'
 ```
 
-All three settings are required. Omit `baseUrl` from every CLI/MCP input and unset `CELERY_BASE_URL`; direct mode never fetches a site manifest or ABI. The configured RPC must match the chain and support the requested historical reads. Review the ABI against the deployed version. Refresh the trusted manifest after contract replacements or other binding changes; the client rejects mismatched or stale bindings instead of guessing. Experimental arena season proofs can require separately hosted data. The ordinary queue can be triggered on chain using the manual procedure above when its keeper is unavailable.
+All three settings are required. Omit `baseUrl` from every CLI/MCP input and unset `CELERY_BASE_URL`; direct mode never fetches a site manifest or ABI. The configured RPC must match the chain and support the requested historical reads. Review the ABI against the deployed version. Refresh the trusted manifest after contract replacements or other binding changes; the client rejects mismatched or stale bindings instead of guessing. Experimental arena season proofs can require separately hosted data. Check deployed queue permissions: legacy queues permit public triggers, while the planned upgrade restricts triggering to the configured keeper.
 
 Site-mode command templates below contain placeholders; replace them with verified values. For direct mode omit each `baseUrl` field. These are proposals, never automatic authorization:
 
@@ -159,10 +150,104 @@ Use both `blockNumber` and `snapshotBlockHash` to identify a snapshot. `advise` 
 
 4. `PENDING_CONFIRMATION` still needs App approval. `BROADCASTED` still needs a chain receipt. Use the actual transaction hash with `receipt`, passing the saved `transaction` as `expected`. Require `verified:true`, then inspect again. Unknown outcomes are reconciled through wallet history and chain state before retrying.
 
+### Preview timeout and Gas Limit
+
+If `baw contract-call preview` times out, for example with HTTP 504, a user-chosen `--gasLimit` is an advanced fallback that may help. A timeout does not identify its cause. First check that no execute is pending or was broadcast; if its outcome is unknown, reconcile wallet history and the chain before doing anything else. Prepare again for the same intended action if the quote or state may have changed.
+
+1. Inspect the actionable step's `gas.suggestedGasLimitUnits`: for a queued request it is the RPC estimate for that exact prepared transaction, plus 20% and 50,000 gas. Show the number, its snapshot and the estimated maximum network fee to the user. `suggestedMaximumFeeWei` uses the RPC gas-price snapshot; the wallet's actual price may differ. If the gas price is unavailable, report the fee as unknown; if the estimate or suggested limit is unavailable, do not invent a number. Binance accepts integer limits from 21,000 to 15,000,000 gas.
+2. Only if the user explicitly chooses a specific limit, copy the fresh `step.bawPreviewArgv` and append `--gasLimit` followed by that integer as a separate argument. Keep the prepared sender, contract, calldata and raw `--value` unchanged. Invoke the argument array without shell interpolation. The selected limit is used exactly, with no automatic wallet buffer; it can still be insufficient if state changes.
+3. Review a successful fresh preview and obtain the user's transaction confirmation before executing its real, unexpired request ID. A preview alone does not send a transaction. A `351803` risk block or a contract revert requires separate investigation; a custom limit is not a way to bypass it.
+
+Gas Limit is the maximum **gas units** for the request transaction. Gas Price is the BNB price per unit. The request's network gas is separate from the keeper settlement prepayment; the current queue calculates that prepayment using the request transaction's actual Gas Price. Increasing the Gas Limit does not increase the attached keeper prepayment or fix an insufficient-prepayment revert. The limit, estimate and maximum network fee are not a promise of the actual cost or a guarantee of successful execution.
+
 The Celery helper never signs or broadcasts; the agent invokes the official wallet separately under the user's authorization. This is direct on-chain play without game UI automation, not a bypass of wallet confirmations or limits. Local chain 31337 uses the separate [simulation flow](local-simulation.json), never `baw`. A local test is not evidence of a successful BSC or Binance transaction.
 
-Official references checked 2026-11-24: [overview and installation](https://developers.binance.com/en/docs/products/agentic-wallet/welcome), plus the command references linked above. Follow current official instructions if the wallet interface changes.
+Official [external-sign and Gas Limit instructions](https://github.com/binance/binance-skills-hub/blob/main/skills/binance-web3/binance-agentic-wallet/references/external-sign.md) checked 2026-12-10; [overview and installation](https://developers.binance.com/en/docs/products/agentic-wallet/welcome) checked 2026-11-24. Follow current official instructions if the wallet interface changes.
 
 ### Buy CELERY when a gameplay balance or holding requirement is short
 
 On a deployment with `celMarket`, read `inspect` with `includeCelMarket:true` and your wallet. Check the current on-chain sell orders, 1,000-CELERY unit price, available whole units, both fees and the BNB balance including gas. Prepare `buyCelery` with `orderId`, `unitCount`, `expectedUnitPriceWei` and the approved `maxTotalWei`; the client pins the seller and fee rates as well. Review the wallet transaction, execute only after authorization, verify its receipt and inspect again. To sell, prepare `listCelery` and separately approve exactly the CELERY to escrow. For old orders and deferred BNB, inspect the previous market and use `cancelCelery` or `claimCeleryProceeds` with `celMarketAddress`.
+
+## No-install JSON-RPC inspection
+
+The [example draw quote](https://app.celery.trade/api/v1/draw-quote) works over plain HTTPS without a wallet. It shows an example address's current card price and keeper prepayment; network gas is extra, and the endpoint does **not** report a wallet's remaining quota or verify keeper health.
+
+The Python 3 example below reads the current BSC deployment, round 1 (initially Standard) and daily quota components at one finalized block. It uses only the standard library and sends no transaction. Save the code as `celery-read.py`, review it, and run `python3 celery-read.py`. It uses the public synthetic address `0x0000000000000000000000000000000000000001`; optionally pass a different public address as the first argument. The chosen address is sent to the RPC provider. The RPC and deployment are independently configurable in the code; verify the chain, deployment and ABI when using a different version. If an RPC cannot serve the selected block, use another trustworthy RPC or take a fresh snapshot; do not treat an error as zero.
+
+```python
+import json
+import re
+import sys
+import urllib.request
+
+DEPLOYMENT = "https://app.celery.trade/deployment.json"
+RPC = "https://bsc-dataseed.binance.org/"
+buyer = sys.argv[1] if len(sys.argv) > 1 else "0x0000000000000000000000000000000000000001"
+if not re.fullmatch(r"0x[0-9a-fA-F]{40}", buyer):
+    raise ValueError("buyer must be a 20-byte public address")
+
+def fetch(url, data=None):
+    headers = {"User-Agent": "Celery-read-only/1.0"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(data).encode()
+    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=headers), timeout=15) as response:
+        return json.load(response)
+
+def rpc(method, params):
+    result = fetch(RPC, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+    if result.get("id") != 1 or result.get("error") or "result" not in result:
+        raise RuntimeError(f"RPC {method} failed: {result.get('error', 'invalid response')}")
+    return result["result"]
+
+def word(value):
+    return format(value, "064x")
+
+deployment = fetch(DEPLOYMENT)
+if deployment.get("chainId") != 56 or int(rpc("eth_chainId", []), 16) != 56:
+    raise RuntimeError("deployment and RPC must both be BSC mainnet")
+block = rpc("eth_getBlockByNumber", ["finalized", False])
+if not block or not block.get("number") or not block.get("hash"):
+    raise RuntimeError("finalized block unavailable")
+tag = block["number"]
+mint, tasks = deployment["mint"], deployment["tasks"]
+
+def read(target, selector, args, count):
+    raw = rpc("eth_call", [{"to": target, "data": selector + "".join(word(x) for x in args)}, tag])
+    if not isinstance(raw, str) or not re.fullmatch(r"0x[0-9a-fA-F]{%d}" % (64 * count), raw):
+        raise RuntimeError("unexpected ABI response; verify the deployment and ABI")
+    return [int(raw[i:i + 64], 16) for i in range(2, len(raw), 64)]
+
+account = int(buyer, 16)
+round_id = 1
+day = read(mint, "0x5c9302c9", [], 1)[0]                 # currentDay()
+round_data = read(mint, "0x6ffd39e8", [round_id], 14)   # getRound(uint32)
+ordinary = read(mint, "0x366339c7", [account, day], 1)[0]  # allowance(address,uint64)
+extra = read(mint, "0xf4ca01a1", [account, day], 1)[0]     # extraAllowance(address,uint64)
+state = read(mint, "0xdcb3ade7", [account, day], 3)         # dayState(address,uint64)
+extra_state = read(mint, "0xec613cd1", [account, day], 2)  # extraDayState(address,uint64)
+attempts = read(mint, "0x9593ece0", [round_id, account, day], 1)[0]  # roundAttempts
+credits = read(tasks, "0xe1682d27", [account, day], 2)     # drawCredits(address,uint64)
+if (round_data[13] not in (0, 1, 2) or round_data[7] not in (0, 1)
+        or round_data[4] > round_data[2] or round_data[5] > round_data[4]):
+    raise RuntimeError("unexpected round fields; verify the deployment and ABI")
+occupied = bin(state[1] & 0xfff).count("1") + bin(extra_state[0] & 0xff).count("1")
+shared_remaining = max(0, ordinary + extra - occupied)
+round_remaining = max(0, round_data[3] - attempts)
+confirmed = rpc("eth_getBlockByNumber", [tag, False])
+if not confirmed or confirmed.get("hash", "").lower() != block["hash"].lower():
+    raise RuntimeError("block changed during reads; retry the snapshot")
+print(json.dumps({
+    "chainId": 56, "block": int(tag, 16), "blockHash": block["hash"], "dayUTC": day,
+    "roundId": round_id, "packTier": round_data[13],
+    "packName": ["Standard", "Advanced", "Premium"][round_data[13]],
+    "qualityWeightsBps": round_data[8:13], "roundPaused": bool(round_data[7]),
+    "roundSupply": round_data[2], "roundReserved": round_data[4], "roundMinted": round_data[5],
+    "roundStart": round_data[0], "roundEnd": round_data[1],
+    "ordinaryAllowance": ordinary, "extraAllowance": extra,
+    "occupiedTaskSlots": occupied, "sharedTaskSlotsRemaining": shared_remaining,
+    "roundTaskSlotsRemaining": round_remaining, "extraCreditsRemaining": credits[1],
+}, indent=2))
+```
+
+`getRound` contains a five-word `qualityWeights` array **before** `packTier`; a weight such as 2500 is not a tier. The tier-to-name mapping above is client-side: `0` Standard, `1` Advanced, `2` Premium. The example account's allowance is not your wallet's allowance. Task slots and extra credits permit paid draws; they do not pay the BNB price. Quota alone does not establish round availability, stock, token holding requirements, current price, gas, wallet approval or settlement readiness. Refresh the live quote and verify all conditions before any user-authorized action.
