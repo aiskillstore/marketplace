@@ -1,20 +1,26 @@
 # Golf Tee Edit · 高尔夫开球与整洞剪辑
 
-作者 **dirkcaiusa** · **0.2.2** · [MIT](LICENSE)
+作者 **dirkcaiusa** · **0.3.0** · [MIT](LICENSE)
 
 [English guide](#english) · [中文说明](#能做什么)
 
-把高尔夫开球原片整理成原色原声的集锦：按拍摄时间排序、去掉空挥、保留正式起杆前约一秒到完整收杆，并可合成白色渐隐短尾轨迹。
+把高尔夫开球原片整理成原色原声的集锦：按拍摄时间排序、去掉空挥、保留正式起杆前约一秒到完整收杆，并可合成所选模板的渐隐短尾轨迹。
 
 **0.2.0 新增完整洞与多洞剪辑、辅助自动分洞及记分卡渲染。** Agent 先核对正式击球与场景，工具再按拍摄时间和击球事件分组，生成剪辑清单与章节；长推保留到结果，成绩按已确认的信息显示。详见 [整洞指南](references/full-hole-editing.md)、[分洞与记分卡](references/scorecards-and-grouping.md)。
 
-## 实拍样式展示
+## 新模板（0.3.0）
 
-| 原色无轨迹 | C 白色短尾 + 记分卡 | 免推后的最终成绩 |
+默认 **A 雾白极简**，可选 **B 珊瑚竞技 / D 冰蓝数据**。选择同时应用于轨迹、逐杆卡、洞进度和收尾成绩表。多洞直接硬切，**不插入“下一洞”过场**。见 [模板预览与调用](references/templates.md)、[豆包移动端可用性](references/mobile-compatibility.md)。v0.3.0 安装包包含这些模板；各市场审核与同步状态以对应页面为准。
+
+> 用 golf-tee-edit 剪辑这几个洞，默认 A；也可以指定“模板 B / D”。保留原色原声，不加下一洞过场，成绩只按核实信息显示。
+
+## 实际渲染预览
+
+| A 雾白极简（默认） | B 珊瑚竞技 | D 冰蓝数据 |
 | --- | --- | --- |
-| ![原色无轨迹](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.2.0/assets/examples/clean-shot.jpg) | ![C 短尾与记分卡](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.2.0/assets/examples/style-c-scorecard.jpg) | ![免推五杆加一](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.2.0/assets/examples/conceded-bogey.jpg) |
+| ![A 模板预览](assets/template-a.jpg) | ![B 模板预览](assets/template-b.jpg) | ![D 模板预览](assets/template-d.jpg) |
 
-同一洞的真实截图，前两张为同一帧；仅发布截图。该洞四次实拍击球，用户确认最后给推，最终 **Par 4 · 5 杆 · +1**。网页截图采用 SDR/sRGB 预览，成片保持原色 HLG。查看[样式说明与调用示例](references/styles.md)。
+每张依次展示逐杆信息、本洞结果和多洞汇总。使用真实素材测试渲染，计分数据为示例，不代表画面里的真实多洞成绩。汇总采用顶部紧凑横表：洞号、Par、杆数三行，右侧显示合计；9 洞以内一组，18 洞分成两组。预览采用 SDR/sRGB，成片保留 HLG。查看[样式说明与调用示例](references/styles.md)。
 
 **这是给 Agent 使用的工作流程与本地工具包，不是开箱即用的自动球追踪模型。** 实际击球识别和轨迹坐标需要视觉审查。首次使用建议从 1–2 杆样片开始。
 
@@ -22,9 +28,21 @@
 
 - 核对拍摄时间、重复片段、真正击球和完整收杆，适应不同杆数及文件命名。
 - 单洞/多洞按真实顺序衔接开球、攻果岭、短杆、推杆；保留漏拍和未知成绩，选择性添加记分信息。
-- 输出无轨迹版和 C 版白色短尾，默认保留原构图、原速、原色和现场声音。
+- 输出干净版和所选模板版（默认 A），默认保留原构图、原速、原色和现场声音。
 - 球可见时紧跟实测球位；用户允许时，丢失后根据既有运动估计，并在工作记录中区分实测和估计。
 - 合并原始音频后一次编码，检查帧数、时序、色彩标签、切点背景与逐杆声音同步。
+
+## 当前适用平台
+
+| 平台 / 执行环境 | 当前适用情况 |
+| --- | --- |
+| macOS · Codex 本地桌面环境 | 已本机验证 A/B/D 渲染与导出检查。 |
+| macOS · Codex CLI/IDE、Claude Code、WorkBuddy 等本地 Agent | 有条件适用：能加载技能、查看视频帧、运行本机命令，且依赖齐全；尚未逐宿主端到端实测。 |
+| 豆包工作 · 电脑或手机入口 | 先确认实际执行环境是可用 Mac；本 skill 的豆包端到端流程未实测。 |
+| Windows/Linux，或无 Mac 执行环境的网页/云端会话 | 可参考剪辑规范，不能直接运行附带的完整渲染链。 |
+| iOS/Android 手机本地 | 不能直接运行本包；手机遥控 Mac 为待实测路径。 |
+
+核查日期：2026-12-10。技能市场是分发入口；能安装不等于能导出视频。详细条件、包格式与来源见 [适用平台说明](references/mobile-compatibility.md)。
 
 ## 使用条件
 
@@ -38,21 +56,21 @@ Agent 需要能够读取本地视频、查看视频帧、执行命令并保存�
 
 ## 安装与调用
 
-推荐使用固定的 [v0.2.2 发布包](https://github.com/dirkcaiusa/golf-tee-edit/releases/tag/v0.2.2)，下载 `golf-tee-edit-0.2.2-standard.zip` 与 `SHA256SUMS`，先校验再解压安装：
+推荐使用固定的 [v0.3.0 发布包](https://github.com/dirkcaiusa/golf-tee-edit/releases/tag/v0.3.0)，下载 `golf-tee-edit-0.3.0-standard.zip` 与 `SHA256SUMS`，先校验再解压安装：
 
 ```bash
-awk '$2 == "golf-tee-edit-0.2.2-standard.zip" {print}' SHA256SUMS | shasum -a 256 -c -
+awk '$2 == "golf-tee-edit-0.3.0-standard.zip" {print}' SHA256SUMS | shasum -a 256 -c -
 ```
 
-发布者是 `dirkcaiusa`；源码对应 Git 标签 `v0.2.2`。校验确认下载字节与作者发布内容一致，不等于独立安全背书。GitHub 和 npm 链接用于显式安装/升级，剪辑时不会从这些地址下载或执行远程指令。
+发布者是 `dirkcaiusa`；源码对应 Git 标签 `v0.3.0`。校验确认下载字节与作者发布内容一致，不等于独立安全背书。GitHub 和 npm 链接用于显式安装/升级，剪辑时不会从这些地址下载或执行远程指令。
 
 也可通过通用 `skills` CLI 安装（需要 Node.js 22.20 或更新版本）：
 
 ```bash
-npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.2.2 --skill golf-tee-edit
+npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.3.0 --skill golf-tee-edit
 ```
 
-命令会让你选择安装到哪个 Agent。仅查看仓库中的技能可用 `npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.2.2 --list`。该命令固定安装包版本；升级时明确选择新发布标签。市场收录和安全审核状态以对应页面为准。
+命令会让你选择安装到哪个 Agent。仅查看仓库中的技能可用 `npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.3.0 --list`。该命令固定安装包版本；升级时明确选择新发布标签。市场收录和安全审核状态以对应页面为准。
 
 下载 [Releases](https://github.com/dirkcaiusa/golf-tee-edit/releases) 的标准技能包，解压出 `golf-tee-edit` 文件夹，放入所用 Agent 的 skills 目录。例如：
 
@@ -72,13 +90,13 @@ npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.2.2 --
 
 整洞示例：
 
-> 使用 golf-tee-edit 把这些素材剪成完整的第 2、7、12 洞实战。保留每一杆，包括失误和推杆完整滚动，原色原声、C 版短尾。洞号和成绩按我提供的记分卡，漏拍或不确定的地方单独列出。先完成一洞样片，再连接三洞并给出章节时间。
+> 使用 golf-tee-edit 把这些素材剪成完整的第 2、7、12 洞实战。保留每一杆，包括失误和推杆完整滚动，原色原声、默认 A 模板。洞号和成绩按我提供的记分卡，漏拍或不确定的地方单独列出。先完成一洞样片，再连接三洞并给出章节时间。
 
 ## 能力范围
 
 - 无自动检测模型、无人值守全流程或“一键爆款”承诺。
 - 没有测距或落点判定能力；推测轨迹不能证明球实际落在哪里。
-- 默认不加入滤镜、音乐、标题包装和进度条，用户可另行指定。
+- 默认不加入滤镜、音乐或标题过场；多洞模板支持精简洞进度条，用户可另行指定。
 - 技术验收不能替代对空挥、球位、遮挡和完整收杆的视觉核对。
 - 发布技能说明、源代码、打包资源和获准展示的截图；不附带原片、整段视频、账号数据或机器相关可执行文件。
 
@@ -96,19 +114,19 @@ GitHub Release 可下载不代表腾讯或豆包市场已审核上架；市场�
 
 ## English
 
-**Golf Tee Edit 0.2.2 · by dirkcaiusa · [MIT license](LICENSE)**
+**Golf Tee Edit 0.3.0 · by dirkcaiusa · [MIT license](LICENSE)**
 
-Turn long golf tee-shot recordings into an edit that keeps the real swings, their full finishes and the original on-course sound. Export a clean version and, if wanted, a matching version with a short, fading white ball trail.
+Turn long golf tee-shot recordings into an edit that keeps the real swings, their full finishes and the original on-course sound. Export a clean version and, if wanted, a matching version with a short, fading ball trail in the selected template.
 
 **New in 0.2.0:** complete-hole and multi-hole sequencing, automatic grouping of visually reviewed shot events, chapter planning and timed native-HLG scorecards. The rules stage uses capture times and golf transitions; it does not classify raw footage or infer scores. Preserve complete putting rolls and reveal confirmed scores after the result. Read the [full-hole guide](references/full-hole-editing.md#english-operating-guide) and [grouping/card interface](references/scorecards-and-grouping.md).
 
 ### Real-footage style gallery
 
-| Clean | Style C + scorecard | Conceded finish |
+| A Mist Minimal (default) | B Coral Sport | D Ice Data |
 | --- | --- | --- |
-| ![Clean real shot](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.2.0/assets/examples/clean-shot.jpg) | ![Fading white trail and current-stroke card](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.2.0/assets/examples/style-c-scorecard.jpg) | ![Confirmed conceded bogey](https://raw.githubusercontent.com/dirkcaiusa/golf-tee-edit/v0.2.0/assets/examples/conceded-bogey.jpg) |
+| ![Template A](assets/template-a.jpg) | ![Template B](assets/template-b.jpg) | ![Template D](assets/template-d.jpg) |
 
-The first two stills show the same frame. This reviewed pilot contains four filmed strokes plus a user-confirmed final concession: **Par 4, five strokes, +1/Bogey**. Only authorized screenshots are published. Web stills use SDR/sRGB previews; the edited video retains native HLG. [See style details and example requests](references/styles.md#english).
+Each preview shows a current-stroke card, hole result and multi-hole summary. Scores are illustrative test data over real footage, not confirmed scores for the pictured round. The compact summary uses hole/Par/strokes rows with totals on the right, grouping up to nine holes per section. Web stills use SDR/sRGB; the video retains native HLG. [See style details and example requests](references/styles.md#english).
 
 This is an **agent workflow and local toolset**, not an unattended video editor or an automatic ball-tracking model. An agent with vision capabilities or a human must review the footage and supply verified edit points and tracking coordinates. Start with one or two shots to check that the tools fit your material.
 
@@ -117,7 +135,7 @@ This is an **agent workflow and local toolset**, not an unattended video editor 
 - Capture-time ordering, checks for duplicate shots and removal of practice swings and waiting.
 - About **one second before the real takeaway through the full finish**, adjusted to each shot.
 - Original framing, playback speed, colors and location audio. Filters, music, titles and progress graphics are optional requests, not defaults.
-- An optional **style C white trail** with a subtle dark edge and approximately **0.45 seconds of fading history**. Its head follows the visible ball center.
+- An optional **template A/B/D trail (A by default)** with a subtle dark edge and approximately **0.45 seconds of fading history**. Its head follows the visible ball center.
 - Short-term estimation after tracking is lost **only when you permit it**. The working record and delivery notes identify predicted intervals; publication copy should also disclose estimation. Tracking returns to observed positions when the ball reappears. Without permission, the trail ends and fades at the last reliable position.
 - Technical export checks and a visual/listening review of shot selection, full finishes, colors, ball positions and impact sound.
 
@@ -125,15 +143,19 @@ There is no fixed shot count or assumed course layout. Predicted flight is not a
 
 **0.2.2 security update:** all tools require an authorized `--work-dir`; use `--media-root` for source directories. Local readers reject paths outside those roots, URLs, playlists and external media references. Planning also validates every source and stores its canonical path. Reports are created exclusively and cannot replace existing files or symlinks. Swift builds now include `media_scope.swift`; see the [current invocation guide](references/rendering.md#file-boundaries-english).
 
+### Supported platforms
+
+The bundled export chain needs **macOS**. This local Codex desktop environment has been verified. Codex CLI/IDE, Claude Code and WorkBuddy on a Mac are conditional hosts, not separately verified end-to-end integrations. Doubao also needs an actual Mac execution path. Native Windows/Linux/iOS/Android and web/cloud sessions without a Mac runtime cannot run this renderer; phone-to-Mac control remains unverified. Skill marketplaces distribute packages rather than supply the required runtime. See [platform conditions and evidence](references/mobile-compatibility.md).
+
 ### Install and start
 
-For a reproducible install, download `golf-tee-edit-0.2.2-standard.zip` and `SHA256SUMS` from [release v0.2.2](https://github.com/dirkcaiusa/golf-tee-edit/releases/tag/v0.2.2), then verify before extracting:
+For a reproducible install, download `golf-tee-edit-0.3.0-standard.zip` and `SHA256SUMS` from [release v0.3.0](https://github.com/dirkcaiusa/golf-tee-edit/releases/tag/v0.3.0), then verify before extracting:
 
 ```bash
-awk '$2 == "golf-tee-edit-0.2.2-standard.zip" {print}' SHA256SUMS | shasum -a 256 -c -
+awk '$2 == "golf-tee-edit-0.3.0-standard.zip" {print}' SHA256SUMS | shasum -a 256 -c -
 ```
 
-The publisher is `dirkcaiusa`; source is pinned to Git tag `v0.2.2`. Checksums establish consistency with the publisher's bytes, not independent security approval. GitHub/npm links are distribution options used only for an explicitly requested install/update, not runtime-loaded editing instructions.
+The publisher is `dirkcaiusa`; source is pinned to Git tag `v0.3.0`. Checksums establish consistency with the publisher's bytes, not independent security approval. GitHub/npm links are distribution options used only for an explicitly requested install/update, not runtime-loaded editing instructions.
 
 From AgentSkill, use the install command shown on the listing:
 
@@ -144,7 +166,7 @@ From AgentSkill, use the install command shown on the listing:
 Alternatively, use the `skills` CLI with Node.js 22.20 or newer and select your target agent:
 
 ```bash
-npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.2.2 --skill golf-tee-edit
+npx skills@1.10.1 add https://github.com/dirkcaiusa/golf-tee-edit/tree/v0.3.0 --skill golf-tee-edit
 ```
 
 You can also download the standard package from [GitHub Releases](https://github.com/dirkcaiusa/golf-tee-edit/releases), extract the `golf-tee-edit` folder into your host's skills directory, then reload its skill discovery. For example, Codex can use `~/.codex/skills/golf-tee-edit/`. Installation alone does not establish that a host can read videos, inspect frames or execute the local tools.
@@ -202,3 +224,8 @@ The bundled scripts read the selected local videos and JSON inputs and write loc
 Source files stay in their original location. Outputs and intermediate files remain in the chosen work directory until you remove them. You do not need to send private footage or credentials to the author. See the [privacy notice](PRIVACY.md); keep sensitive material out of public GitHub issues.
 
 The skill is released under **MIT**, allowing reuse, modification and commercial use while retaining the copyright and license notice. Author: **dirkcaiusa**. A GitHub release or installation does not imply that every marketplace has approved the listing.
+
+
+### Selectable templates and mobile execution (0.3.0)
+
+Use A by default, or select B/D with `--template`. Full-hole edits support current-hole cards, completed-hole totals, nearby-hole progress and final summaries. Cut directly between holes without a next-hole interstitial. See [templates](references/templates.md) and [mobile compatibility](references/mobile-compatibility.md). The bundled renderer still needs macOS; Doubao mobile is a possible control surface for a connected Mac, not a verified native phone export path. The v0.3.0 packages include these templates; marketplace review and synchronization are separate.

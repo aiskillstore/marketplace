@@ -75,3 +75,15 @@ Skillstore 对 0.2.1 的新报告指出规划器仍会将未授权路径写入�
 `python3 -m unittest discover -s tests -v`：25 项通过，包括上述五类拒绝且不创建输出目录、合法目录内软链接解析、既有分洞/记分/HLG 渲染和报告保护回归。中英文调用示例同步传入 `--media-root`。平台后续审核结果以实际报告为准。
 
 English: 0.2.2 also enforces source authorization while building edit plans. The planner rejects out-of-scope paths, traversal, escaping symlinks, missing files and directories before creating output. Allowed symlinks are resolved to canonical file paths. All 25 regression tests pass; marketplace review remains a separate result.
+
+## 2026-12-10：0.3.0 模板与精简汇总（本地开发版）
+
+默认 A，允许 B/D，移除 C 选择。轨迹采用细芯和渐隐短尾，同时限制 0.45 秒历史与画面高度 12% 长度。多洞直接切换画面；不插入换洞过场或增加时长。画面不显示结束方式字样，内部 completion 仍保留。汇总参考 GolfCam 官方展示的信息组织，采用洞号、Par、杆数横表及右侧总成绩，最多九洞一组。
+
+- `python3 -m unittest discover -s tests -v`：32 项通过。模板测试覆盖默认等同 A、A/B/D 实际图形差异、C 和无效输入拒绝、只累计已完成洞、最终结果与累计匹配、未知值、9/18 洞覆盖要求，以及短尾时长/长度上限和头部位置。既有文件边界、分洞、HLG/原声回归继续通过。
+- A/B/D 分别在同一份真实 2160×3840 HLG 底片上渲染 101 帧、30 fps、3.366667 秒；全片解码与时间戳检查通过，保持 10-bit BT.2020 HLG 标签。排除实际计分图形后，第 0/95 帧背景平均误差为 0.103–0.130（0–255），见本地 `validation/final-video-checks.json`。本轮新样片只有画面，未重新验证其真实原声；声音链路由既有合成素材集成回归覆盖。
+- 人工查看 A/B/D 的逐杆、结果和多洞汇总预览，以及 A 的 3/9/18 洞横表：文字完整、无裁切。样例为真实画面加虚构成绩，不能当作真实多洞剪辑验收或轨迹识别准确率测试。
+- Skill 结构检查通过。五种 0.3.0 ZIP 的版本、文件、SHA-256 和归档完整性检查通过；WorkBuddy 小于 3 MiB 且目录层级合规。包内仅含新的 A/B/D 与汇总截图，无视频或旧 C/结束标签预览。
+- 豆包移动端为文档调研：手机可作为控制入口的证据不能证明本包端到端成功；原生渲染需要 Mac，具体手机安装、连接与回传未实测。结论与来源见 [移动端可用性](references/mobile-compatibility.md)。
+
+以上是本地代码、预览和包的验证，不表示 GitHub Release、市场版本或手机端已更新。公开链接仍固定在 0.2.2。

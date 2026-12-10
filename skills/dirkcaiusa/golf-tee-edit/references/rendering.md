@@ -12,6 +12,8 @@
 
 SDR、PQ、VFR、非整数帧率或混合方向素材不套用 HLG 标签。选择适合其原生色彩和时序的编辑器/合成流程，必要时做明确的转换并验证。附带脚本不是所有视频格式的通用转换器。
 
+模板默认 A，使用 `--template B/D` 切换（参数填单个字母）；模板与多洞成绩表见 [可选模板](templates.md)。手机入口先核对 [执行环境](mobile-compatibility.md)。历史脚本名 `render_c` 不表示仍默认旧 C。
+
 ## 文件约定
 
 单洞/多洞先按 [整洞流程](full-hole-editing.md) 建立 `holes.json`，用 `scripts/plan_holes.py` 生成下述 `edit.json` 和章节帧区间。计划器不做媒体兼容性检查；这一步仍需按上方支持范围执行。
@@ -48,7 +50,7 @@ SDR、PQ、VFR、非整数帧率或混合方向素材不套用 HLG 标签。选�
 
 ```bash
 swiftc -O -parse-as-library "$SKILL_DIR/scripts/media_scope.swift" "$SKILL_DIR/scripts/native_cut.swift" -o "$WORK_DIR/native_cut"
-swiftc -O -parse-as-library "$SKILL_DIR/scripts/media_scope.swift" "$SKILL_DIR/scripts/render_c.swift" -o "$WORK_DIR/render_c"
+swiftc -O -parse-as-library "$SKILL_DIR/scripts/media_scope.swift" "$SKILL_DIR/scripts/overlay_styles.swift" "$SKILL_DIR/scripts/render_c.swift" -o "$WORK_DIR/render_c"
 "$WORK_DIR/native_cut" "$WORK_DIR/edit.json" "$WORK_DIR/clean_video.mov" --work-dir "$WORK_DIR" --media-root "$MEDIA_DIR"
 ```
 
@@ -73,8 +75,8 @@ python3 "$SKILL_DIR/scripts/verify_export.py" "$WORK_DIR/edit.json" "$WORK_DIR/c
 - iPhone HDR 影片可能同时含 HLG 和 Dolby Vision 元数据。输出写了 HDR 标签不代表颜色没变；必须比较同帧像素和实际显示。
 - 本流程采用 AVFoundation 生成原色母版，再直接在 P010 像素上局部混合轨迹，避免让整张画面经过普通 8-bit 图层合成。曾尝试的 `AVVideoCompositionCoreAnimationTool` 即使标为 HLG，也改变了整体颜色；不要未经对比就复用。
 - 把不同源片的压缩视频/音频直接 passthrough 拼接，可能产生视频参考帧错误或 AAC edit-list 延迟。画面使用一次原生 HEVC 导出；声音从原始切点拼成连续 PCM 再统一编码。
-- 轨迹白色亮度/暗边数值针对 HLG 调过，不能当成 PQ 的同等亮度。C 版的几何宽度按显示短边缩放，保持不同分辨率下相近外观。
-- 小样验证应覆盖新素材的实际颜色和坐标体系；不需要每次重新向用户询问已经选好的 C 样式。
+- 轨迹白色亮度/暗边数值针对 HLG 调过，不能当成 PQ 的同等亮度。模板轨迹的几何宽度按显示短边缩放，保持不同分辨率下相近外观。
+- 小样验证应覆盖新素材的实际颜色和坐标体系；默认 A；用户已选 B/D 时沿用，不需要重复询问。
 - iPhone 的容器平均/名义帧率可能因末帧时长而略偏离 30。`native_cut` 校验选中区间的实际样本 PTS 与帧数，而不是只比较平均帧率；真正的变帧率或 29.97 仍需另行处理。
 - MOV edit list 可保留不显示的预滚帧，使 `avg_frame_rate` 看起来不等于播放帧率。验收用实际解码帧数和排除弃用预滚后的 PTS 检查时序，不以两段元数据字符串相同作为同步证明。
 - 命令中设置了颜色参数不等于输出实际携带了这些标签，先用 `scripts/media_io.py` 的受限入口检查。`native_cut` 拒绝缺失色彩标签的源片，并在导出后核对标签；变化时以失败结束，留下的文件仅供排查，不得作为成片交付。

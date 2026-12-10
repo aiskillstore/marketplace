@@ -142,6 +142,7 @@ class MediaSafetyTests(unittest.TestCase):
     def test_native_readers_enforce_scope_and_keep_hlg_pipeline(self):
         for name in ('native_cut', 'render_c'):
             subprocess.run(['swiftc', '-O', '-parse-as-library', str(SCRIPTS/'media_scope.swift'),
+                            *([str(SCRIPTS/'overlay_styles.swift')] if name == 'render_c' else []),
                             str(SCRIPTS/(name+'.swift')), '-o', str(self.work/name)],
                            check=True, capture_output=True)
         def native(name, *args):

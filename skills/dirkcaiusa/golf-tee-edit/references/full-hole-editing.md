@@ -1,6 +1,6 @@
 # 单洞与多洞剪辑 / Full-hole and multi-hole edits
 
-用于“一洞从开球到入洞”“连续几洞”“指定几洞”“前九/后九实战”。保留 `golf-tee-edit` 名称以兼容既有安装。原色原声、C 轨迹和用户偏好继续生效；本模式覆盖入口中“完整收杆即可结束”的开球规则。
+用于“一洞从开球到入洞”“连续几洞”“指定几洞”“前九/后九实战”。保留 `golf-tee-edit` 名称以兼容既有安装。原色原声、所选模板（默认 A）和用户偏好继续生效；本模式覆盖入口中“完整收杆即可结束”的开球规则。
 
 ## 先建立这一洞发生了什么
 
@@ -24,22 +24,24 @@
 ## 一洞到几洞的结构
 
 - 单洞：第一杆准备 → 各杆实际进展 → 最后一杆结果 → 短反应。把悬念放在实际难度与结果上；若用户要求传播版，可从救 Par、长推或障碍抉择建立问题，不能编造挑战/距离或提前泄露未发生的成绩。
-- 多洞：按已核实的实际打球顺序连接上述小章。非连续选洞保留原洞号，如 2、7、12；不能改成球场 1、2、3 洞。未知洞号可标“第 1 段”，不能冒充实际洞号。默认硬切，不加空白片头、片尾或统一转场特效。
+- 多洞：按已核实的实际打球顺序连接上述小章。非连续选洞保留原洞号，如 2、7、12；不能改成球场 1、2、3 洞。未知洞号可标“第 1 段”，不能冒充实际洞号。直接硬切，不插入“下一洞”标题卡、过场或额外时长；章节仅为时间索引。
 - 先做一洞小样，同时覆盖全挥杆和至少一段短杆/推杆。再批量连接几洞；不能仅拿开球验证代替整洞验证。
 - 不规定整洞必须 15 秒或多洞必须 60 秒。先按真实动作算总时长，再与用户要的记录版/精选版及平台目标协调。参考成片的时长不等于留存保证。
 
 ## 画面信息和轨迹
 
-默认继续输出干净版与 C 轨迹版。用户要求 GolfCam 式记分展示时，再添加克制的信息卡：`洞号 · Par`，当前杆数（已确认时），本洞结束后的本洞成绩；需要时再展示所选洞累计成绩。未知字段省略，码/米不可混用，不能凭画面估算距离。
+默认输出干净版与所选模板版（默认 A，另可选 B/D），信息已核实时添加克制的记分卡：`洞号 · Par`，当前杆数（已确认时），本洞结束后的本洞成绩；需要时再展示所选洞累计成绩。未知字段省略，码/米不可混用，不能凭画面估算距离。
 
-信息卡放在不会遮住球员、天空球线、落点和球洞的位置，避开目标平台按钮区域；位置先在样片上核对，不一律塞顶部。只在真实入洞/结果确认后更新本洞结果与累计分；不要在推球前提前加 Birdie。给推/捡球照真实状态表达，不渲染成入洞。只选三洞时累计值叫“所选 3 洞”，不是全场累计；比赛双方不能共用一个累计分。示例模板仅借鉴信息层级，不复制 GolfCam 标识或其模板素材。
+信息卡放在不会遮住球员、天空球线、落点和球洞的位置，避开目标平台按钮区域；位置先在样片上核对，不一律塞顶部。只在真实入洞/结果确认后更新本洞结果与累计分；不要在推球前提前加 Birdie。给推/捡球保留在内部记录，不在画面显示结束方式字样，也不制造入洞镜头。只选三洞时累计值叫“所选 3 洞”，不是全场累计；比赛双方不能共用一个累计分。示例模板仅借鉴信息层级，不复制 GolfCam 标识或其模板素材。
 
-- 空中球：C 版短尾跟当前球位；遮挡后延长沿用用户既有授权，工作记录保留 `predicted`。每次切镜重置尾迹。
+- 空中球：所选模板短尾跟当前球位；遮挡后延长沿用用户既有授权，工作记录保留 `predicted`。每次切镜重置尾迹。
 - 落地/弹跳：不能继续套飞行抛物线。重新核对落地与滚动球位；没有证据就结束尾迹。
 - 推杆：默认不加空中飞行线。若球太小且用户需要提示，可用克制的可见球位标记/滚动短尾；不是读线预测，不能画一条假定必进的线。
 - 机位跟拍/落点放大需核对坐标变换，不能让旧尾迹粘在屏幕上。默认不增加数码变焦；确有需要时先做样片，检查原色和清晰度。
 
-现有工具支持根据视觉事件和拍摄时间提出分洞、展开剪辑清单，并在原生 HLG 画面上渲染 C 尾迹与定时记分卡。具体输入和调用见 [分洞与记分卡](scorecards-and-grouping.md)。它不自动识别球杆、找球或推断成绩；不能直接把普通 SDR 合成链套到 HLG 并声称原色不变。
+模板选择与多洞累计/汇总接口见 [可选模板](templates.md)。
+
+现有工具支持根据视觉事件和拍摄时间提出分洞、展开剪辑清单，并在原生 HLG 画面上渲染所选模板尾迹、定时记分卡与多洞汇总。具体输入和调用见 [分洞与记分卡](scorecards-and-grouping.md)。它不自动识别球杆、找球或推断成绩；不能直接把普通 SDR 合成链套到 HLG 并声称原色不变。
 
 ## 可执行的分洞计划
 
@@ -91,9 +93,9 @@ Use this mode for one complete hole, selected holes or a front/back-nine vlog. K
 
 Keep roughly one second before full swings through the finish and any available result. For chips, bunker shots and putts, retain the landing/roll through the actual stop, lip-out or hole-out. Keep a short natural reaction when useful. Do not cut a putt at the end of the putting stroke. Mark off-camera results and missing strokes; do not manufacture a landing or a hole-out. Record a concession or pickup honestly and use the confirmed scorecard rather than guessing the format's scoring rules.
 
-Join complete hole sequences with clean cuts. Selected holes 2, 7 and 12 remain those holes, not course holes 1, 2 and 3. Fit duration around the action; split a long record into episodes before silently removing strokes. A highlight edit should be identified as highlights. Start with one pilot hole containing both a full swing and short-game footage.
+Join complete hole sequences with clean cuts; never add next-hole title cards, interstitials or transition duration. Chapters are metadata only. Selected holes 2, 7 and 12 remain those holes, not course holes 1, 2 and 3. Fit duration around the action; split a long record into episodes before silently removing strokes. A highlight edit should be identified as highlights. Start with one pilot hole containing both a full swing and short-game footage.
 
-Original framing, speed, color, sound and style C remain the defaults. Score graphics are optional: show verified hole/par/current stroke, then the result and relevant cumulative score **after** the result occurs. Keep graphics away from the ball, cup, golfer and platform controls. Do not borrow GolfCam branding or template assets. Totals for selected holes are not full-round totals. Do not infer yardage, lie, penalty counts or green-reading lines from a single view.
+Original framing, speed, color and sound remain the defaults, with template A unless the user chooses B/D. Use verified score graphics for full-hole edits unless disabled: show verified hole/par/current stroke, then the result and relevant cumulative score **after** the result occurs. Keep graphics away from the ball, cup, golfer and platform controls. Do not borrow GolfCam branding or template assets. Totals for selected holes are not full-round totals. Do not infer yardage, lie, penalty counts or green-reading lines from a single view.
 
 Keep airborne trails, bounces and ground roll distinct. Putts do not receive a fake airborne arc. Reset trails at each cut; follow the existing permission for any extrapolation and retain observed/predicted evidence. The bundled grouping stage proposes hole boundaries from visually reviewed events and capture times. The native HLG renderer accepts timed scorecards as well as supplied trail points; see [grouping and scorecards](scorecards-and-grouping.md). These tools do not classify raw footage or infer scores. Visually verify every group, graphic position and score-update time.
 

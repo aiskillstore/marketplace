@@ -20,7 +20,7 @@ class WorkBuddyPackageTests(unittest.TestCase):
         with zipfile.ZipFile(package) as archive:
             names = archive.namelist()
             self.assertTrue(all(len(Path(name).parts) <= 3 for name in names), "WorkBuddy rejects nested subdirectories")
-            self.assertEqual(len([name for name in names if name.endswith(".jpg")]), 3)
+            self.assertEqual(len([name for name in names if name.endswith(".jpg")]), 4)
             self.assertFalse(any(name.lower().endswith((".mov", ".mp4")) for name in names))
 
 
