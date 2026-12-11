@@ -75,7 +75,7 @@ def build_plan(ledger, scope):
                 if any(start < old_end and old_start < end for old_start, old_end in ranges.get(key, [])):
                     raise ValueError(f'{shot_id}: overlapping source ranges; review duplicate/replay footage.')
                 ranges.setdefault(key, []).append((start, end))
-                for field in ('impact_frame', 'finish_frame', 'result_frame'):
+                for field in ('impact_frame', 'finish_frame', 'result_frame', 'completion_frame', 'reaction_end_frame'):
                     if field in segment:
                         value = integer(segment[field], field)
                         if not start <= value < end:
@@ -83,8 +83,12 @@ def build_plan(ledger, scope):
                         evidence.add(field)
                 if 'impact_frame' in segment and any(
                         segment[k] < segment['impact_frame']
-                        for k in ('finish_frame', 'result_frame') if k in segment):
-                    raise ValueError(f'{shot_id}: finish/result cannot precede impact.')
+                        for k in ('finish_frame', 'result_frame', 'completion_frame', 'reaction_end_frame') if k in segment):
+                    raise ValueError(f'{shot_id}: finish/result/completion/reaction cannot precede impact.')
+                if 'reaction_end_frame' in segment and any(
+                        segment[k] > segment['reaction_end_frame']
+                        for k in ('finish_frame', 'result_frame', 'completion_frame') if k in segment):
+                    raise ValueError(f'{shot_id}: reaction end cannot precede the retained finish/result/completion.')
                 clips.append(dict(segment, source_path=key, hole_id=hole_id, shot_id=shot_id,
                                   kind=shot['kind'], result_status=shot['result_status'],
                                   master_start_frame=cursor))

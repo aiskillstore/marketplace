@@ -108,6 +108,23 @@ class HolePlanTests(unittest.TestCase):
         clip['finish_frame'] = 285
         PLANNER.build_plan(data, self.scope)
 
+    def test_retains_reviewed_completion_and_optional_reaction(self):
+        data = sample(self.media)
+        data['holes'][0]['completion'] = 'conceded'
+        clip = data['holes'][0]['shots'][-1]['clips'][0]
+        clip.update(completion_frame=286, reaction_end_frame=295)
+        edit, report = PLANNER.build_plan(data, self.scope)
+        self.assertEqual(edit['clips'][-1]['reaction_end_frame'], 295)
+        self.assertEqual(report['chapters'][0]['completion'], 'conceded')
+        self.assertEqual(report['score_summary']['gross_score'], 5)
+        for changes in (dict(end_frame_exclusive=286), dict(end_frame_exclusive=295),
+                        dict(completion_frame=250), dict(reaction_end_frame=279),
+                        dict(completion_frame=True), dict(reaction_end_frame=295.5)):
+            changed = copy.deepcopy(data)
+            changed['holes'][0]['shots'][-1]['clips'][0].update(changes)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                PLANNER.build_plan(changed, self.scope)
+
     def test_invalid_inputs(self):
         mutations = [
             lambda d: d.update(fps=29.97),

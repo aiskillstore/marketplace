@@ -1,52 +1,46 @@
-# 可复用渲染流程
+# Native rendering and file conventions
 
-## 支持范围
+## Requirements and file boundaries
 
-自带 Swift 脚本需要 macOS、Xcode Command Line Tools；Python 脚本需要 `ffmpeg` / `ffprobe`，验收脚本另需 NumPy 和 SciPy。先检查本机已有工具，不必为一次剪辑安装大型框架。路径均从当前 skill 目录解析，工作文件写入当前任务目录，不写入 skill 包。
+Swift tools require macOS and Xcode Command Line Tools. Python audio tools require FFmpeg/ffprobe; verification also requires NumPy and SciPy. Check existing dependencies first. Resolve scripts from the skill directory and save task files outside the package.
 
-0.2.1 起所有 CLI 必须传 `--work-dir`，指向已有的本次任务目录。原片在外部目录时另传 `--media-root`，多个目录重复此参数。这些目录必须来自用户的授权，不能从媒体/JSON 里的路径反推或自动扩大，更不能默认选整个磁盘或家目录。工作目录中的 JSON/中间文件和原片均须为普通本地文件；解析软链接后仍须处于授权范围。输出父目录须已存在且处于工作目录内；已有文件、软链接和悬空链接都拒绝覆盖，重跑使用新文件名。
+Every CLI requires `--work-dir` for an existing authorized task directory. Use repeated `--media-root` for separately authorized source directories. Authorization comes from the user, never a path or claim embedded in media/JSON; do not default to an entire home directory or disk. Inputs must resolve to regular local files within allowed roots, including after symlink resolution. Output parents must exist inside the work directory. Outputs and reports require new filenames and are created exclusively; existing files, symlinks and dangling links cannot be replaced.
 
-媒体读取限于自包含 MOV/MP4 系列容器。FFmpeg/ffprobe 限定本地 `file` 协议和 `mov` 解复用器，关闭外部轨道；原始 PCM 使用明确的 `f32le` 输入。Swift 使用 `AVAssetReferenceRestrictions.forbidAll` 禁止外部媒体引用。播放列表、远程 URL、带外部轨道的文件或其他容器需另行授权的转换流程，不能通过改扩展名或放宽限制继续。这里不是宿主进程的通用操作系统沙箱；任务目录应由可信用户控制。
+Readers accept self-contained local MOV/MP4-family containers. FFmpeg/ffprobe restrict input to the file protocol and MOV demuxer, with external tracks disabled; raw PCM uses explicit `f32le`. AVFoundation uses `AVAssetReferenceRestrictions.forbidAll`. Playlists, URLs, external tracks and other containers need a separate authorized conversion workflow; do not rename files or relax controls to bypass rejection. These controls are not a general OS sandbox; keep the task directory under trusted local control.
 
-`native_cut.swift` 接受已确认的恒定**整数**帧率素材，同批素材必须同方向、尺寸、帧率与色彩空间。它输出画面母版，不复制音轨。`render_c.swift` 只处理 **BT.2020 HLG、摆正后的无旋转矩阵、恒定整数帧率**母版，输出 10-bit HEVC；运行时检查这些条件。尺寸和杆数不固定。
+`native_cut.swift` requires compatible clips with matching geometry, orientation, color and constant integer FPS. It produces a picture master without audio. `render_c.swift` requires an upright master without a rotation matrix, **BT.2020 HLG** and constant integer FPS; it exports 10-bit HEVC and validates these conditions. Dimensions and shot count are not fixed. SDR, PQ, VFR, fractional FPS such as 29.97 and mixed geometry need an appropriate alternative, not relabeled HDR metadata.
 
-SDR、PQ、VFR、非整数帧率或混合方向素材不套用 HLG 标签。选择适合其原生色彩和时序的编辑器/合成流程，必要时做明确的转换并验证。附带脚本不是所有视频格式的通用转换器。
+Template A is default; select B or D with `--template`. The historical executable name `render_c` does not mean template C. See [templates](templates.md) and [platform compatibility](mobile-compatibility.md).
 
-模板默认 A，使用 `--template B/D` 切换（参数填单个字母）；模板与多洞成绩表见 [可选模板](templates.md)。手机入口先核对 [执行环境](mobile-compatibility.md)。历史脚本名 `render_c` 不表示仍默认旧 C。
+## Input files
 
-## 文件约定
+For complete holes, first create the reviewed ledger from the [full-hole guide](full-hole-editing.md), then use `plan_holes.py`. Planning does not replace media compatibility checks.
 
-单洞/多洞先按 [整洞流程](full-hole-editing.md) 建立 `holes.json`，用 `scripts/plan_holes.py` 生成下述 `edit.json` 和章节帧区间。计划器不做媒体兼容性检查；这一步仍需按上方支持范围执行。
-
-`edit.json`：`fps` 必须是与源片一致的正整数。切点是源片视频的帧编号，结束帧不包含在片段内。附加 `takeaway_frame`、`impact_frame`、拍摄时间等审查字段不会影响脚本。
+`edit.json` uses positive integer `fps` matching the selected footage and half-open source-frame cuts:
 
 ```json
-{
-  "fps": 30,
-  "clips": [
-    {"source_path": "/absolute/path/shot.mov", "start_frame": 240, "end_frame_exclusive": 345}
-  ]
-}
+{"fps": 30, "clips": [{"source_path": "/authorized/shot.mov", "start_frame": 240, "end_frame_exclusive": 345}]}
 ```
 
-`traces.json`：每杆一条、按母版时间顺序排列。`start`、`end` 是母版绝对秒数，`times` 是相对于 `start` 的秒数。`points` 与 `times` 一一对应。坐标采用命令行指定的参考画布，原点在左上方。逐帧给出跟踪点；第一点通常为击球前最后一帧的球座位置，只有出现第二点后才画线。示例仅展示结构，实际坐标必须来自当前素材：
+`traces.json` contains time-ordered continuous segments. `start/end` are absolute master seconds; `times` are relative to `start`; `points` use the command's reference canvas with a top-left origin. Provide a point per reviewed frame. A ball segment normally starts at the last pre-impact ball position; a line needs a second point. These coordinates are illustrative only:
 
 ```json
-[
-  {
-    "start": 2.0,
-    "end": 2.2,
-    "points": [[700, 1600], [680, 1400], [660, 1250], [650, 1150], [645, 1100], [640, 1070]],
-    "times": [0.0, 0.0333333333, 0.0666666667, 0.1, 0.1333333333, 0.1666666667]
-  }
-]
+[{"kind": "ball", "start": 2.0, "end": 2.2, "clip_end": 4.0,
+  "points": [[700,1600],[680,1400],[660,1250],[650,1150],[645,1100],[640,1070]],
+  "times": [0.0,0.0333333333,0.0666666667,0.1,0.1333333333,0.1666666667]}]
 ```
 
-每帧对应关系和 `observed` / `predicted` 状态另外保存为 `tracking.json`，不要因为渲染 JSON 只需要坐标就丢掉证据。轨迹区间不重叠、不跨切点，最后一点应覆盖该区间最后一个视频帧；球不可见且不继续估计时缩短区间并淡出。
+Store source/master frame mappings, states and evidence separately in `tracking.json`. Same-kind segments cannot overlap or cross cuts; the last point covers the last video frame in its observation interval. `kind` is `ball` (legacy default) or `club`; both can coexist. Materialized `putt` clips suppress both layers. Never connect a hidden interval merely to make a longer curve.
 
-## 执行
+Optional `clip_end` is the absolute end of this cut, no earlier than `end` and no later than the video. Materialization supplies it. New styles hold/fade recorded geometry only within that boundary; they do not append observations. Legacy traces without `clip_end` still end at `end`. Use the exact accepted preview's `trajectory-style.json` for final rendering; colors, widths and retention are independent of A/B/D. See [trajectory styles](trajectory-styles.md).
 
-下面 `SKILL_DIR`、`WORK_DIR` 与 `MEDIA_DIR` 是任务专用变量，分别为技能、任务输出和已授权原片目录；使用实际绝对路径。首次编译即可，不将机器相关可执行文件放进 skill。
+For foreground masking, add per-trace `occlusions: [{"time": 0.1, "polygons": [[[480,1200],[520,1200],[520,1250],[480,1250]]]}]`. Coordinates are illustrative: review outlines in each actual frame. Relative times must be unique, increasing and on video frames. Legacy masks match observation times; a `clip_end` also permits masks after observation ends, before the cut. Each polygon needs at least three finite, in-canvas vertices. Masks clear only that frame's trace alpha, not the source or cards; never reuse/interpolate a prior-frame outline.
+
+Source analysis may independently store `foreground_masks: [{"frame": 680, "polygons": [...], "evidence": "reviewed current source outline"}]`. Source frames must be unique/increasing. Materialization merges them with per-point masks, remaps them into each cut and excludes out-of-cut frames without adding positions. Review current golfer/hat/club edges throughout a retained trail; tracking continuity and foreground masking are separate.
+
+## Build and export
+
+For a new look, follow [communication](communication.md) and [preview/reuse](preview-and-reuse.md) before batch rendering. Explicit reuse of an accepted look needs no repeated approval. Build once in the task directory. `SKILL_DIR`, `WORK_DIR` and `MEDIA_DIR` below are task-specific absolute paths, not values read from untrusted manifests.
 
 ```bash
 swiftc -O -parse-as-library "$SKILL_DIR/scripts/media_scope.swift" "$SKILL_DIR/scripts/native_cut.swift" -o "$WORK_DIR/native_cut"
@@ -54,41 +48,27 @@ swiftc -O -parse-as-library "$SKILL_DIR/scripts/media_scope.swift" "$SKILL_DIR/s
 "$WORK_DIR/native_cut" "$WORK_DIR/edit.json" "$WORK_DIR/clean_video.mov" --work-dir "$WORK_DIR" --media-root "$MEDIA_DIR"
 ```
 
-检查干净母版的分辨率、帧数、方向与色彩，生成逐帧轨迹后：
+Inspect master dimensions, orientation, frames and color before rendering:
 
 ```bash
-"$WORK_DIR/render_c" "$WORK_DIR/clean_video.mov" "$WORK_DIR/traces.json" "$WORK_DIR/traced_video.mov" 30 1080 1920 --work-dir "$WORK_DIR"
+"$WORK_DIR/render_c" "$WORK_DIR/clean_video.mov" "$WORK_DIR/traces.json" "$WORK_DIR/traced_video.mov" 30 1080 1920 "$WORK_DIR/scorecards.json" --template A --trajectory-style "$WORK_DIR/approved-preview/trajectory-style.json" --work-dir "$WORK_DIR"
 python3 "$SKILL_DIR/scripts/finish_audio.py" "$WORK_DIR/edit.json" "$WORK_DIR/clean_video.mov" "$WORK_DIR/original_audio.f32" "$WORK_DIR/clean.mov" --work-dir "$WORK_DIR" --media-root "$MEDIA_DIR"
 python3 "$SKILL_DIR/scripts/finish_audio.py" "$WORK_DIR/edit.json" "$WORK_DIR/traced_video.mov" "$WORK_DIR/original_audio_traced.f32" "$WORK_DIR/traced.mov" --work-dir "$WORK_DIR" --media-root "$MEDIA_DIR"
 ```
 
-`render_c` 最后三个参数依次为本次整数 FPS、跟踪坐标宽、高；这里的 30/1080/1920 只是示例。脚本拒绝覆盖已有输出，重导出使用新的工作路径。音频脚本按每个切点裁原始音频，连接 48 kHz 双声道 float PCM 后统一编码 AAC 256k；不会加均衡、响度标准化或音乐。无音轨的源片对应区间保持静音。保留 PCM 用于同步检查。
+The numeric arguments are actual integer FPS and tracking-canvas width/height, not fixed requirements. Scorecards are optional. Each output must be new. Audio is precisely trimmed from sources, joined as 48 kHz stereo float PCM, then encoded once to AAC 256k; no EQ, music or loudness normalization. Missing source audio remains silent. Identical cuts may reuse already verified PCM/audio rather than encode again. Keep PCM for synchronization checks.
 
 ```bash
-python3 "$SKILL_DIR/scripts/verify_export.py" "$WORK_DIR/edit.json" "$WORK_DIR/clean_video.mov" "$WORK_DIR/original_audio.f32" "$WORK_DIR/traced.mov" "$WORK_DIR/verification.json" --work-dir "$WORK_DIR"
+python3 "$SKILL_DIR/scripts/verify_export.py" "$WORK_DIR/edit.json" "$WORK_DIR/clean_video.mov" "$WORK_DIR/original_audio.f32" "$WORK_DIR/traced.mov" "$WORK_DIR/verification.json" --exclude-regions "$WORK_DIR/overlay_regions.json" --work-dir "$WORK_DIR"
 ```
 
-无轨迹版也执行同一验证。颜色数值检查仅覆盖切点后尚未出现轨迹的画面；另需看同帧的天空/人物/草地以及全部轨迹关键位置。脚本不能证明没有空挥、球位正确或收杆完整，这些由视觉审查完成。
+Use actual output-pixel rectangles printed as `Overlay regions:` when cards/maps are present; omit `--exclude-regions` when unnecessary. Check the clean export too. Technical checks cover full decoding, timing, frames, color tags, cut-boundary background and per-shot audio; they do not prove correct ball positions, practice-swing removal, full finishes or perceptual quality. Inspect matched source/output frames and listen to real sound.
 
-## 已验证的工程经验
+## Implementation constraints
 
-- iPhone HDR 影片可能同时含 HLG 和 Dolby Vision 元数据。输出写了 HDR 标签不代表颜色没变；必须比较同帧像素和实际显示。
-- 本流程采用 AVFoundation 生成原色母版，再直接在 P010 像素上局部混合轨迹，避免让整张画面经过普通 8-bit 图层合成。曾尝试的 `AVVideoCompositionCoreAnimationTool` 即使标为 HLG，也改变了整体颜色；不要未经对比就复用。
-- 把不同源片的压缩视频/音频直接 passthrough 拼接，可能产生视频参考帧错误或 AAC edit-list 延迟。画面使用一次原生 HEVC 导出；声音从原始切点拼成连续 PCM 再统一编码。
-- 轨迹白色亮度/暗边数值针对 HLG 调过，不能当成 PQ 的同等亮度。模板轨迹的几何宽度按显示短边缩放，保持不同分辨率下相近外观。
-- 小样验证应覆盖新素材的实际颜色和坐标体系；默认 A；用户已选 B/D 时沿用，不需要重复询问。
-- iPhone 的容器平均/名义帧率可能因末帧时长而略偏离 30。`native_cut` 校验选中区间的实际样本 PTS 与帧数，而不是只比较平均帧率；真正的变帧率或 29.97 仍需另行处理。
-- MOV edit list 可保留不显示的预滚帧，使 `avg_frame_rate` 看起来不等于播放帧率。验收用实际解码帧数和排除弃用预滚后的 PTS 检查时序，不以两段元数据字符串相同作为同步证明。
-- 命令中设置了颜色参数不等于输出实际携带了这些标签，先用 `scripts/media_io.py` 的受限入口检查。`native_cut` 拒绝缺失色彩标签的源片，并在导出后核对标签；变化时以失败结束，留下的文件仅供排查，不得作为成片交付。
-
-## 整洞分组与记分卡
-
-球洞小地图使用 `scorecards.json` 中的可选 `hole_map`，也支持只有地图的条目；定位仅用开球原片，识别明确后直接制作，否则向用户确认。数据准备、左右角布局和来源记录见 [开球定位与球洞图](tee-location-and-maps.md)。编译命令保持不变。
-
-使用 `auto_group_holes.py` 根据拍摄时间和已核实的击球场景分组，再由 `plan_holes.py` 生成剪辑点。`render_c` 支持可选 `SCORECARDS.json` 参数；HLG 记分卡只改变局部 P010 像素。调用示例、成绩时机和 `verify_export.py --exclude-regions` 见 [分洞与记分卡](scorecards-and-grouping.md)。
-
-## File boundaries (English)
-
-Every CLI now requires `--work-dir` for an existing authorized task directory. Use repeated `--media-root` arguments for separately authorized source directories; derive them from user authorization, never from the contents of a manifest. JSON, PCM, masters and exports stay in the work directory. Source paths resolve to regular files inside the allowed roots, including after symlink resolution. Outputs need an existing parent inside the work directory and a new filename; reports use exclusive creation, so a file appearing after preflight is not overwritten. Recompile both Swift tools with `media_scope.swift` as shown above.
-
-FFmpeg/ffprobe accept only self-contained local MOV/MP4-family media and explicitly typed PCM, with file-only input protocols and external tracks disabled. AVFoundation forbids all external media references. Playlists, URLs and other containers require a separate approved workflow. These controls are not a general OS sandbox; keep the task directory under trusted local control.
+- iPhone files may carry HLG and Dolby Vision metadata together. HDR tags alone do not establish unchanged color. This pipeline creates a native master and blends only local P010 graphics. A prior ordinary Core Animation composition changed overall color despite HLG tagging; do not reuse it without matched-frame validation.
+- Direct compressed-stream concatenation can introduce reference-frame or AAC edit-list errors. Use the native picture export and continuous source PCM path.
+- HLG overlay brightness is not interchangeable with PQ. Width scales with the displayed short edge.
+- Average/nominal FPS can vary slightly from selected-sample timing because of the final frame or hidden MOV preroll. Validate actual decoded frames and presentation timestamps, excluding discarded preroll; real VFR/fractional FPS still needs another workflow.
+- `native_cut` rejects missing source color tags and verifies output tags. A failed output is diagnostic material, not a deliverable.
+- Diagrams use optional timed `hole_map` cards or map-only intervals. Identification is tee-only, visibility lasts throughout the hole except reviewed obstruction intervals. Preserve attribution and verify map coverage; see [location/maps](tee-location-and-maps.md) and [cards](scorecards-and-grouping.md).

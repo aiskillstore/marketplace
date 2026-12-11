@@ -3,7 +3,6 @@ import AVFoundation
 import CoreGraphics
 import VideoToolbox
 
-struct Trace: Decodable { let start: Double; let end: Double; let points: [[Double]]; let times: [Double] }
 struct ToolError: Error, CustomStringConvertible { let description: String }
 func require(_ ok: Bool, _ message: String) throws {
     if !ok { throw ToolError(description: message) }
@@ -38,9 +37,14 @@ func blendCard(_ card: CardRaster, _ buffer: CVPixelBuffer) {
     }
     static func run() async throws {
         let (style, rawArguments) = try templateArguments(CommandLine.arguments)
-        let scope = try MediaScope(rawArguments)
+        let (trajectoryPath, scopedArguments) = try trajectoryArguments(rawArguments)
+        let scope = try MediaScope(scopedArguments)
+        let trajectories = try trajectoryPath.map { try JSONDecoder().decode(TrajectoryStyles.self, from: Data(contentsOf: scope.input($0))) } ?? .standard
+        try trajectories.validate()
+        print("Trajectory style: \(String(data: try JSONEncoder().encode(trajectories), encoding: .utf8)!)")
+        let ballColors = try trajectories.ball.colors(), clubColors = try trajectories.club.colors()
         let args = scope.arguments
-        try require(args.count == 7 || args.count == 8, "Usage: render_c INPUT.mov TRACES.json OUTPUT.mov FPS COORD_WIDTH COORD_HEIGHT [SCORECARDS.json] [--template A|B|D] --work-dir DIR")
+        try require(args.count == 7 || args.count == 8, "Usage: render_c INPUT.mov TRACES.json OUTPUT.mov FPS COORD_WIDTH COORD_HEIGHT [SCORECARDS.json] [--template A|B|D] [--trajectory-style JSON] --work-dir DIR")
         guard let fps = Int32(args[4]), let cw = Double(args[5]), let ch = Double(args[6]) else {
             throw ToolError(description: "FPS must be an integer; coordinate dimensions must be numeric.")
         }
@@ -72,7 +76,7 @@ func blendCard(_ card: CardRaster, _ buffer: CVPixelBuffer) {
         try require(w > 1 && h > 1 && w % 2 == 0 && h % 2 == 0, "Need even pixel dimensions.")
         try require(abs(Double(w) / Double(h) - cw / ch) < 0.0001, "Tracking canvas and video have different aspect ratios.")
         let sx = Double(w) / cw, sy = Double(h) / ch
-        let unit = CGFloat(min(w, h)) / 2160
+        let unit = Double(min(w, h)) / 1080
         var cardEnd = 0
         var graphics: [[CardRaster]] = []
         for card in cards {
@@ -86,21 +90,7 @@ func blendCard(_ card: CardRaster, _ buffer: CVPixelBuffer) {
              "x": graphic.x, "y": graphic.y, "width": graphic.w, "height": graphic.h]
         } }
         print("Overlay regions: \(String(data: try JSONSerialization.data(withJSONObject: regions, options: [.sortedKeys]), encoding: .utf8)!)")
-        var previousEnd = 0.0
-        for tr in traces {
-            try require(tr.start.isFinite && tr.end.isFinite && tr.start >= previousEnd - 1e-7
-                        && tr.end > tr.start && tr.end <= duration.seconds + 0.001, "Invalid/overlapping trace intervals.")
-            try require(tr.points.count >= 2 && tr.points.count == tr.times.count, "Need matching point/time arrays with at least two points.")
-            try require(abs(tr.times[0]) < 1e-7 && tr.times.last! < tr.end - tr.start + 0.001
-                        && tr.times.last! >= tr.end - tr.start - 1 / Double(fps) - 0.001, "Trace must cover its final video frame.")
-            for i in tr.points.indices {
-                let p = tr.points[i]
-                try require(p.count == 2 && p.allSatisfy { $0.isFinite } && p[0] >= 0 && p[0] < cw && p[1] >= 0 && p[1] < ch,
-                            "Invalid/out-of-frame coordinates; stop or clip an off-screen trajectory deliberately.")
-                try require(tr.times[i].isFinite && (i == 0 || tr.times[i] > tr.times[i-1]), "Trace times must increase strictly.")
-            }
-            previousEnd = tr.end
-        }
+        try validateTraces(traces, duration.seconds, Double(fps), cw, ch)
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange])
         output.alwaysCopiesSampleData = false
@@ -125,12 +115,25 @@ func blendCard(_ card: CardRaster, _ buffer: CVPixelBuffer) {
         }
         writer.startSession(atSourceTime: .zero)
         let mask = UnsafeMutablePointer<UInt8>.allocate(capacity: w*h)
-        defer { mask.deallocate() }
+        let ramp = UnsafeMutablePointer<UInt8>.allocate(capacity: w*h)
+        defer { mask.deallocate(); ramp.deallocate() }
         let context = CGContext(data: mask, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
                                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
         context.translateBy(x: 0, y: CGFloat(h)); context.scaleBy(x: 1, y: -1)
         context.setAllowsAntialiasing(true); context.setShouldAntialias(true)
         context.setLineCap(.round); context.setLineJoin(.round)
+        let rampContext = CGContext(data: ramp, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)!
+        rampContext.translateBy(x: 0, y: CGFloat(h)); rampContext.scaleBy(x: 1, y: -1)
+        rampContext.setShouldAntialias(false); rampContext.setLineCap(.round)
+        // Club is underneath the brighter ball trail when both are active.
+        let layeredTraces = traces.filter { $0.kind == "club" } + traces.filter { $0.kind != "club" }
+        let groupEnds = traceGroupEnds(layeredTraces)
+        let traceSamples = layeredTraces.map { tr in
+            let look = tr.kind == "club" ? trajectories.club : trajectories.ball
+            let points = tr.points.map { CGPoint(x: $0[0]*sx, y: $0[1]*sy) }
+            return smoothTraceSamples(points, tr.times, unit, tolerance: min(5,look.width_px*0.3)*unit)
+        }
         var frame = 0
         while let sample = output.copyNextSampleBuffer() {
             try autoreleasepool {
@@ -156,57 +159,59 @@ func blendCard(_ card: CardRaster, _ buffer: CVPixelBuffer) {
                                CVPixelBufferGetBaseAddressOfPlane(source, plane)!.advanced(by: y*srcStride), min(srcStride, dstStride))
                     }
                 }
-                if let tr = traces.first(where: { t >= $0.start && t < $0.end }) {
-                    let elapsed = t - tr.start
-                    var pts: [CGPoint] = []
-                    var pointTimes: [Double] = []
-                    for i in tr.points.indices {
-                        if tr.times[i] <= elapsed { pts.append(CGPoint(x: tr.points[i][0]*sx, y: tr.points[i][1]*sy)); pointTimes.append(tr.times[i]) }
-                        else {
-                            if i > 0 {
-                                let f = (elapsed-tr.times[i-1]) / (tr.times[i]-tr.times[i-1])
-                                pts.append(CGPoint(x: (tr.points[i-1][0]+f*(tr.points[i][0]-tr.points[i-1][0]))*sx,
-                                                   y: (tr.points[i-1][1]+f*(tr.points[i][1]-tr.points[i-1][1]))*sy))
-                                pointTimes.append(elapsed)
-                            }
-                            break
-                        }
-                    }
-                    let vertices = trailVertices(pts, pointTimes, elapsed, Double(h) * 0.12)
-                    pts = vertices.map { $0.point }
+                for (index, tr) in layeredTraces.enumerated() {
+                    let isClub = tr.kind == "club"
+                    let look = isClub ? trajectories.club : trajectories.ball
+                    guard let display = tracePresentation(tr, groupEnds[index], look, t) else { continue }
+                    let colors = isClub ? clubColors : ballColors
+                    let elapsed = display.elapsed
+                    let vertices = trailVertices(traceSamples[index], elapsed, Double(h)*look.max_length_ratio,
+                                                 look.tail_seconds, unit, startTaper: look.width_px*2*unit)
+                    let pts = vertices.map { $0.point }
                     if pts.count > 1 {
-                        let opacity = min(1, max(0, (tr.end-t)/0.08))
-                        let margin = Int(44*unit)+2
+                        let opacity = display.opacity
+                        let margin = Int((look.width_px+4)*unit)+2
                         let x0 = max(0, Int(pts.map{$0.x}.min()!)-margin) & ~1
                         let x1 = min(w, Int(pts.map{$0.x}.max()!)+margin) & ~1
                         let y0 = max(0, Int(pts.map{$0.y}.min()!)-margin) & ~1
                         let y1 = min(h, Int(pts.map{$0.y}.max()!)+margin) & ~1
+                        if x0 >= x1 || y0 >= y1 { continue }
                         let yp = CVPixelBufferGetBaseAddressOfPlane(buffer, 0)!.assumingMemoryBound(to: UInt16.self)
                         let uvp = CVPixelBufferGetBaseAddressOfPlane(buffer, 1)!.assumingMemoryBound(to: UInt16.self)
                         let ys = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)/2
                         let uvs = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)/2
-                        for pass in 0..<3 {
+                        for pass in 0..<(isClub ? 2 : 3) {
                             memset(mask, 0, w*h)
-                            let color: [UInt32] = pass == 0 ? [200,512,512] : (pass == 1 ? style.trail : [910,512,512])
-                            context.setShadow(offset: .zero, blur: 0,
-                                              color: CGColor(gray: 1, alpha: pass == 0 ? 0.30 : 0))
+                            if pass == 1 { memset(ramp, 0, w*h) }
                             for i in 1..<pts.count {
-                                let tail = vertices[i].strength
-                                context.setStrokeColor(gray: CGFloat(pow(tail,0.9)*(pass == 0 ? 0.35 : 0.95)*opacity), alpha: 1)
-                                context.setLineWidth(CGFloat((pass == 0 ? 4 : (pass == 1 ? 2 : 0.5)) + (pass == 2 ? 3 : 8)*tail)*unit)
+                                let strength = vertices[i].strength
+                                let taper = strength*strength*(3-2*strength)
+                                let width = look.width_px*(0.12+0.88*taper)
+                                let passWidth = pass == 0 ? width+2 : (pass == 1 ? width : width*0.22)
+                                let alpha = pow(strength, 0.8)*opacity*(pass == 0 ? 0.25 : (pass == 1 ? 1 : 0.65))
+                                context.setStrokeColor(gray: CGFloat(alpha), alpha: 1)
+                                context.setLineWidth(CGFloat(passWidth*unit))
                                 context.beginPath(); context.move(to: pts[i-1]); context.addLine(to: pts[i]); context.strokePath()
+                                if pass == 1 {
+                                    rampContext.setStrokeColor(gray: CGFloat(pow(strength, 3)), alpha: 1)
+                                    rampContext.setLineWidth(CGFloat((passWidth+2)*unit))
+                                    rampContext.beginPath(); rampContext.move(to: pts[i-1]); rampContext.addLine(to: pts[i]); rampContext.strokePath()
+                                }
                             }
-                            if pass == 2, let head = pts.last {
-                                context.setFillColor(gray: CGFloat(opacity*0.95), alpha: 1)
-                                context.fillEllipse(in: CGRect(x: head.x-4*unit, y: head.y-4*unit, width: 8*unit, height: 8*unit))
-                            }
+                            clearTraceOcclusion(context, tr.occlusions, t-tr.start, sx, sy)
+                            let fixedColor: [UInt32] = pass == 0 ? [150,512,512] : [910,512,512]
                             for y in y0..<y1 { for x in x0..<x1 {
                                 let a = UInt32(mask[y*w+x]); if a == 0 { continue }; let i = y*ys+x
+                                let color = pass == 1 ? colors[Int(ramp[y*w+x])] : fixedColor
                                 yp[i] = UInt16((UInt32(yp[i])*(255-a)+(color[0]<<6)*a+127)/255)
                             } }
                             for y in stride(from: y0, to: y1, by: 2) { for x in stride(from: x0, to: x1, by: 2) {
-                                let a = (UInt32(mask[y*w+x])+UInt32(mask[y*w+x+1])+UInt32(mask[(y+1)*w+x])+UInt32(mask[(y+1)*w+x+1])+2)/4
-                                if a == 0 { continue }; let i = (y/2)*uvs+x
+                                let offsets = [y*w+x, y*w+x+1, (y+1)*w+x, (y+1)*w+x+1]
+                                let sum = offsets.reduce(UInt32(0)) { $0 + UInt32(mask[$1]) }
+                                if sum == 0 { continue }
+                                let a = (sum+2)/4, i = (y/2)*uvs+x
+                                let weight = pass == 1 ? offsets.reduce(UInt32(0)) { $0 + UInt32(mask[$1])*UInt32(ramp[$1]) }/sum : 0
+                                let color = pass == 1 ? colors[Int(weight)] : fixedColor
                                 uvp[i] = UInt16((UInt32(uvp[i])*(255-a)+(color[1]<<6)*a+127)/255)
                                 uvp[i+1] = UInt16((UInt32(uvp[i+1])*(255-a)+(color[2]<<6)*a+127)/255)
                             } }

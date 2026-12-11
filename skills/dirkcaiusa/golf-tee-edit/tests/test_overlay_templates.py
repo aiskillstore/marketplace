@@ -34,7 +34,7 @@ do {
     let fast = trailVertices([CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 800), CGPoint(x: 0, y: 1600)], [0, 0.1, 0.2], 0.2, 120)
     let slow = trailVertices([CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 2, y: 0)], [0, 1, 2], 2, 120)
     let result: [String: Any] = ["template": style.rawValue, "fast_tail": [fast.first!.point.y, fast.last!.point.y, fast.first!.strength, fast.last!.strength], "slow_tail": [slow.first!.point.x, slow.last!.point.x], "gross": totals.gross as Any? ?? NSNull(),
-        "relative": totals.relative as Any? ?? NSNull(), "trail": style.trail,
+        "relative": totals.relative as Any? ?? NSNull(),
         "graphics": rasters.map { ["x": $0.x, "y": $0.y, "w": $0.w, "h": $0.h,
             "pixels": $0.layers.reduce(0) { $0 + $1.mask.reduce(0) { $0 + Int($1) } }] }]
     print(String(data: try JSONSerialization.data(withJSONObject: result), encoding: .utf8)!)
@@ -62,7 +62,6 @@ do {
         card = self.playing()
         self.assertEqual(self.render(card), self.render(card, '--template', 'A'))
         outputs = [self.render(card, '--template', style) for style in 'ABD']
-        self.assertEqual(len({tuple(o['trail']) for o in outputs}), 3)
         self.assertEqual(len({json.dumps(o['graphics']) for o in outputs}), 3)
 
     def test_trail_is_spatially_short_and_fades_without_head_lag(self):
@@ -149,6 +148,37 @@ do {
             with self.subTest(key=key): self.render(card, valid=False)
         card = self.map_card(); card.update(par=4, stroke=1, hole_label='C6')
         self.render(card, valid=False)
+
+    def test_hidden_map_keeps_scorecard_and_can_hide_map_only_interval(self):
+        card = self.map_card()
+        card['show_hole_map'] = False
+        self.assertEqual(self.render(card)['graphics'], [])
+        card.update(par=4, stroke=2, hole_label='C5')
+        hidden = self.render(card)['graphics']
+        self.assertEqual(len(hidden), 1)
+        card['show_hole_map'] = True
+        self.assertEqual(self.render(card)['graphics'][1:], hidden)
+        card['show_hole_map'] = 'false'
+        self.render(card, valid=False)
+
+    def test_live_and_result_cards_keep_same_bounds_across_templates(self):
+        card = dict(start_frame=30, end_frame_exclusive=60, par=4, hole_label='2',
+                    stroke=1, shot_label='开球', width=600)
+        bounds = []
+        for style in 'ABD':
+            for current in [card, dict(card, stroke=None, gross_score=7, completion='conceded',
+                                      score_source='user_confirmed', result_after_frame=30)]:
+                graphic = self.render(current, '--template', style)['graphics'][0]
+                bounds.append({k: graphic[k] for k in ('x', 'y', 'w', 'h')})
+        self.assertTrue(all(b == bounds[0] for b in bounds))
+        self.assertEqual(bounds[0]['h'], 132)
+
+    def test_phase_labels_are_not_rendered(self):
+        card = dict(start_frame=0, end_frame_exclusive=30, par=4, stroke=1, hole_label='2')
+        for style in 'ABD':
+            plain = self.render(card, '--template', style)
+            for label in ('开球', '攻果岭', '果岭边推杆'):
+                self.assertEqual(self.render(dict(card, shot_label=label), '--template', style), plain)
 
 
 if __name__ == '__main__':

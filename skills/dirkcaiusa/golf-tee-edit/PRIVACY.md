@@ -1,27 +1,17 @@
-# Golf Tee Edit 隐私说明
+# Privacy notice
 
-作者：dirkcaiusa。适用版本：0.4.0。更新日期：2026-12-10。
+Author: dirkcaiusa. Version: 0.5.1. Updated: 11 December 2026.
 
-本说明描述此开源技能包及其附带脚本的行为，不替代运行它的 Agent、豆包、WorkBuddy、GitHub 或其他宿主服务的隐私政策。
+This notice describes the open-source skill and its bundled scripts, not the separate policies of Codex, WorkBuddy, Doubao, GitHub or another host.
 
-## 输入与本地处理
+The tools read selected local videos and JSON records to produce edited media, audio, previews, caches and verification reports. Command-line `--work-dir` and `--media-root` identify user-authorized directories; media and JSON cannot expand that authority. Paths and external media references are checked, and outputs/reports cannot overwrite existing files.
 
-技能需要用户提供视频路径，由 Agent 或用户核对视频帧、剪辑点和球位。附带脚本读取所选本地视频及 JSON 配置，生成剪辑视频、音频、中间文件和验证报告。拍摄时间等媒体元数据只用于任务整理和验证。0.2.2 起从命令行明确设置授权的素材根目录与任务目录；JSON 和媒体内容不能扩大授权。工具拒绝越界路径及外部媒体引用，输出和报告不覆盖已有文件。
+The scripts contain no cloud upload, telemetry, advertising, account registration or API-key collection. The author receives no footage or outputs through them. The host may process files, screenshots, prompts and logs according to its own configuration; this notice does not mean the host is offline.
 
-附带脚本没有云端接口、网络上传、遥测、广告、账号注册或 API Key 收集功能。作者不通过这些脚本接收输入视频或输出结果。运行宿主可能根据其自身功能和配置处理文件、截图、提示词或日志；使用前应检查该宿主的权限和隐私设置，不能把本说明理解为宿主也完全离线。
+Hole matching reads only a verified tee-shot original's GPS and an authorized local map file; the matcher makes no network calls. A host fetching map data may send location or nearby bounds to a map service, without uploading video. GPS, map snapshots and matching reports remain in the task directory. Phone location is not a measured ball position.
 
-需要球洞图时，只读取已核实开球原片的 GPS；本地匹配器读取授权目录内的地图文件，不联网。宿主为获取地图，可能向地图服务发送该地点或附近范围，不需要上传视频。定位信息、地图快照与匹配报告保留在任务目录；成片按用户要求显示球场/球洞，不把手机位置当作球位。其他击球视频的位置不作为球洞识别依据。
+Inputs remain at their original paths. Outputs and intermediates stay in the selected work directory until the user deletes them. Reuse caches include source hashes, paths, stream properties, timestamps, reviewed positions/facts, style settings and timings, and may include GPS. They are not distributed with the skill or uploaded as telemetry. Hashes establish content consistency, not correctness of visual interpretation. Keep confirmation records limited to the relevant actual user choice.
 
-## 保存与删除
+Users need not send private footage or credentials to the author. Publishing footage requires a separate user request. [GitHub issues](https://github.com/dirkcaiusa/golf-tee-edit/issues) are public: omit private videos, identities, credentials and unredacted logs.
 
-输入文件保留在用户原有位置；输出和中间文件保存在本次任务指定的本地工作目录。脚本不会替用户自动清理这些文件。用户可在确认不再需要后自行删除任务输出；宿主保存的数据按宿主提供的方式管理。
-
-## 用户控制与反馈
-
-仅选择自己有权处理的素材。无需为使用此技能向作者提交原片、账号信息或凭据。任何发布或上传操作均应由用户另行明确要求，并遵循目的平台的规则。
-
-问题可通过 [GitHub Issues](https://github.com/dirkcaiusa/golf-tee-edit/issues) 提交。Issue 为公开内容，请勿附带私人视频、身份信息、访问凭据或未脱敏日志。
-
-## 公开示例截图
-
-仓库中的模板和汇总截图，以及 0.4.0 新增的冰蓝球洞图截图，属于用户授权发布的示例。球洞图示例画面可见球场与洞号；截图不附带原片 GPS 元数据、精确坐标或私人路径。发布包不包含原始视频或整段成片。这项授权仅针对本次示例，不表示其他用户的素材也会被公开。示意地图保留 OpenStreetMap 署名，其数据遵循对应来源许可。
+Repository example stills are published examples, not source videos or complete films. Some show course/hole labels; packages do not contain precise source GPS, private paths or the underlying analysis. This does not authorize publication of other users' footage. Map examples retain source attribution and applicable data licensing.
