@@ -1,0 +1,5 @@
+# Platform compatibility
+
+The complete bundled export chain requires macOS, Apple media frameworks and command-line dependencies. This local Codex desktop environment has been tested. Codex CLI/IDE, Claude Code and WorkBuddy on a Mac are conditional hosts, not individually verified end-to-end integrations. Doubao also needs an actual Mac execution path. Skill marketplaces are distribution channels, not runtimes.
+
+The phone can be a task/control surface, but this package is not a native iOS/Android renderer. A connected, authorized Mac is a conditional route; this skill has not been end-to-end tested through Doubao mobile. Ordinary Linux/Windows and cloud sessions without a Mac runtime cannot run the native HLG chain. The standard Doubao plugin remains PC-visible; standalone skill import does not remove runtime dependencies. Check the actual execution host, frame inspection and media access. Installation alone does not establish successful editing, and macOS support does not remove the HLG/integer-frame-rate media limits.
