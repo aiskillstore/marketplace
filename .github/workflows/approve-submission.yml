@@ -137,6 +137,39 @@ jobs:
             -H "X-Skillstore-Callback: true" \
             -d "$PAYLOAD" || echo "::warning::Failed to notify skillstore"
 
+  # Approval is complete at this point. A close failure must not block processing.
+  close-approved-review:
+    needs: approve
+    if: >-
+      !cancelled() && needs.approve.result == 'success' &&
+      github.event_name == 'issue_comment' && github.event.action == 'created' &&
+      github.event.comment.body == '/approve' && !github.event.issue.pull_request &&
+      github.event.issue.user.id == 254047988 &&
+      contains(github.event.issue.labels.*.name, 'large-submission') &&
+      contains(github.event.issue.labels.*.name, 'pending-approval')
+    permissions:
+      issues: write
+    runs-on: self-hosted
+    timeout-minutes: 5
+    steps:
+      - name: Close the approved submission review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          issue="repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER"
+          current=$(gh api "$issue")
+          jq -e --slurpfile event "$GITHUB_EVENT_PATH" '
+            .number == $event[0].issue.number and .pull_request == null and
+            .user.id == 254047988 and .body == $event[0].issue.body and
+            any(.labels[]; .name == "large-submission") and
+            all(.labels[]; .name != "pending-approval" and .name != "rejected")
+          ' <<<"$current" >/dev/null
+          if jq -e '.state == "closed"' <<<"$current" >/dev/null; then exit 0; fi
+          gh api --method PATCH "$issue" -f state=closed -f state_reason=completed >/dev/null
+          gh api "$issue" | jq -e '.state == "closed" and .state_reason == "completed"' >/dev/null
+
   # ============================================================
   # JOB 2: PROCESS SKILLS (Reusable Workflow)
   # Discovers, processes, and creates PR for approved submission
