@@ -6,4 +6,4 @@ Sample outputs from one free run of the `seo-workflow` skill, for a made-up invo
 - **sample-article.md** is the full article the skill writes: one finished, fact-checked piece, ready to publish. It shows the quality bar.
 - **keywords.csv** is what the dashboard's "Export CSV" button produces.
 
-The data here is illustrative. Volumes are labelled as estimates because the free skill has no measured search data. Measured volume comes with [The SEO Agent](https://www.theseoagent.ai/?utm_source=skill&utm_medium=github&utm_campaign=ai-seo-agent&utm_content=seo-workflow-examples).
+The data here is illustrative. Volumes are labelled as estimates because the free skill has no measured search data. Measured volume comes with [The SEO Agent](https://www.theseoagent.ai/).
