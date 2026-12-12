@@ -537,3 +537,47 @@ test('existing-target classification is a pre-CLI gate with a handled rejection 
   assert.doesNotMatch(reusable, /--skill-dir "\$pending_dir"/);
   assert.match(validationWorkflow, /scripts\/tests\/replace-pending-submission\.test\.mjs/);
 });
+
+test('close only the original large review after approval without blocking the processing job', t => {
+  const job = extractNamedBlock(approvalCaller, 'close-approved-review:');
+  assert.match(job, /needs: approve/);
+  assert.match(job, /needs.approve.result == 'success'/);
+  assert.match(job, /github.event_name == 'issue_comment'/);
+  assert.match(job, /github.event.comment.body == '\/approve'/);
+  assert.match(extractNamedBlock(approvalCaller, 'process-skills:'), /needs: approve\n/);
+  const root = mkdtempSync(join(tmpdir(), 'submission-close-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const event = join(root, 'event.json');
+  const issue = { number: 42, user: { id: 254047988 }, body: 'submission', state: 'open',
+    labels: [{ name: 'large-submission' }] };
+  writeFileSync(event, JSON.stringify({ issue }));
+  const script = extractRunBlock(job, 'Close the approved submission review');
+  const stub = `
+    gh() {
+      if [[ "$*" == "api repos/test/repo/issues/42" ]]; then
+        if [[ -e "$TRACE" ]]; then echo "$AFTER"; else echo "$CURRENT"; fi
+      elif [[ "$*" == "api --method PATCH repos/test/repo/issues/42 -f state=closed -f state_reason=completed" ]]; then
+        echo patched >> "$TRACE"
+      else exit 9; fi
+    }
+  `;
+  for (const [name, patch, writes, success] of [
+    ['approved', {}, true, true], ['already closed', { state: 'closed' }, false, true],
+    ['different submission', { body: 'changed' }, false, false],
+    ['different issue', { number: 99 }, false, false],
+    ['wrong author', { user: { id: 1 } }, false, false],
+    ['pull', { pull_request: {} }, false, false],
+    ['unclaimed', { labels: [...issue.labels, { name: 'pending-approval' }] }, false, false],
+    ['rejected', { labels: [...issue.labels, { name: 'rejected' }] }, false, false],
+    ['unconfirmed', {}, true, false],
+  ]) {
+    const trace = join(root, name);
+    const result = run('bash', ['-c', stub + script], { allowFailure: true, env: {
+      ...process.env, GITHUB_REPOSITORY: 'test/repo', ISSUE_NUMBER: '42', GITHUB_EVENT_PATH: event,
+      TRACE: trace, CURRENT: JSON.stringify({ ...issue, ...patch }),
+      AFTER: JSON.stringify(name === 'unconfirmed' ? issue : { state: 'closed', state_reason: 'completed' }),
+    } });
+    assert.equal(result.status === 0, success, name + result.stderr);
+    assert.equal(existsSync(trace) ? readFileSync(trace, 'utf8') : '', writes ? 'patched\n' : '', name);
+  }
+});
