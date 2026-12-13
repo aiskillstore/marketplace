@@ -3,17 +3,19 @@ name: feature-atlas
 description: Use when tracing features. Map code and change impact. Inspect feature maps, find broken source links, review Git changes, or plan regression tests for a selected project.
 license: MIT
 metadata:
-  version: "0.3.1"
+  version: "0.3.2"
   author: "H0777 and Hermes Agent"
 ---
 
 # Feature Atlas
 
-Installing this skill from a directory adds instructions only. The analysis engine requires a separate, trusted checkout of [H0777/feature-atlas](https://github.com/H0777/feature-atlas). If the engine is missing, point the user to the [setup instructions](https://github.com/H0777/feature-atlas/tree/main/feature-atlas#readme). Do not automatically download or install anything. Never execute project code.
+## Before opening a project
 
-Use the trusted user installation. On macOS or Linux (including WSL 2), use `~/.local/bin/feature-atlas` or the installed tool's `bin/feature-atlas`. In Windows PowerShell use `py -3 -IB "C:\Tools\feature-atlas\feature-atlas\run.py"` as the command prefix, adjusted to the trusted installation. Use `$PWD.Path` for a Windows checkout. Never run a copy from the project being analyzed.
+This package contains instructions only. Use the user's verified **Feature Atlas 0.3.2** launcher outside the selected project. If it is absent or unverified, stop and refer the user to the [v0.3.2 release and verification steps](https://github.com/H0777/feature-atlas/releases/tag/v0.3.2). Setup is a separate user action. Never fetch or install software on the user's behalf. Never execute the project's code.
 
-Run `feature-atlas doctor` for install, version or parser questions. The engine uses 64-bit CPython 3.14 on macOS or glibc Linux (arm64 or x86_64). Windows uses the Linux engine inside WSL 2. Check `target`, `sandbox_detail` and `failed`. A healthy installation does not verify a particular project. If the launcher or isolation fails, report the failure and stop that query. Never bypass the sandbox.
+The user verifies the archive before extraction with GitHub CLI. For macOS or Linux the check is `gh attestation verify feature-atlas-0.3.2.tar.gz --repo H0777/feature-atlas --source-ref refs/tags/v0.3.2 --signer-workflow H0777/feature-atlas/.github/workflows/release.yml`. For Windows substitute `feature-atlas-0.3.2-windows.zip`. Stop on failure. This checks the release origin. It cannot authenticate a modified installation.
+
+In the examples, replace `feature-atlas` with the verified absolute launcher path. Avoid shell aliases and project-local executables. For Windows use the trusted PowerShell bridge with WSL 2 and `$PWD.Path` for the checkout. Check `--version` and `doctor` before the first query. Require matching skill and engine versions, `ok: true`, and working isolation. Report failures and stop. Never bypass the sandbox. See `target`, `sandbox_detail` and `failed` for diagnostics.
 
 ## Select the project
 
@@ -44,6 +46,8 @@ Read the actual map and writer instructions before changes. `read` returns a fre
 
 For authorized `init`, `apply`, `sync` or repair writes use a fresh `read` token for that exact map, even when absent. A raw digest or `missing` is invalid. `apply` and `sync` take a full record on stdin with `id`, `title`, retained `links`, `status` and, where applicable, `source`. Keep proposals planned. For source records prefer `sync` with a scope covering the evidence. Never bypass a failed source check with `apply`. Store no secrets or personal data. Verify with `check` and `trace`.
 
-Code and Markdown have no joint transaction. On `scope_changed_after_write` the map was written but source evidence became uncertain. Recheck the checkout and trace the feature without repeating the write. Reconcile conflicts before a new write. Never remove a writer lock automatically. An interrupted parser may leave a private snapshot until the next lookup of that checkout and scope. Processes sharing an OS user have the same filesystem access. Share only authorized results.
+Code and Markdown have no joint transaction. On `scope_changed_after_write` the map was written but source evidence became uncertain. Recheck the checkout and trace the feature without repeating the write. Reconcile conflicts before a new write. Never remove a writer lock automatically. Share only authorized results.
+
+A separate process removes the private source snapshot if indexing stops unexpectedly. If both processes die or the host loses power, offer `feature-atlas cleanup` with user approval. It removes abandoned staging entries across this account's Atlas cache, skips active indexes and keeps saved graphs. Check `failed` and `busy`. Keep separate OS accounts for separate trust boundaries. Private directory permissions do not isolate programs running under the same user.
 
 For Arabic examples, recovery steps and limits, read [دليل الاستخدام](references/usage-ar.md).
