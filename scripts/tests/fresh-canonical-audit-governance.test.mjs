@@ -280,8 +280,8 @@ test('workflow is two-phase, CLI-pinned, resumable, and closes P0 channels', () 
   assert.doesNotMatch(workflow, /options: \[[^\]]*recover-deferred32-partial/);
   assert.doesNotMatch(workflow, /options: \[[^\]]*recover-rpc-timeout/);
   assert.match(workflow, /execute-boundary:\n    if: inputs\.mode == 'execute'/);
-  assert.match(workflow, /default: '2\.15\.10'/);
-  assert.equal((workflow.match(/2ea8ef90fcb890b83b1cf1bd772bd02da3fff98bc8f5162c481287552518bdd8/g) || []).length, 1);
+  assert.match(workflow, /default: '2\.18\.5'/);
+  assert.equal((workflow.match(/4f7237d1cdafa016d9bbce04f5dd320a15ff6e2338b768e094465c124ae74988/g) || []).length, 1);
   assert.match(workflow, /DRY_RUN_ID" = '29646612265'/);
   assert.match(workflow, /11101c85a06aaec0d8f0deda0a4aac82cf24899b/);
   assert.match(workflow, /sha256:4d5b40e20e59cd830125e572ed2ba888dcc2ce5309a62001793a87dd8464035b/);
