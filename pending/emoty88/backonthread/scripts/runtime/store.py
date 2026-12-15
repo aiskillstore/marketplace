@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import tempfile
 import uuid
 
@@ -25,15 +26,30 @@ def write_json(path, value):
             tmp.unlink(missing_ok=True)
 
 
+def require_private(path, *, directory=False):
+    """Check the owner and POSIX mode before opening existing SQLite storage."""
+    info = path.lstat()
+    expected = stat.S_ISDIR(info.st_mode) if directory else (
+        stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+    if not expected or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        kind = "directory" if directory else "file"
+        raise ValueError(f"Unsafe storage {kind}. Use a private, unlinked {kind} "
+                         "owned by your account with no group or other permissions.")
+
+
 class Registry:
     @contextmanager
     def transaction(self, write=False, create=False):
-        if HOME.is_symlink() or DB.is_symlink():
-            raise ValueError('Linked registry is unsupported')
         if create:
             HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if not DB.exists():
-                DB.touch(mode=0o600, exist_ok=False)
+        require_private(HOME, directory=True)
+        if create and not os.path.lexists(DB):
+            DB.touch(mode=0o600, exist_ok=False)
+        require_private(DB)
+        for suffix in ('-journal', '-wal', '-shm'):
+            sidecar = DB.with_name(DB.name + suffix)
+            if os.path.lexists(sidecar):
+                require_private(sidecar)
         uri = DB.as_uri() + ('?mode=rw' if write else '?mode=ro')
         con = sqlite3.connect(uri, uri=True, timeout=2, isolation_level=None)
         try:
@@ -53,12 +69,12 @@ class Transaction:
         self.con = con
 
     def registry(self):
-        # Never watch a stale path after a move or an interrupted migration.
+        # Never return a stale path after a move or an interrupted migration.
         roots = {}
         for key, path in self.con.execute('SELECT id,root FROM projects'):
             marker = Path(path)/'.backonthread/state.json'
             try:
-                if marker.resolve() != marker or marker.stat().st_size > 256:
+                if not marker.is_file() or marker.resolve() != marker or marker.stat().st_size > 256:
                     continue
                 if json.loads(marker.read_text()) == {'backonthread_sqlite_v1':key}:
                     roots[key] = path
@@ -121,6 +137,9 @@ def transfer(path, mode, data):
 
 def backup(target):
     target = Path(target).absolute()
+    require_private(target.parent, directory=True)
+    if os.path.lexists(target):
+        raise ValueError("Choose an unused backup filename")
     with Registry().transaction() as tx, tempfile.TemporaryDirectory(dir=target.parent) as folder:
         dest = Path(folder)/'backup.db'
         dest.touch(mode=0o600)
@@ -131,5 +150,7 @@ def backup(target):
                 raise ValueError('Backup verification failed')
         finally:
             con.close()
+        require_private(dest)
+        require_private(target.parent, directory=True)
         os.link(dest, target)
     return {'backup':'verified'}
