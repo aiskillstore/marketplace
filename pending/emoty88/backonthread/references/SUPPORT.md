@@ -9,7 +9,7 @@ Use [GitHub Issues](https://github.com/emoty88/backonthread/issues) for public s
 | The skill is missing | Check the selected project and installation scope in the [installation guide](https://github.com/emoty88/backonthread/blob/main/INSTALL.md). Reload the client if needed and ask for BackOnThread HELP. |
 | A fresh chat cannot find a checkpoint | Open the original project folder and ask for a read-only preview of the named stack. Confirm whether you used the plugin or standalone CLI. They use separate stores. Do not initialize over existing work. |
 | Another chat owns the task | Preview the checkpoint first. Request a handoff to continue that task, or use NEW for separate work. |
-| The project reports missing or damaged state | Stop writers and monitoring. Preserve the original state and check the [recovery instructions](https://github.com/emoty88/backonthread/blob/main/SECURITY.md) before restoring a backup. |
+| The project reports missing or damaged state | Stop writers. Preserve the original state and check the [recovery instructions](https://github.com/emoty88/backonthread/blob/main/SECURITY.md) before restoring a backup. |
 
 ## Report a problem
 

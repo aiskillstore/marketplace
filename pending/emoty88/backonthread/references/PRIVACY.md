@@ -7,8 +7,7 @@ BackOnThread saves task history on your computer so you can resume work in anoth
 | Feature | Data and location |
 | --- | --- |
 | Project skill or plugin | By default, `.backonthread/state.json` in your project stores task descriptions, checkpoints, next steps, timestamps, history, hashed ownership identifiers, artifact paths and hashes, and component records. |
-| Optional shared storage | Enrolled projects use `~/.local/state/backonthread/registry.db` or the directory selected by `BACKONTHREAD_HOME`. The database includes absolute project paths. Each enrolled project retains a local locator. |
-| Optional activity monitoring | The registry records event times, project folder names, client names, actions and relative paths. The activity table excludes prompts, file contents, patches and raw session identifiers. |
+| Optional shared storage | Enrolled projects use `~/.local/state/backonthread/registry.db` or the directory selected by `BACKONTHREAD_HOME`. The database includes absolute project paths. The plugin checks the registry directory, database and backup destination for private ownership and POSIX permissions. A backup covers every enrolled project. Each enrolled project retains a local locator. |
 | Separate standalone CLI | This workflow uses its own SQLite registry, normally `.collab/collaboration.db` in the installation checkout. It stores registered project paths, work history and ownership information separately from the plugin. |
 
 A checkpoint contains the text you or your agent choose to save. If that text includes secrets or excerpts from a chat, they become part of the history. Artifact verification reads local files to compute hashes. Keep private state, exports, backups and machine-specific configuration out of shared commits and sync folders. Anyone who can read these files may see their contents.
@@ -21,14 +20,12 @@ Installing or updating may contact GitHub, your marketplace or a package registr
 
 ## Controls and retention
 
-Standard plugin setup starts no background service. Startup hooks, edit hooks, shared storage and monitoring are optional. The monitor covers all enrolled projects. Its dashboard listens locally and may be visible to other processes on the same computer.
+Startup hooks and shared storage are optional. Hooks supply session metadata. The agent can retrieve saved task text through a separate read-only command. Explicit project lookup can return an enrolled path and preview. The plugin starts no background process and records no edit activity.
 
-Activity retention defaults to 30 days and can be set to 1–365 days. The monitor prunes on startup and hourly while running, with a 50,000-event cap. Stopping it preserves previous events. These limits apply only to activity events. Task history and backups remain until you remove them.
-
-To stop monitoring and remove its login job, ask your agent to run the plugin helper’s `service disable`. Remove only the BackOnThread hook entries from each configured client. Before removing any data, stop writers and check which store your project uses. Back up what you want to keep.
+Before upgrading, disable any previous monitor with the old helper. Existing activity records and backups remain until you remove them. Remove only BackOnThread hook entries when disconnecting. Stop writers and confirm which store your project uses before removing data. Back up what you want to keep.
 
 - For a standard JSON project, removing its `.backonthread/` folder removes its local saved progress.
 - For an enrolled project, use `storage json` in the original folder first. Verify recovery before removing the resulting local state. Shared activity records and backups can remain. Deleting the entire registry affects other projects.
 - For the standalone CLI, review all projects sharing its database before removing it. Manage exported reports, backup copies and AI chat history separately.
 
-See the [runtime guide](https://github.com/emoty88/backonthread/blob/main/plugins/backonthread/skills/backonthread/references/runtime.md) for storage and service controls. For privacy questions, use [BackOnThread support](https://github.com/emoty88/backonthread/blob/main/SUPPORT.md). Never include private data in a public request.
+See the [runtime guide](https://github.com/emoty88/backonthread/blob/main/plugins/backonthread/skills/backonthread/references/runtime.md) for storage and upgrade guidance. For privacy questions, use [BackOnThread support](https://github.com/emoty88/backonthread/blob/main/SUPPORT.md). Never include private data in a public request.

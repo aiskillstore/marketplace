@@ -1,10 +1,12 @@
 (()=>{
+@@LIFECYCLE@@
 const {data,home}=@@DATA@@
 const root=document.getElementById('project-map')
 const q=selector=>root.querySelector(selector)
 const buttons=[...root.querySelectorAll('[data-p]')]
 const panel=q('details')
 let selected
+const visibility=lifecycleFilter(root,Object.values(data).flatMap(p=>p.stacks.map(([k])=>p.states?.[k])),()=>show(selected))
 function show(key){
   selected=Object.hasOwn(data,key)?key:home
   const project=data[selected]
@@ -18,10 +20,12 @@ function show(key){
   q('.path').textContent=path.join('  ›  ')
   q('h2').textContent=project.name
   q('p').textContent=project.goal
-  q('summary').textContent=project.stacks.length===1?'1 stack':project.stacks.length+' stacks'
-  q('.stacks').replaceChildren(...project.stacks.map(([name,access])=>{
+  const stacks=project.stacks.filter(([k])=>visibility.matches(project.states?.[k]))
+  q('summary').textContent=stacks.length===1?'1 stack':stacks.length+' stacks'
+  if(project.attention&&visibility.matches('active'))q('summary').textContent+=' · Needs attention: '+project.attention
+  q('.stacks').replaceChildren(...stacks.map(([name,access])=>{
     const row=document.createElement('section'),status=document.createElement('small')
-    status.textContent=access
+    status.textContent=[project.states?.[name],access].filter(Boolean).join(' · ')
     row.append(name,status)
     return row
   }))
