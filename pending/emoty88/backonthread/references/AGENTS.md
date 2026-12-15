@@ -1,0 +1,3 @@
+## BackOnThread project tracking
+
+For this project's tracked work use the BackOnThread skill. At the start of work check the saved stacks and current task using CODEX_THREAD_ID in Codex or this chat’s BACKONTHREAD_SESSION hook prefix in Antigravity and GitHub Copilot when available. Otherwise follow the skill’s per-chat identity instructions. Ask before changing focus or taking over another chat's stack. Require an explicit handoff for a transfer. Keep STACK, STACK ALL, TREE, ROADMAP, HISTORY, ARTIFACTS, COMPONENTS, STATUS and HELP read-only. If the skill is unavailable, preserve existing state and ask to reconnect BackOnThread.
