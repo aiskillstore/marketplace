@@ -1,0 +1,14 @@
+---
+name: langfuse-dashboards
+description: Create or maintain Langfuse dashboards, charts, formulas, and Markdown widgets, including adapting them after tracing changes.
+---
+
+# Dashboard creation and maintenance
+
+Use the authenticated project MCP server by default for dashboard creation and maintenance. It supplies guidance and capabilities for the connected deployment. Fetch the [MCP setup docs](https://langfuse.com/docs/api-and-data-platform/features/mcp-server) and [dashboard docs](https://langfuse.com/docs/metrics/features/custom-dashboards) for connection and product context. The REST-backed CLI and MCP widget write contracts differ; do not translate a new widget into a classic REST body.
+
+1. At the start of each dashboard task, discover the connected project's MCP tools and input schemas, then call `getDashboardWidgetGuide`. Use its returned schema, workflow, and examples for the current widget contract; refresh them if validation indicates the contract has changed. If the guide or required tools are missing, explain the capability gap; do not silently substitute classic widgets or assume a Cloud feature exists on an older self-hosted server.
+2. Maintain dashboards alongside tracing changes within the requested scope. Inspect affected saved definitions and recent observations for renamed operations, changed metadata, root/span structure, or units. Verify replacement fields and values from actual data, then update existing widgets rather than creating duplicate dashboards. Check representative periods before and after the tracing change; explain gaps or changed metric meanings in Markdown instead of silently treating incomparable history as continuous.
+3. Before updating, read the widget and pass its current revision as `expectedRevision`. Schema version identifies the format; revision identifies the saved state being edited.
+4. For a field that can't be used in Group by, such as a metadata key, add one filtered query per value and optionally combine them with formulas ([Fields without a breakdown](https://langfuse.com/docs/metrics/features/custom-dashboards#fields-without-a-breakdown)). Inspect the guide's `costPerObservationByTenant` example: separately filtered inputs feed named formulas, with only the formulas visible. Discover actual population values first. Adapt its denominator to the question; cost per observation does not mean cost per run. Follow the live guide's query/formula limits and backend restrictions; hidden queries still execute, so this is a bounded comparison, not a way to enumerate every user or category. When maintaining, add a filtered series for a newly observed value only while within the guide's query limits.
+5. Keep a big-number chart to one visible ungrouped result, with calculation inputs hidden. Report a failed save as a failure, not a completed dashboard.
