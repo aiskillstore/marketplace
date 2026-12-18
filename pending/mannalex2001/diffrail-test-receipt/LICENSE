@@ -1,0 +1,1 @@
+You can run these free example files on your devices, modify local copies for your own tests and share links to this repository. Review the sample limitations before relying on any result. The paid downloads have separate licenses.
