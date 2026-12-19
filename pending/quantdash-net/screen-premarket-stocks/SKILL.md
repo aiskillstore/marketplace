@@ -62,7 +62,9 @@ Require `quotes.csv` to contain `symbol`, `last_price`, `prev_close`,
 
 ## Output contract
 
-- Preserve the numeric factors in CSV or JSON output.
+- Preserve the numeric factors in CSV or JSON output. The bundled CSV writer
+  prefixes formula-like text with an apostrophe for spreadsheet safety. Leave
+  this prefix intact. Use JSON for the original text.
 - Include `rank`, `symbol`, `name`, `last_price`, `gap_pct`,
   `avg_amount_20d`, `return_5d_pct`, `volatility_20d_pct`, and `score`.
 - Report the quote snapshot separately from the generation time.

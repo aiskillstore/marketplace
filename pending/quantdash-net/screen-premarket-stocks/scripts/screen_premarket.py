@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import csv
+import re
 import os
 import sys
 from collections.abc import Mapping, Sequence
@@ -407,10 +409,22 @@ def render_markdown(result: pd.DataFrame) -> str:
     return "\n".join(rows)
 
 
+def _csv_cell(value):
+    """Keep spreadsheet software from interpreting external text as formulas."""
+    if isinstance(value, str) and re.match(
+        r"^[\s\x00-\x1f\ufeff]*[=+@\-＝＋＠－\t\r\n]", value
+    ):
+        return "'" + value
+    return value
+
+
 def serialize_result(result: pd.DataFrame, output_format: str) -> str:
     """Serialize results without losing numeric CSV/JSON fields."""
     if output_format == "csv":
-        return result.to_csv(index=False)
+        safe = result.copy()
+        for column in safe.select_dtypes(exclude="number"):
+            safe[column] = safe[column].map(_csv_cell)
+        return safe.to_csv(index=False, quoting=csv.QUOTE_NONNUMERIC)
     if output_format == "json":
         return result.to_json(orient="records", force_ascii=False, indent=2)
     return render_markdown(result)
