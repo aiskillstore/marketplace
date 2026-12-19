@@ -371,7 +371,19 @@ def _format_markdown_value(column: str, value: object) -> str:
         "score",
     }:
         return f"{float(value):.2f}"
-    return str(value).replace("|", "\\|")
+    if column == "rank":
+        return str(int(value))
+    text = str(value)
+    if column == "quote_time":
+        return text if re.fullmatch(r"[0-9T:.+ Z/-]{1,40}", text) else "unknown"
+    if column == "symbol":
+        return text if re.fullmatch(r"[A-Za-z0-9.]{1,20}", text) else "unknown"
+    # Treat external labels as bounded literal data, never Markdown.
+    if not text:
+        return ""
+    if len(text) > 64 or not text.isprintable() or any(c in text for c in "`|<>"):
+        return "(invalid label)"
+    return f"`{text}`"
 
 
 def render_markdown(result: pd.DataFrame) -> str:
@@ -478,11 +490,20 @@ def _format_from_output(path, fallback: str) -> str:
     return suffixes.get(path.suffix.lower(), fallback)
 
 
+def write_report(path: Path, content: str) -> None:
+    """Create a new report without replacing any file, even after a race."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8", newline="") as stream:
+        stream.write(content)
+
+
 def main(argv: Sequence[str] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
     try:
+        if args.output and (args.output.exists() or args.output.is_symlink()):
+            raise ValueError("Output already exists. Choose a new report path.")
         if args.prefilter < 0:
             raise ValueError("--prefilter cannot be negative")
         if args.history_count < 6:
@@ -520,7 +541,7 @@ def main(argv: Sequence[str] = None) -> int:
             )
 
         result = screen_candidates(quotes, histories, config)
-        snapshot = quote_snapshot(quotes)
+        snapshot = _format_markdown_value("quote_time", quote_snapshot(quotes))
         generated = datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(
             timespec="seconds"
         )
@@ -539,8 +560,7 @@ def main(argv: Sequence[str] = None) -> int:
         output_format = _format_from_output(args.output, args.format)
         serialized = serialize_result(result, output_format)
         if args.output:
-            args.output.parent.mkdir(parents=True, exist_ok=True)
-            args.output.write_text(serialized, encoding="utf-8")
+            write_report(args.output, serialized)
             print(f"Wrote {args.output}", file=sys.stderr)
         else:
             print(serialized)
