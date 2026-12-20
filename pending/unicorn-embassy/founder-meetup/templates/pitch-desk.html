@@ -1,0 +1,137 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pitch desk | Unicorn Embassy</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.45 system-ui;color:#10293d;background:#f5f8f7;margin:2rem auto;padding:0 4%;max-width:1150px}section{background:white;border:1px solid #ccd9d8;padding:1rem;margin:1rem 0;overflow:auto;border-radius:.7rem}h1,h2,p{margin:.4rem 0 .75rem}h2{font-size:1.18rem}small,summary{color:#075f5b;font-weight:650}button,input,.load{padding:.5rem .6rem;font:inherit;border:1px solid #98b5b6;border-radius:.3rem;margin:.2rem 0}button,.load{background:#075f5b;color:white;cursor:pointer;display:inline-block}input{width:6.2em;color:#1147a4;font:16px monospace}input:invalid{background:#ffebe3}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:left;border-bottom:1px solid #dbe5e4;padding:.3rem .5rem}th{background:#10293d;color:white}.on{background:#e1f3e9}strong{display:block;background:#fff1d8;padding:.7rem}summary{cursor:pointer}details table{font-size:.9rem}#load{width:100%;max-width:15em} @media print{body{padding:0;background:white;margin:0;font-size:10pt}button,details,.controls{display:none}section{border:0;overflow:visible;padding:0}th{color:black}tr{break-inside:avoid}input{width:5em;font-size:9pt}}
+body.room{margin:0;max-width:none;background:#10293d;color:white}
+#timer{min-height:100svh;display:grid;grid-template-rows:1fr auto auto;gap:2vh;text-align:center;padding:2vh 0}
+#clock{align-self:center;font:bold min(30vw,53vh)/1 system-ui;font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+#timer input{width:4em}
+#timer a{justify-self:end;color:#afc7cc;font-size:clamp(12px,1.25vw,24px);text-decoration:none}
+#timer a:hover{text-decoration:underline}
+</style>
+<template id="display">
+<main id="timer">
+<div id="clock" role="timer">03:00</div>
+<div><label>Minutes <input id="minutes" type="number" min="1" max="99" required value="3"></label>
+<button id="toggle">Start</button> <button id="reset">Reset</button></div>
+<!-- To remove the timer credit, delete the next line. -->
+<a href="https://unicornembassy.com/guide?utm_source=github-kit&amp;utm_medium=pitch-desk" target="_blank" rel="noopener noreferrer">Pitch timer · Founder Meetup Kit by Unicorn Embassy</a>
+</main>
+</template>
+<div id="desk">
+<small>UNICORN EMBASSY &nbsp; / &nbsp; PRIVATE &nbsp; / &nbsp; ONE ROUND</small>
+<h1>Pitch desk</h1>
+<p class="controls"><a href="?timer" target="_blank" rel="noopener">Open pitch timer</a> in a new tab. Share only that tab with the room.</p>
+<p>Keep the ID key on paper. This page works offline. Save a private copy after each team. Closing the tab clears unsaved changes.</p>
+<div class="controls"><label>Teams <input id="nt" type="number" min="2" max="30" value="6"></label>
+<label>Judges <input id="nj" type="number" min="3" max="12" value="5"></label>
+<button id="make">New round</button> <button id="demo">Try example</button> <button id="save">Save data</button> <button id="print">Print record</button><br>
+<label>Restore saved JSON <input id="load" type="file" accept=".json"></label></div>
+<section><h2>01 &nbsp; Cards</h2>
+<p>Enter five digits in order: <b>Problem, Product, Evidence, Reach, Next test</b>. Example: 33425. X = declared conflict only. Leave a missing card blank. Use Tab to advance.</p>
+<details><summary>Open scoring guide</summary><table><tr><th>Row</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th></tr><tr><td>Problem</td><td>No user named</td><td>User named, task unclear</td><td>User and task named</td><td>A real case shows the workaround</td><td>The case shows its cost in time, money or risk</td></tr><tr><td>Product</td><td>No solution shown</td><td>A list of features</td><td>A specific step in the task</td><td>Example from input to result</td><td>Same task compared with the old way; limits clear</td></tr><tr><td>Evidence</td><td>No outside signal</td><td>Interest or sign-ups only</td><td>A target user tried the core task</td><td>A user returned or made a real commitment</td><td>Repeat use or commitments shown with base and dates</td></tr><tr><td>Reach</td><td>No buyer or route</td><td>Buyer or channel only</td><td>Buyer and a way to reach them</td><td>Route tried with target buyers</td><td>Tried route with counts at each step and cost or effort</td></tr><tr><td>Next test</td><td>No test</td><td>A goal only</td><td>A test with a target group</td><td>A measure and a deadline too</td><td>A cutoff and what changes if it is missed</td></tr></table></details>
+<table id="cards"></table></section>
+<section><h2>02 &nbsp; Results</h2><div id="result" aria-live="polite"></div></section>
+<section><h2>03 &nbsp; Judge adjustment</h2><div id="offset"></div>
+<p>Use teams seen by everyone as a common baseline. Add the overall baseline mean minus each judge's baseline mean to that judge's card. Average eligible cards. With a full panel the two team means agree. Adjusted values are an index and may leave the 1-5 scale.</p>
+<p>Minimum three scores per team. With an X we also require three common teams. Check all gaps of three or more on a row against paper. Keep real differences. Award shared first place for an exact tie. Never pool separate heats.</p></section>
+</div>
+<script>
+function calc(rows){
+ const mean=a=>a.reduce((s,x)=>s+x,0)/a.length
+ const valid=x=>/^[1-5]{5}$/.test(x)
+ const score=x=>mean([...x].map(Number))
+ const anchors=rows.filter(r=>r.every(valid))
+ const missing=rows.flat().filter(x=>x!=='X'&&!valid(x)).length
+ const short=rows.filter(r=>r.filter(valid).length<3).length
+ const partial=rows.flat().includes("X")
+ const reason=missing?missing+" missing or invalid card(s)":short?short+" team(s) below three judges":partial&&anchors.length<3?"Need three teams scored by all judges after a recusal":""
+ if(reason)return {reason,anchors:anchors.length}
+ const base=rows[0].map((_,j)=>mean(anchors.map(r=>score(r[j]))))
+ const shift=base.map(v=>mean(base)-v)
+ const result=rows.map((r,i)=>{
+  const ids=r.map((x,j)=>x==='X'?-1:j).filter(j=>j>=0)
+  const raw=ids.map(j=>score(r[j]))
+  const gaps=[0,1,2,3,4].map(k=>{const values=ids.map(j=>+r[j][k]);return Math.max(...values)-Math.min(...values)})
+  return {id:i+1,count:ids.length,raw:mean(raw),adj:mean(ids.map(j=>score(r[j])+shift[j])),gap:Math.max(...raw)-Math.min(...raw),flags:gaps.map((g,k)=>g>=3?k:-1).filter(k=>k>=0)}
+ })
+ const best=Math.max(...result.map(t=>t.adj))
+ for(const t of result)t.lead=Math.abs(t.adj-best)<1e-9
+ return {result,base,shift,anchors:anchors.length,partial}
+}
+const el=id=>document.getElementById(id), fmt=x=>x.toFixed(3)
+if(location.search==='?timer'){
+ document.title='Pitch timer'
+ document.body.className='room'
+ document.body.replaceChildren(el('display').content.cloneNode(true))
+ const clock=el('clock'),minutes=el('minutes'),toggle=el('toggle')
+ let remaining=180000,deadline=0,tick
+ function draw(){
+  const seconds=Math.ceil(remaining/1000)
+  clock.textContent=[Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':')
+  clock.style.color=seconds<=10?'#ff998c':seconds<=60?'#ffd582':'white'
+ }
+ function pause(){
+  clearInterval(tick)
+  deadline=0
+  toggle.textContent=remaining?'Resume':'Time up'
+  toggle.disabled=!remaining
+ }
+ function refresh(){
+  remaining=Math.max(0,deadline-performance.now())
+  draw()
+  if(!remaining)pause()
+ }
+ function reset(){
+  clearInterval(tick)
+  deadline=0
+  minutes.disabled=false
+  toggle.disabled=false
+  toggle.textContent='Start'
+  if(!minutes.validity.valid){clock.textContent='--:--';return}
+  remaining=minutes.valueAsNumber*60000
+  draw()
+ }
+ minutes.oninput=el('reset').onclick=reset
+ toggle.onclick=()=>{
+  if(deadline){refresh();pause();return}
+  if(!minutes.reportValidity())return
+  if(!minutes.disabled)reset()
+  minutes.disabled=true
+  deadline=performance.now()+remaining
+  toggle.textContent='Pause'
+  tick=setInterval(refresh,100)
+ }
+ reset()
+}else{
+let data=[],example=false,dirty=false
+function table(head,body){return '<tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr>'+body.map(r=>'<tr'+(r.includes('Lead')?' class="on"':'')+'>'+r.map(t=>'<td>'+t+'</td>').join('')+'</tr>').join('')}
+function update(){
+ const c=calc(data),tag=example?'EXAMPLE ONLY / ':''
+ el('offset').innerHTML=''
+ el('result').innerHTML='<strong>'+tag+(c.reason?'HOLD / '+c.reason:'Check cards with a second reader before announcing. Scores shown to three decimals.')+' / Common teams: '+c.anchors+'</strong>'
+ if(c.reason)return
+ el('result').innerHTML+='<table>'+table(['Team','Cards','Raw','Adjusted','Raw spread','Check row','Status'],c.result.map(t=>['T'+t.id,t.count,fmt(t.raw),fmt(t.adj),fmt(t.gap),t.flags.map(i=>['Problem','Product','Evidence','Reach','Next test'][i]).join(', ')||'-',t.lead?'Lead':'']))+'</table>'
+ el('offset').innerHTML='<table>'+table(['Judge','Common mean','Add to card'],c.base.map((v,j)=>['J'+(j+1),fmt(v),fmt(c.shift[j])]))+'</table>'
+}
+function start(rows,ex=false){
+ if(!Array.isArray(rows)||rows.length<2||rows.length>30||!rows.every(r=>Array.isArray(r)&&r.length>=3&&r.length<=12&&r.length===rows[0].length&&r.every(x=>typeof x==='string'&&/^(X|[1-5]{0,5})$/.test(x))))return alert('Check team count, judge count and digits.')
+ if(dirty&&!confirm('Replace the current round? Save your work first.'))return
+ example=ex;data=rows;dirty=false
+ el('nt').value=data.length;el('nj').value=data[0].length
+ el('cards').innerHTML=table(['Team',...data[0].map((_,j)=>'J'+(j+1))],data.map((r,i)=>['T'+(i+1),...r.map((x,j)=>'<input autocomplete="off" aria-label="T'+(i+1)+' J'+(j+1)+'" pattern="X|[1-5]{5}" value="'+x+'">')]))
+ el('cards').querySelectorAll('input').forEach((e,k)=>e.oninput=()=>{const n=data[0].length;data[Math.floor(k/n)][k%n]=e.value=e.value.toUpperCase().replace(/\s/g,'');dirty=true;update()})
+ update()
+}
+el('make').onclick=()=>{if(['nt','nj'].every(k=>el(k).value&&el(k).reportValidity()))start(Array.from({length:+el('nt').value},()=>Array(+el('nj').value).fill('')))}
+el('demo').onclick=()=>start([['22222','33333','33333','44444'],['33333','44444','44444','55555'],['11111','22222','22222','33333'],['X','44444','44444','55555']],true)
+el('save').onclick=()=>{
+ if(data.flat().some(x=>!/^(X|[1-5]{0,5})$/.test(x)))return alert('Fix invalid digits or clear the cell first.')
+ const a=document.createElement('a');a.download=(example?'example-':'')+'round-'+Date.now()+'.json';a.href=URL.createObjectURL(new Blob([JSON.stringify({example,data})],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000)
+}
+el('load').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{const b=JSON.parse(await file.text());start(b.data,!!b.example)}catch{alert('Cannot read this round.')}e.target.value=''}
+el('print').onclick=()=>window.print()
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=''}}
+el('make').click()
+}
+</script></html>
