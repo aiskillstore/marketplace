@@ -275,3 +275,130 @@ test('automatic continuation dispatches at most 25 approvals and leaves reservat
   assert.throws(()=>publicationFiles({number:1,changed_files:2},()=>[]),/Incomplete/);
   assert.throws(()=>publicationFiles({number:1,changed_files:2},()=>[{filename:'same'},{filename:'same'}]),/duplicate/);
 });
+
+test('final push can recover once after verified transient reads, never after unknown writes', async () => {
+  const { retryPublicationRead } = await import('../continue-merged-publications.mjs');
+  const push = { id: 71, run_attempt: 1, event: 'push', status: 'completed', conclusion: 'failure',
+    path: '.github/workflows/sync-to-supabase.yml', created_at: '2026-12-01T01:00:00Z',
+    head_branch: 'main', head_repository: { full_name: 'aiskillstore/marketplace' }, head_sha: 'a'.repeat(40) };
+  const job = { name: 'sync', run_id: 71, run_attempt: 1, head_sha: push.head_sha, status: 'completed', conclusion: 'failure',
+    steps: [
+      ['Guard provider write against workflow reruns', 'success'],
+      ['Wait for authoritative publication completion', 'failure'],
+      ['Confirm exhausted publication reads before provider write', 'success'],
+      ['Sync skills to Supabase', 'skipped'],
+      ['Upload provider-complete synced slugs artifact', 'skipped'],
+      ['Notify skillstore - Published submissions', 'skipped'],
+    ].map(([name, conclusion]) => ({ name, conclusion })) };
+  let evidence = { total_count: 1, jobs: [job] }, fresh = push, writes = [];
+  const request = (path, data) => {
+    if (data) { writes.push(path); return; }
+    if (path.endsWith('/git/trees/main')) return { tree: [] };
+    if (path.includes('/actions/workflows/sync-to-supabase')) return { workflow_runs: [push] };
+    if (path.includes('/statuses?')) return [];
+    if (path.endsWith('/attempts/1/jobs?per_page=100')) return evidence;
+    if (path.endsWith('/actions/runs/71')) return fresh;
+    throw Error(path);
+  };
+  assert.equal(main(request).outcome, 'blocked');
+  for (const change of [{ run_attempt: 2 }, { head_branch: 'other' }, { status: 'queued' }, { head_sha: 'b'.repeat(40) }]) {
+    fresh = { ...push, ...change };
+    assert.equal(retryPublicationRead(push, [push], request), false);
+  }
+  fresh = push;
+  assert.equal(retryPublicationRead(push, [push, { ...push, id: 72 }], request), false);
+  for (const change of [{ total_count: 2 }, { jobs: [] }, { jobs: [{...job, run_attempt: 2}] },
+    { jobs: [{...job, steps: job.steps.filter((_, i) => i !== 2)}] },
+    ...['success','failure','cancelled',null].map(conclusion => ({ jobs: [{...job,
+      steps: job.steps.map((s,i) => i === 3 ? {...s, conclusion} : s)}] }))]) {
+    evidence = { total_count: 1, jobs: [job], ...change };
+    assert.equal(retryPublicationRead(push, [push], request), false);
+  }
+  assert.deepEqual(writes, []);
+  evidence = { total_count: 1, jobs: [job] };
+  const original = process.env.COMPLETED_SYNC_ID;
+  process.argv.push('--apply');
+  try {
+    process.env.COMPLETED_SYNC_ID = '70';
+    assert.equal(main(request).outcome, 'blocked');
+    process.env.COMPLETED_SYNC_ID = '71';
+    assert.equal(main(request).outcome, 'waiting');
+    assert.deepEqual(writes, ['repos/aiskillstore/marketplace/actions/runs/71/rerun-failed-jobs']);
+    push.run_attempt = 2;
+    assert.equal(main(request).outcome, 'blocked');
+    push.status = 'in_progress'; push.run_started_at = new Date().toISOString();
+    assert.equal(main(request).outcome, 'waiting');
+    assert.equal(writes.length, 1);
+  } finally {
+    process.argv.pop();
+    if (original === undefined) delete process.env.COMPLETED_SYNC_ID;
+    else process.env.COMPLETED_SYNC_ID = original;
+  }
+});
+
+test('GitHub GET retries discard partial pages, distinguish permanent errors and mark only exhaustion', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const script = `
+    set -euo pipefail
+    source scripts/publication-read.sh
+    export REPOSITORY=aiskillstore/marketplace
+    sleep() { :; }
+    gh() {
+      [[ "$1 $2 $3 $4" == "api --method GET --paginate" ]] || return 7
+      echo called >> "$calls"
+      if [[ "$mode" == permanent ]]; then echo 'HTTP 403' >&2; return 1; fi
+      if [[ "$mode" == transient && $(wc -l < "$calls") -eq 2 ]]; then echo '[1]'; return 0; fi
+      echo '[0]'; echo 'net/http: TLS handshake timeout' >&2; return 1
+    }
+    publication_read "repos/$REPOSITORY/commits/abc/statuses?per_page=100"
+  `;
+  for (const [mode, count, code] of [['transient',2,0],['permanent',1,1],['exhausted',3,1]]) {
+    const dir = mkdtempSync(join(tmpdir(), 'publication-read-'));
+    try {
+      const calls = join(dir,'calls'), output = join(dir,'output');
+      const result = spawnSync('bash', ['-c', script], { encoding: 'utf8', env: { ...process.env, mode, calls, GITHUB_OUTPUT: output } });
+      assert.equal(result.status, code, result.stderr);
+      assert.equal(readFileSync(calls,'utf8').trim().split('\n').length, count);
+      assert.equal(result.stdout.trim(), code === 0 ? '[1]' : '');
+      if (mode === 'exhausted') assert.equal(readFileSync(output,'utf8').trim(), 'transport_exhausted=true');
+      else assert.throws(() => readFileSync(output), { code: 'ENOENT' });
+    } finally { rmSync(dir,{recursive:true,force:true}); }
+  }
+});
+
+test('only a pinned split with an unreserved next part can be dispatched', async () => {
+  const { reviewedApproval, partIdentity } = await import('../reviewed-publication-parts.mjs');
+  const approval = reviewedApproval(4737);
+  const pr = { number: 4737, changed_files: 156, created_at: '2026-12-17T21:55:39Z', merged_at: '2026-12-17T21:58:37Z',
+    base: {ref: 'main', sha: approval.base}, head: {ref: 'submission/test', sha: approval.head, repo: {full_name: 'aiskillstore/marketplace'}},
+    merge_commit_sha: approval.merge, user: {id:254047988, login:'ai-skill-store[bot]'} };
+  const files = Array.from({ length:78 }, (_,i) => ['SKILL.md','skill-report.json'].map(name =>
+    ({filename:`pending/copymom/s${i}/${name}`,sha:`blob${i}`}))).flat();
+  const writes = [], statuses = [];
+  const request = (path,data) => {
+    if (data) return writes.push(data.inputs);
+    if (path.endsWith('/git/trees/main')) return {tree:[{path:'pending',sha:'t'}]};
+    if (path.includes('/git/trees/t?')) return {tree:files.map(f=>({path:f.filename.slice(8),sha:f.sha}))};
+    if (path.includes('/actions/workflows/')) return {workflow_runs:[]};
+    if (path.includes('/pulls?')) return [pr];
+    if (path.endsWith('/pulls/4737')) return pr;
+    if (path.includes('/pulls/4737/files?')) return path.endsWith('page=1') ? files.slice(0,100) : files.slice(100);
+    if (path.includes('/git/matching-refs/')) return [];
+    if (path.includes('/statuses?')) return statuses;
+    throw Error(path);
+  };
+  process.argv.push('--apply');
+  try {
+    assert.equal(main(request).skillCount,64);
+    const digest = partIdentity(approval,'1').digest;
+    assert.deepEqual(writes, [{pr_numbers:'4737',reviewed_part:'1',batch_id:digest}]);
+    pr.head.sha = 'c'.repeat(40);
+    assert.equal(main(request).outcome,'blocked');
+    pr.head.sha = approval.head;
+    statuses.push({context:preflightContext(digest),state:'failure'});
+    assert.equal(main(request).outcome,'blocked');
+    statuses[0] = {context:`agentcrew/publication/${digest}`,state:'pending'};
+    assert.equal(main(request).outcome,'blocked');
+    assert.equal(writes.length,1);
+  } finally { process.argv.pop(); }
+});

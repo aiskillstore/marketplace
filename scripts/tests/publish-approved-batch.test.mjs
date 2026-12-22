@@ -221,7 +221,7 @@ test('actual sync shell validates every batch owner and closes every provider co
     writeFileSync(join(temp,'git'), '#!/bin/sh\nif [ "$1" = log ]; then printf "%s\\n" "$TEST_MESSAGES"; fi\n',{mode:0o755});
     writeFileSync(join(temp,'gh'),`#!${process.execPath}\n`+`
 const fs=require('node:fs');const args=process.argv.slice(2);const endpoint=args.find(a=>a.startsWith('repos/'));
-if(args.includes('--method')){fs.appendFileSync(process.env.TEST_WRITES,JSON.stringify(args)+'\\n');process.stdout.write('{}');}
+if(args.includes('POST')){fs.appendFileSync(process.env.TEST_WRITES,JSON.stringify(args)+'\\n');process.stdout.write('{}');}
 else if(endpoint.includes('/statuses')){
  process.stdout.write(JSON.stringify(JSON.parse(process.env.TEST_IDS).map(id=>({context:'agentcrew/publication/'+require('node:crypto').createHash('sha256').update(id).digest('hex'),state:'pending',target_url:'https://github.com/aiskillstore/marketplace/actions/runs/123'}))));
 }else process.stdout.write(JSON.stringify({display_title:process.env.TEST_TITLE,path:'.github/workflows/publish-approved-batch.yml',head_branch:'main',head_repository:{full_name:'aiskillstore/marketplace'},status:'completed',conclusion:'success'}));
