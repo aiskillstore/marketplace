@@ -306,6 +306,10 @@ REASONS = {
     "native_host_sandbox_unavailable",
     "source_checkout_changed", "source_checkout_guard_unavailable",
 }
+# Reasons after which the same conversation must never be reused (resume or continue).
+CONVERSATION_REUSE_BLOCKING_REASONS = frozenset({
+    "selection_preflight_failed", "model_selection_rejected", "permission_required", "resume_failed",
+})
 EXIT_BY_REASON = {
     "empty_output": 3,
     "invalid_envelope": 4,
@@ -340,8 +344,9 @@ SOURCE_GUARD_MESSAGES = {
     ),
     "source_checkout_guard_unavailable": (
         "The source checkout guard could not complete within its bounded checks or its source binding is unavailable. "
-        "Inspect the source checkout and its Git configuration; reduce large dirty or non-ignored untracked content, "
-        "or use a smaller dedicated source checkout, then start a new job."
+        "Inspect the source checkout, its Git configuration and `git worktree list` (a registration whose directory "
+        "is missing or prunable, or one added or removed during the observation, also stops the guard); reduce large "
+        "dirty or non-ignored untracked content, or use a smaller dedicated source checkout, then start a new job."
     ),
 }
 
@@ -2248,7 +2253,7 @@ def _resume_is_eligible(value: Mapping[str, Any], now: float) -> bool:
         value["status"] == "failed"
         and not value["candidate_recognized"]
         and _source_guard_reason(value) is None
-        and value.get("reason") not in {"selection_preflight_failed", "model_selection_rejected", "permission_required"}
+        and value.get("reason") not in CONVERSATION_REUSE_BLOCKING_REASONS
         and value["resume_available"]
         and isinstance(value["conversation_id"], str)
         and _restart_guard_accepts(value, elapsed_seconds=_live_elapsed(value, now))
@@ -2271,7 +2276,7 @@ def _continue_from_facts(value: Mapping[str, Any], now: float) -> bool:
         # A provider-reported permission denial likewise preserves the candidate
         # for review, but is not authority for an automatic continuation.
         and _source_guard_reason(value) is None
-        and value["reason"] not in {"selection_preflight_failed", "model_selection_rejected", "permission_required"}
+        and value["reason"] not in CONVERSATION_REUSE_BLOCKING_REASONS
         and value["candidate_recognized"]
         and value["result_available"]
         and value["candidate_source"] != "provider_cancelled"
@@ -4309,7 +4314,7 @@ def _has_reviewed_provider_timeout(
 
 def _classify_stderr(
     path: Path, version: str, returncode: int, provider_timeout_seconds: object = None,
-    *, native: bool = False,
+    *, native: bool = False, conversation: str | None = None,
 ) -> str:
     try:
         raw = path.read_bytes()
@@ -4348,6 +4353,13 @@ def _classify_stderr(
     # 3. rc0 returns empty_output
     if returncode == 0:
         return "empty_output"
+
+    # AGY 1.5.20+ exits non-zero before creating a session when the requested
+    # --conversation no longer exists.  Match only the id this launch passed.
+    if conversation is not None:
+        missing = b'conversation "' + conversation.encode() + b'" not found'
+        if any(line.removesuffix(b"\r").endswith(missing) for line in raw_lines):
+            return "resume_failed"
 
     native_host_denials = {
         b"sandbox_apply: Operation not permitted",
@@ -5773,6 +5785,11 @@ def _observe_controller_terminal(
                         execution.returncode,
                         binding.command["max_seconds"],
                         native=binding.command["provider_isolation"] == "native",
+                        conversation=(
+                            binding.state["conversation_id"]
+                            if binding.state["attempt_origin"] in {"conversation-resume", "conversation-continue"}
+                            and not outcome.saw_init else None
+                        ),
                     )
                 )
         elif outcome.reason in {None, "hard_deadline_exceeded"} or reviewed_idle_partial:
@@ -6222,7 +6239,7 @@ def _controller_terminal_updates(
         "next_action": (
             "blocked" if disposition.candidate_unavailable else "driver_review"
         ) if disposition.candidate_recognized else (
-            "none" if outcome.reason in {"selection_preflight_failed", "model_selection_rejected", "permission_required"} else
+            "none" if outcome.reason in CONVERSATION_REUSE_BLOCKING_REASONS else
             "resume" if current["conversation_id"] else "blocked"
         ),
         "next_action_command": None,
@@ -6237,7 +6254,7 @@ def _controller_terminal_updates(
         "resume_available": bool(
             current["conversation_id"] and not disposition.candidate_recognized
             and outcome.final_status == "failed"
-            and outcome.reason not in {"selection_preflight_failed", "model_selection_rejected", "permission_required"}
+            and outcome.reason not in CONVERSATION_REUSE_BLOCKING_REASONS
         ),
         "continue_available": False,
         "remote_cancel_unverified": outcome.reason in {"cancelled", "interrupted"},
@@ -6272,7 +6289,7 @@ def _controller_terminal_updates(
             "assurance": "pending",
             "continue_available": bool(
                 outcome.final_status in {"succeeded", "failed"}
-                and outcome.reason not in {"selection_preflight_failed", "model_selection_rejected", "permission_required"}
+                and outcome.reason not in CONVERSATION_REUSE_BLOCKING_REASONS
                 and disposition.candidate_source != "provider_cancelled"
                 and current["conversation_id"]
                 and current["attempt"] < current["max_cycles"]
@@ -6804,7 +6821,7 @@ def _terminal_projection(
         and state["attempt"] < state["max_cycles"]
         and float(state["elapsed_seconds"]) < _provider_max_seconds(state)
         and status == "failed"
-        and reason not in {"permission_required", "selection_preflight_failed", "model_selection_rejected"}
+        and reason not in CONVERSATION_REUSE_BLOCKING_REASONS
         and allow_continue
         and not candidate_unavailable
     )
@@ -6833,7 +6850,7 @@ def _terminal_projection(
     else:
         resume_eligible = bool(
             status == "failed" and state["conversation_id"]
-            and reason not in {"permission_required", "selection_preflight_failed", "model_selection_rejected"}
+            and reason not in CONVERSATION_REUSE_BLOCKING_REASONS
             and state["attempt_origin"] != "conversation-continue"
         )
         updates.update({

@@ -61,6 +61,7 @@ class ExecutableProviderConfigurationError(DispatchError):
 _PROVIDER_CONFIG_ROOTS = frozenset({".agents", "_agents", ".agent", "_agent"})
 _PROVIDER_CONFIG_LEAVES = frozenset({
     "mcp_config.json", "hooks.json", "skills.json", "rules.json", "agents.json", "plugins.json",
+    "workflows.json",
 })
 
 
