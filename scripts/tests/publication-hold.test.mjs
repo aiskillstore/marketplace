@@ -1,3 +1,4 @@
+import { successfulPush, publicationRoot } from './fixtures/publication-baseline.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -15,12 +16,14 @@ function exercise(blob,apply=true,createdAt='2026-11-05T00:00:00Z'){
  const request=(endpoint,data)=>{
   calls.push(endpoint);
   if(data){writes.push({endpoint,data});return;}
-  if(endpoint.endsWith('/git/trees/main'))return {tree:[{path:'pending',sha:'tree'}]};
+  if(endpoint.endsWith('/git/trees/main'))return publicationRoot({ path: 'pending', sha: 'tree' });
+  if (endpoint.endsWith(`git/trees/${successfulPush.head_sha}`)) return publicationRoot();
   if(endpoint.includes('/git/trees/tree?'))return {truncated:false,tree:[{path:path.slice(8),sha:blob}]};
   if(endpoint.includes('/pulls?'))return [pr];
   if(endpoint.includes('/pulls/3697/files'))return [{filename:path,sha:blob}];
   if(endpoint.endsWith('/pulls/3697'))return pr;
   // All downstream gates appear clear: this is the dangerous recovered-provider counterexample.
+  if (endpoint.includes('actions/workflows/sync-to-supabase')) return { workflow_runs: [successfulPush] };
   if(endpoint.includes('/actions/workflows/'))return {workflow_runs:[]};
   if(endpoint.includes('/statuses?')||endpoint.includes('/git/matching-refs/'))return [];
   throw Error(`Unexpected endpoint: ${endpoint}`);

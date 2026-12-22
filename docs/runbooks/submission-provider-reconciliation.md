@@ -179,3 +179,9 @@ provider proof remains mandatory for continuation and future sync baselines.
 ### Transient source preflight
 
 A regular approval with exactly one trusted, pre-mutation source HTTP 429, 500, 502, 503 or 504 result and no reservation may re-enter the receiver by itself after 15 minutes. All source, distribution and snapshot checks run again. A second rejection stays isolated. A suppressed source, changed tree, missing proof or existing reservation never qualifies. Check the original source before retiring an unavailable approval.
+
+### Verify an empty queue
+
+The continuation checks the Git tree ID of `skills/` on main against the latest successful or independently reconciled push sync. The batch receiver checks its fetched base again before writing reservations. A pending-only or documentation commit can change the main commit while leaving this tree identical.
+
+If the tree differs, check the push run for the exact publication commit. Wait for an active or delayed run, then check continuation again. If the run is missing, inspect publication receipts, provider versions and callbacks before recovery. Never repeat a push or provider write based on the tree difference alone. If pending contains files without a report, inspect their submission history and ownership before any cleanup. The planner cannot infer approval or delete them.
