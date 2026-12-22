@@ -141,6 +141,18 @@ export function retryPublicationRead(push, runs, request) {
   return true;
 }
 
+// Only retry a single, explicitly pre-mutation source availability failure.
+// Run it alone so a persistent 503 never rejects the next healthy batch.
+export function retryableSourcePreflight(history, now) {
+  if (history.length !== 1) return false;
+  const [failure] = history;
+  return failure.state === 'failure' && failure.creator?.id === 254047988
+    && failure.creator.login === 'ai-skill-store[bot]'
+    && /^https:\/\/github\.com\/aiskillstore\/marketplace\/actions\/runs\/[1-9][0-9]*$/.test(failure.target_url)
+    && /^No publication mutations: Source distribution verification unavailable \(HTTP (?:429|50[0234]); curl exit 22\)$/.test(failure.description)
+    && now - Date.parse(failure.created_at) >= 15 * 60_000;
+}
+
 export function main(request = api, readJobLog = readPublicationJobLog) {
   const live = process.argv.includes('--apply');
   const tree = request(`repos/${repo}/git/trees/main`);
@@ -263,7 +275,15 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
     }
     // Only validation that failed BEFORE any reservation/mutation may be
     // isolated. Unknown publication effects above still stop the entire queue.
-    if (statuses.find(s => s.context === preflightContext(digest))?.state === 'failure') {
+    const preflights = statuses.filter(s => s.context === preflightContext(digest));
+    if (preflights[0]?.state === 'failure') {
+      if (!refs.length && retryableSourcePreflight(preflights, Date.now())) {
+        if (!selected.length) {
+          selected.push({ number: pr.number, correlation });
+          skillCount = count;
+        }
+        break;
+      }
       rejected.push(pr.number);
       console.warn(`::warning::#${pr.number}: frozen publication preflight rejected; inspect its status. Other independent approvals can continue.`);
       continue;
