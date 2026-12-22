@@ -20,7 +20,7 @@ const approvalCaller = readFileSync('.github/workflows/approve-submission.yml', 
 const validationWorkflow = readFileSync('.github/workflows/validate-marketplace.yml', 'utf8');
 const publicationProvenance = readFileSync('.github/workflows/publication-provenance.yml', 'utf8');
 const cliCompatibilityDescription =
-  'Reserved compatibility input; submission processing is pinned to CLI 2.18.5';
+  'Reserved compatibility input; submission processing is pinned to CLI 2.18.6';
 const runtimeFiles = [
   'package.json',
   'package-lock.json',
@@ -277,8 +277,8 @@ test('all submission entrypoints and the aggregation import closure are immutabl
   assert.match(reusable, /node "\$GITHUB_WORKSPACE\/scripts\/aggregate-submission-shards\.mjs"/);
   assert.match(reusable, /node "\$GITHUB_WORKSPACE\/scripts\/classify-submission-targets\.mjs"/);
   assert.match(reusable, /require-checksum: true/);
-  assert.match(reusable, /minimum-version: 2\.18\.5/);
-  assert.match(reusable, /Dependency gate: do not merge before cli-v2\.18\.5 is released/);
+  assert.match(reusable, /minimum-version: 2\.18\.6/);
+  assert.match(reusable, /Dependency gate: do not merge before cli-v2\.18\.6 is released/);
   assert.match(reusable, /trap cleanup_input_plan EXIT/);
   assert.match(reusable, /--slug-aliases-file "\$GITHUB_WORKSPACE\/governance\/submission-slug-aliases\.json"/);
   assert.match(reusable, /--selection-plan "\$INPUT_PLAN"/);
@@ -395,7 +395,7 @@ test('HELM credential is injected only into the Process shard step environment',
   );
 });
 
-test('submission processing compatibility inputs and CLI download are pinned to 2.18.5', () => {
+test('submission processing compatibility inputs and CLI download are pinned to 2.18.6', () => {
   for (const [name, workflow] of [
     ['repository dispatch', caller],
     ['manual approval', approvalCaller],
@@ -407,12 +407,12 @@ test('submission processing compatibility inputs and CLI download are pinned to 
       new RegExp(`description: '${cliCompatibilityDescription.replaceAll('.', '\\.')}'`),
       `${name} compatibility input must describe the fixed CLI dependency`,
     );
-    assert.match(cliInput, /default: '2\.18\.5'/);
+    assert.match(cliInput, /default: '2\.18\.6'/);
   }
 
   const download = extractNamedBlock(reusable, '- name: Download Skillstore CLI');
-  assert.match(download, /version: '2\.18\.5'/);
-  assert.match(download, /minimum-version: 2\.18\.5/);
+  assert.match(download, /version: '2\.18\.6'/);
+  assert.match(download, /minimum-version: 2\.18\.6/);
   assert.doesNotMatch(download, /inputs\.cli_version|version: ['"]?latest/);
 });
 
@@ -486,7 +486,7 @@ test('repository dispatch caller preserves reusable failure and callback status 
   assert.match(caller, /curl --fail-with-body/);
   assert.match(caller, /--retry 3/);
   assert.doesNotMatch(
-    extractRunBlock(caller, 'Notify skillstore - Rejected because all targets exist'),
+    extractRunBlock(caller, 'Notify skillstore - Submission rejected'),
     /\|\|\s+echo/,
   );
   assert.doesNotMatch(caller, /continue-on-error:\s*true/);
@@ -579,5 +579,29 @@ test('close only the original large review after approval without blocking the p
     } });
     assert.equal(result.status === 0, success, name + result.stderr);
     assert.equal(existsSync(trace) ? readFileSync(trace, 'utf8') : '', writes ? 'patched\n' : '', name);
+  }
+});
+
+test('discovery emits a handled dependency rejection without a processing plan', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dependency-preflight-'));
+  try {
+    const source = join(root, 'source');
+    mkdirSync(join(source, 'skills/demo/node_modules'), { recursive: true });
+    writeFileSync(join(source, 'skills/demo/SKILL.md'), '# demo');
+    const output = join(root, 'output');
+    const command = extractRunBlock(reusable, 'Discover skills (fast - no AI)')
+      .replace('${{ steps.clone.outputs.explicit_path }}', 'true')
+      .split('FULL_PLAN=')[0];
+    const result = spawnSync('bash', ['-c', command], {
+      encoding: 'utf8', env: {
+        PATH: process.env.PATH, GITHUB_WORKSPACE: process.cwd(), GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: join(root, 'summary'), SKILL_PATH: 'skills/demo',
+        SOURCE_DIR: source, SOURCE_REPOSITORY: 'example/repo',
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, 'utf8'), 'rejection_reason=vendored_node_modules\nskill_count=0\nskills_json=[]\n');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

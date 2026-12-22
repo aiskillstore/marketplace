@@ -12,7 +12,30 @@ const PROJECT_LOCAL_SKILL_ROOTS = ['.agents/skills', '.claude/skills', '.codex/s
 const REPOSITORY = /^[a-z0-9_-]+\/[a-z0-9._-]+$/;
 const CANONICAL_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-export class SubmissionContentError extends Error {}
+export class SubmissionContentError extends Error {
+  constructor(message, reasonCode = 'invalid_skill_frontmatter') {
+    super(message);
+    this.reasonCode = reasonCode;
+  }
+}
+
+// Check the selected source tree before CLI filtering, including build/ and
+// other directories omitted from SKILL.md discovery. Never follow symlinks.
+function rejectVendoredDependencies(skillDir) {
+  const pending = [skillDir];
+  while (pending.length) {
+    const directory = pending.pop();
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      if (entry.name.toLowerCase() === 'node_modules') {
+        throw new SubmissionContentError(
+          'Selected skill contains vendored node_modules. Remove bundled dependencies before resubmitting.',
+          'vendored_node_modules',
+        );
+      }
+      if (entry.isDirectory() && entry.name !== '.git') pending.push(join(directory, entry.name));
+    }
+  }
+}
 
 function fail(message) {
   throw new Error(message);
@@ -368,6 +391,7 @@ export function discoverSubmissionSkills({
   const seen = new Map();
   for (const file of skillFiles) {
     const directory = dirname(file);
+    rejectVendoredDependencies(directory);
     const relativeFile = posixRelative(sourceRoot, file);
     const relativeDirectory = posixRelative(sourceRoot, directory) || '.';
     const name = topLevelName(relativeFile, readFileSync(file, 'utf8'));
@@ -452,7 +476,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     main();
   } catch (error) {
     if (error instanceof SubmissionContentError && process.argv.includes('--report-rejection')) {
-      process.stdout.write(`${JSON.stringify({ outcome: 'rejected', reasonCode: 'invalid_skill_frontmatter', reason: error.message })}\n`);
+      process.stdout.write(`${JSON.stringify({ outcome: 'rejected', reasonCode: error.reasonCode, reason: error.message })}\n`);
     } else {
       console.error(`::error::Submission skill discovery failed: ${error instanceof Error ? error.message : String(error)}`);
       process.exitCode = 1;
