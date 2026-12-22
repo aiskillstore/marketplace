@@ -570,3 +570,27 @@ test('valid YAML flow mappings, lists and block scalars keep the declared skill 
     assert.deepEqual(discoverSubmissionSkills({sourceDir:root}).skills,[{slug:'valid-skill',path:'.'}]);
   }
 }));
+
+test('rejects vendored dependencies in selected skills before filtering or creating a plan', () => withDirectory(root => {
+  const skill = join(root, 'skills', 'demo');
+  mkdirSync(join(skill, 'build', 'Node_Modules'), { recursive: true });
+  writeFileSync(join(skill, 'SKILL.md'), '# demo');
+  const result = spawnSync(process.execPath, [
+    'scripts/discover-submission-skills.mjs', '--source-dir', root, '--report-rejection',
+    '--skill-path', 'skills/demo', '--explicit-path', 'true',
+  ], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const response = JSON.parse(result.stdout);
+  assert.equal(response.outcome, 'rejected');
+  assert.equal(response.reasonCode, 'vendored_node_modules');
+  assert.equal(response.skills, undefined);
+}));
+
+test('checks a root skill but leaves unrelated dependencies outside selected skills alone', () => withDirectory(root => {
+  mkdirSync(join(root, 'node_modules'));
+  mkdirSync(join(root, 'skills', 'demo'), { recursive: true });
+  writeFileSync(join(root, 'skills', 'demo', 'SKILL.md'), '# demo');
+  assert.deepEqual(discoverSubmissionSkills({ sourceDir: root }).skills, [{ slug: 'demo', path: 'skills/demo' }]);
+  writeFileSync(join(root, 'SKILL.md'), '---\nname: root-demo\n---\n');
+  assert.throws(() => discoverSubmissionSkills({ sourceDir: root, explicitPath: true, skillPath: '.' }), /vendored node_modules/);
+}));

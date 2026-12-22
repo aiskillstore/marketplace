@@ -486,7 +486,7 @@ test('repository dispatch caller preserves reusable failure and callback status 
   assert.match(caller, /curl --fail-with-body/);
   assert.match(caller, /--retry 3/);
   assert.doesNotMatch(
-    extractRunBlock(caller, 'Notify skillstore - Rejected because all targets exist'),
+    extractRunBlock(caller, 'Notify skillstore - Submission rejected'),
     /\|\|\s+echo/,
   );
   assert.doesNotMatch(caller, /continue-on-error:\s*true/);
@@ -579,5 +579,29 @@ test('close only the original large review after approval without blocking the p
     } });
     assert.equal(result.status === 0, success, name + result.stderr);
     assert.equal(existsSync(trace) ? readFileSync(trace, 'utf8') : '', writes ? 'patched\n' : '', name);
+  }
+});
+
+test('discovery emits a handled dependency rejection without a processing plan', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dependency-preflight-'));
+  try {
+    const source = join(root, 'source');
+    mkdirSync(join(source, 'skills/demo/node_modules'), { recursive: true });
+    writeFileSync(join(source, 'skills/demo/SKILL.md'), '# demo');
+    const output = join(root, 'output');
+    const command = extractRunBlock(reusable, 'Discover skills (fast - no AI)')
+      .replace('${{ steps.clone.outputs.explicit_path }}', 'true')
+      .split('FULL_PLAN=')[0];
+    const result = spawnSync('bash', ['-c', command], {
+      encoding: 'utf8', env: {
+        PATH: process.env.PATH, GITHUB_WORKSPACE: process.cwd(), GITHUB_OUTPUT: output,
+        GITHUB_STEP_SUMMARY: join(root, 'summary'), SKILL_PATH: 'skills/demo',
+        SOURCE_DIR: source, SOURCE_REPOSITORY: 'example/repo',
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, 'utf8'), 'rejection_reason=vendored_node_modules\nskill_count=0\nskills_json=[]\n');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
