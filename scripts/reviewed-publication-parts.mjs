@@ -6,6 +6,9 @@ import { pathToFileURL } from 'node:url';
 
 // Each entry pins the complete immutable merge, its expected layout, and its prior destinations.
 const approvals = [
+  { number: 4737, base: '0375039bf5bbb297d5c52be9791b26424c026126', head: '04aa262404297e66ea23c5035c5389d7ae391bfc',
+    merge: '0211b2140dbd58ff7b361fbd4b7b6ae228fec102', submission: '2b3cc072-87cb-497c-abc2-f58b94405df7',
+    skills: 78, files: 156, updates: false, path: /^pending\/copymom\/[a-z0-9-]+\/(?:SKILL\.md|skill-report\.json)$/ },
   { number: 4514, base: '2b06e12cb1cfec97e240854fb1a9e6e65f097968', head: 'cc6b9d389b09682ad9a36385bd52a2d31df02be8',
     merge: '05177624aa338cce3cb1969bbec9bd7c7b524c67', submission: '5a83d7d8-c98f-4be9-9df3-0cde437b941e',
     skills: 144, files: 294, updates: false, path: /^pending\/requiredtruth\/igneos-[a-z0-9-]+\/(?:SKILL\.md|skill-report\.json|references\/products\.json)$/ },

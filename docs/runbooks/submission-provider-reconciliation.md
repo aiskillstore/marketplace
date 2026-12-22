@@ -27,7 +27,13 @@ Intentionally unsupported: cancelled original push, multiple publication trailer
 - `ready`: a read-only invocation found a batch; it did not dispatch it.
 - `dispatched`: the batch receiver was invoked; its publication, provider sync, callbacks, scores and cache still need separate acceptance.
 
-Repeated checks of the same failed dependency do not throw another execution error or replay a write. Recovery remains explicit and scoped; only the existing verified reconciliation proof releases the guard. Completion of the reconciliation workflow wakes the planner immediately, with the schedule retained as a fallback. A failed verification does not release it.
+A live blocked planner exits nonzero and links the dependency in its summary, even when the last batch removed all pending reports. Inspect the original run before intervening. A healthy rerun uses the latest attempt start time for the stall check.
+
+The sync workflow retries transient GitHub status and publisher GETs up to three times, discarding partial pages. Only the exact failed sync completion event can request one retry of the original failed jobs. This requires a first attempt on trusted main, an explicit transport exhaustion marker, the original guard, complete skipped provider and downstream evidence, no later sync and a fresh run check. A scheduled check cannot request that retry. The pinned workflow independently rechecks every prior provider attempt. A missing proof, unknown write or second failure remains blocked. Do not manually race an active retry.
+
+Oversized approvals need a reviewed, pinned entry in reviewed-publication-parts.mjs. The planner dispatches one sequential part at a time after checking prior receipts. The receiver independently verifies the exact approved trees, artifacts and original approval before writing. Unregistered oversized approvals stay isolated.
+
+Repeated checks never replay a provider write. Recovery remains explicit and scoped; only the existing verified reconciliation proof releases the guard. Completion of the reconciliation workflow wakes the planner immediately, with the schedule retained as a fallback. A failed verification does not release it.
 
 API errors, invalid/truncated evidence, publication holds and provider runs stalled beyond the existing time limit still fail visibly. Do not use `continue-on-error`, rerun the failed provider blindly, or clear its history to release the queue.
 

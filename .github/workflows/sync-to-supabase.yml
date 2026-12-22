@@ -78,6 +78,7 @@ jobs:
           /scripts/detect-changed-skills.mjs
           /scripts/materialize-changed-skills.mjs
           /scripts/validate-correlated-sync-roots.mjs
+          /scripts/publication-read.sh
           /scripts/guard-provider-rerun.mjs
           /scripts/recovered-push-sync.mjs
           /scripts/prepare-sync-recovery.mjs
@@ -141,6 +142,7 @@ jobs:
             scripts/detect-changed-skills.mjs \
             scripts/materialize-changed-skills.mjs \
             scripts/validate-correlated-sync-roots.mjs \
+            scripts/publication-read.sh \
             scripts/guard-provider-rerun.mjs \
             scripts/recovered-push-sync.mjs \
             scripts/prepare-sync-recovery.mjs \
@@ -377,6 +379,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
+          source scripts/publication-read.sh
           [[ "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]] && [[ "$PUSH_SHA" =~ ^[0-9a-f]{40}$ ]]
           git merge-base --is-ancestor "$PUSH_BEFORE" "$PUSH_SHA"
           # One atomic batch push contains one original submission per commit.
@@ -409,7 +412,7 @@ jobs:
           echo "correlation_id=$CORRELATION_ID" >> "$GITHUB_OUTPUT"
           echo "merge_commit_sha=$MERGE_COMMIT_SHA" >> "$GITHUB_OUTPUT"
           CONTEXT="agentcrew/publication/$(printf '%s' "$CORRELATION_ID" | sha256sum | awk '{print $1}')"
-          STATUSES=$(gh api --paginate "repos/$REPOSITORY/commits/$MERGE_COMMIT_SHA/statuses?per_page=100" | jq -s 'add')
+          STATUSES=$(publication_read "repos/$REPOSITORY/commits/$MERGE_COMMIT_SHA/statuses?per_page=100" | jq -s 'add')
           OWNER_URL=$(jq -r --arg context "$CONTEXT" '[.[] | select(.context == $context)][0].target_url // ""' <<< "$STATUSES")
           [[ "$OWNER_URL" =~ ^https://github\.com/$REPOSITORY/actions/runs/([1-9][0-9]*)$ ]] || {
             echo "::error::Publication reservation does not identify one authoritative owner run"
@@ -420,7 +423,7 @@ jobs:
           # Batch callbacks finish after the atomic push. Match the publisher's
           # 30-minute wall-clock budget instead of failing after five minutes.
           for attempt in {1..360}; do
-            PUBLICATION_RUN=$(gh api "repos/$REPOSITORY/actions/runs/$OWNER_RUN_ID")
+            PUBLICATION_RUN=$(publication_read "repos/$REPOSITORY/actions/runs/$OWNER_RUN_ID")
             if [ "$(jq -r '.status // ""' <<< "$PUBLICATION_RUN")" = completed ]; then
               break
             fi
@@ -441,12 +444,16 @@ jobs:
             }
           if [ -n "$PART" ]; then
             jq -e '.path == ".github/workflows/publish-approved-batch.yml" and .event == "workflow_dispatch" and .run_attempt == 1' <<< "$PUBLICATION_RUN" >/dev/null
-            STATUSES=$(gh api --paginate "repos/$REPOSITORY/commits/$MERGE_COMMIT_SHA/statuses?per_page=100" | jq -s 'add')
+            STATUSES=$(publication_read "repos/$REPOSITORY/commits/$MERGE_COMMIT_SHA/statuses?per_page=100" | jq -s 'add')
             jq -e --arg prefix "agentcrew/publication-attempt/$BATCH_DIGEST/" --arg url "$OWNER_URL" --arg desc "Published part commit $PUSH_SHA" '
               [.[] | select(.context | startswith($prefix))] | (map(.context) | unique | length) == 1 and
               (.[0] | .state == "success" and .target_url == $url and .description == $desc and .creator.id == 254047988 and .creator.login == "ai-skill-store[bot]")' <<< "$STATUSES" >/dev/null
           fi
           done
+
+      - name: Confirm exhausted publication reads before provider write
+        if: failure() && steps.publication-correlation.outcome == 'failure' && steps.publication-correlation.outputs.transport_exhausted == 'true'
+        run: echo 'Read attempts exhausted before sync. The planner will verify eligibility for one retry.'
 
       - name: Generate GitHub App Token
         id: app-token
@@ -1330,6 +1337,7 @@ jobs:
           JOB_STATUS: ${{ job.status }}
         run: |
           set -euo pipefail
+          source scripts/publication-read.sh
           if [ -z "$CORRELATION_ID" ] || [ -z "$MERGE_COMMIT_SHA" ]; then
             exit 0
           fi
@@ -1338,7 +1346,7 @@ jobs:
             [[ "$CORRELATION_ID" =~ ^submission-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})(-part-[123])?$ ]]
           MERGE_COMMIT_SHA="${BASH_REMATCH[3]}"
           CONTEXT="agentcrew/publication/$(printf '%s' "$CORRELATION_ID" | sha256sum | awk '{print $1}')"
-          STATUSES=$(gh api --paginate "repos/$REPOSITORY/commits/$MERGE_COMMIT_SHA/statuses?per_page=100" | jq -s 'add')
+          STATUSES=$(publication_read "repos/$REPOSITORY/commits/$MERGE_COMMIT_SHA/statuses?per_page=100" | jq -s 'add')
           CURRENT=$(jq -c --arg context "$CONTEXT" '[.[] | select(.context == $context)][0] // {}' <<< "$STATUSES")
           CURRENT_STATE=$(jq -r '.state // ""' <<< "$CURRENT")
           CURRENT_DESCRIPTION=$(jq -r '.description // ""' <<< "$CURRENT")

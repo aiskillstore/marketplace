@@ -73,8 +73,8 @@ test('a withdrawn or non-approved provider row blocks the full-set callback', as
   }
 });
 
-test('the two additional approvals require exact two-part inventories, target history and full-set closure', () => {
-  for (const [number, owner] of [[4272, 'devinchen2014'], [4275, 'product-metrics']]) {
+test('the two-part approvals require exact two-part inventories, target history and full-set closure', () => {
+  for (const [number, owner] of [[4272, 'devinchen2014'], [4275, 'product-metrics'], [4737, 'copymom']]) {
     const entry = reviewedApproval(number);
     const roots = Array.from({ length: entry.skills }, (_, i) => `pending/${owner}/test-${String(i).padStart(3, '0')}`);
     const targets = roots.map(root => root.replace('pending/', 'skills/'));
