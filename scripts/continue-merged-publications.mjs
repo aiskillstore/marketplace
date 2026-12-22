@@ -12,14 +12,13 @@ export const preflightContext = digest => `agentcrew/publication-preflight/${cre
   .update(`${digest}:${publicationValidatorRevision}`).digest('hex')}`;
 
 const repo = 'aiskillstore/marketplace';
-// Dependency outcomes are queue state, not a new execution failure. Keep the
-// original failed run visible and do not mistake successful planning for delivery.
+// Keep a structured outcome even when the live CLI exits nonzero for a blocked queue.
 export function reportContinuation(outcome, reason, { runIds = [], prNumbers = [], skillCount = 0 } = {}, env = process.env) {
   const result = { outcome, reason, runIds, prNumbers, skillCount };
   console.log(JSON.stringify(result));
   if (outcome === 'blocked') {
     const message = reason.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
-    console.warn(`::warning title=Publication queue blocked::${message}`);
+    console.warn(`::error title=Publication queue blocked::${message}`);
   }
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `outcome=${outcome}\nresult=${JSON.stringify(result)}\n`);
   if (env.GITHUB_STEP_SUMMARY) {
@@ -108,25 +107,57 @@ export function publicationFiles(pr, request = api) {
   }
   return files;
 }
+// A retry re-enters the original pinned workflow, including its independent
+// prior-attempt write guard. Never dispatch a new sync or retry an ambiguous POST.
+export function retryPublicationRead(push, runs, request) {
+  const eligible = run => run?.id === push.id && Number.isSafeInteger(run.id) && run.id > 0
+    && run.run_attempt === 1 && run.event === 'push' && run.status === 'completed' && run.conclusion === 'failure'
+    && run.head_branch === 'main' && run.head_repository?.full_name === repo
+    && run.path === '.github/workflows/sync-to-supabase.yml'
+    && /^[a-f0-9]{40}$/.test(run.head_sha) && run.head_sha === push.head_sha;
+  if (!eligible(push) || !Number.isFinite(Date.parse(push.created_at)) || runs.some(r => r.id !== push.id && (r.status !== 'completed'
+    || !(Date.parse(r.created_at) < Date.parse(push.created_at))))) return false;
+  const endpoint = `repos/${repo}/actions/runs/${push.id}`;
+  const { jobs, total_count } = request(`${endpoint}/attempts/1/jobs?per_page=100`);
+  if (!Array.isArray(jobs) || total_count !== jobs.length || !jobs.every(j =>
+    j.run_id === push.id && j.run_attempt === 1 && j.head_sha === push.head_sha
+    && j.status === 'completed' && j.conclusion === (j.name === 'sync' ? 'failure' : 'skipped'))) return false;
+  const sync = jobs.filter(j => j.name === 'sync');
+  if (sync.length !== 1 || !Array.isArray(sync[0].steps)) return false;
+  const expected = [
+    ['Guard provider write against workflow reruns', 'success'],
+    ['Wait for authoritative publication completion', 'failure'],
+    ['Confirm exhausted publication reads before provider write', 'success'],
+    ['Sync skills to Supabase', 'skipped'],
+    ['Upload provider-complete synced slugs artifact', 'skipped'],
+    ['Notify skillstore - Published submissions', 'skipped'],
+  ];
+  for (const [name, conclusion] of expected) {
+    const steps = sync[0].steps.filter(s => s.name === name);
+    if (steps.length !== 1 || steps[0].conclusion !== conclusion) return false;
+  }
+  if (!eligible(request(endpoint))) return false;
+  request(`${endpoint}/rerun-failed-jobs`, {});
+  return true;
+}
+
 export function main(request = api, readJobLog = readPublicationJobLog) {
   const live = process.argv.includes('--apply');
   const tree = request(`repos/${repo}/git/trees/main`);
   const pending = tree.tree.find(t => t.path === 'pending');
-  if (!pending) return reportContinuation('idle', 'No pending skills');
-  const inventory = request(`repos/${repo}/git/trees/${pending.sha}?recursive=1`);
+  const inventory = pending ? request(`repos/${repo}/git/trees/${pending.sha}?recursive=1`) : { tree: [] };
   if (inventory.truncated) throw new Error('Truncated pending inventory');
   const reports = new Map(inventory.tree.filter(t => t.path.endsWith('/skill-report.json'))
     .map(t => [`pending/${t.path}`, t.sha]));
-  if (!reports.size) return reportContinuation('idle', 'No pending skills');
   // Fail closed for the entire continuation, rather than skipping a candidate
   // whose old reservations/effects have not been reconciled. No dispatch here.
   for (const [reportPath, blobSha] of reports) assertPublicationReportNotHeld(reportPath, blobSha);
   // Check dependencies before the expensive PR/file inventory on every wakeup.
-  // A failed write must be reconciled, never replayed by this planner.
+  // Only the completion event of the exact failed sync may request a retry.
   const syncRuns = request(`repos/${repo}/actions/workflows/sync-to-supabase.yml/runs?per_page=100`).workflow_runs;
   if (syncRuns.some(r => r.status !== 'completed')) {
     const active = syncRuns.filter(r => r.status !== 'completed');
-    if (active.some(r => Date.now() - Date.parse(r.created_at) > 60 * 60_000)) {
+    if (active.some(r => Date.now() - Date.parse((r.status === 'queued' ? r.updated_at : r.run_started_at) || r.created_at) > 60 * 60_000)) {
       throw new Error(`Provider sync stalled over 60 minutes: ${active.map(r => r.id).join(', ')}; inspect scoring locks and unfinished stages`);
     }
     return reportContinuation('waiting', 'Waiting for provider sync to finish before publishing another batch', { runIds: active.map(r => r.id) });
@@ -135,12 +166,17 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
     .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
   if (lastPush && !['success', 'skipped'].includes(lastPush.conclusion)
     && !recoveredPushSync(lastPush, syncRuns, request)) {
+    if (live && process.env.COMPLETED_SYNC_ID === String(lastPush.id)
+      && retryPublicationRead(lastPush, syncRuns, request)) {
+      return reportContinuation('waiting', `Requested one retry of sync ${lastPush.id} after exhausted reads before provider write`, { runIds: [lastPush.id] });
+    }
     return reportContinuation('blocked', `Previous push sync ${lastPush.id} is ${lastPush.conclusion}; inspect its effects and complete verified reconciliation before continuing`, { runIds: [lastPush.id] });
   }
   for (const workflow of ['on-pr-merge.yml', 'publish-approved-batch.yml']) {
     const active = request(`repos/${repo}/actions/workflows/${workflow}/runs?per_page=100`).workflow_runs.filter(r => r.status !== 'completed');
     if (active.length) return reportContinuation('waiting', `Waiting for ${workflow}`, { runIds: active.map(r => r.id) });
   }
+  if (!reports.size) return reportContinuation('idle', 'No pending skills');
   const owners = new Map();
   const skillCounts = new Map();
   // Stop when every CURRENT pending report has an exact merged owner. Scanning
@@ -198,13 +234,27 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
       const approval = reviewedApproval(pr.number);
       if (approval && pr.merge_commit_sha === approval.merge) {
         const read = path => request(`repos/${repo}/${path}`);
+        let nextPart;
         for (const part of partNumbers(approval)) {
           const { digest: partDigest } = partIdentity(approval, part);
           const partRefs = read(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${partDigest}/`);
           if (partRefs.length || statuses.some(s => s.context === `agentcrew/publication/${partDigest}` || s.context.startsWith(`agentcrew/publication-attempt/${partDigest}/`))) {
+            if (nextPart) return reportContinuation('blocked', `#${pr.number}: out-of-order part receipt`, { prNumbers: [pr.number] });
             try { completedPartReceipt(approval, part, partRefs, statuses, read); }
             catch (error) { return reportContinuation('blocked', `#${pr.number} part ${part}: ${error.message}; inspect the original action key`, { prNumbers: [pr.number] }); }
-          }
+          } else if (!nextPart) nextPart = part;
+        }
+        // Only explicitly reviewed splits are eligible. The receiver rechecks
+        // all trees, prior push artifacts and durable reservations.
+        if (nextPart && pr.head.sha === approval.head && pr.base.sha === approval.base && count === approval.skills
+          && !statuses.some(s => s.context === preflightContext(digest)
+            || s.context === preflightContext(partIdentity(approval, nextPart).digest))) {
+          if (selected.length) break;
+          const inputs = { pr_numbers: String(pr.number), reviewed_part: nextPart, batch_id: partIdentity(approval, nextPart).digest };
+          if (live) request(`repos/${repo}/actions/workflows/publish-approved-batch.yml/dispatches`, { ref: 'main', inputs });
+          return reportContinuation(live ? 'dispatched' : 'ready', `Reviewed part ${nextPart} of #${pr.number}`, {
+            prNumbers: [pr.number], skillCount: Math.min(maxBatchSkills, approval.skills - (Number(nextPart) - 1) * maxBatchSkills),
+          });
         }
       }
       rejected.push(pr.number);
@@ -230,4 +280,7 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
   }
   return reportContinuation('blocked', `Remaining pending skills require inspection; no safe fresh dispatch. ${unmatched.length} reports lack verified ownership; ${rejected.length} PRs were rejected before mutation.`, { prNumbers: rejected });
 }
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  const result = main();
+  if (result.outcome === 'blocked' && process.argv.includes('--apply')) process.exitCode = 1;
+}
