@@ -1,3 +1,4 @@
+import { successfulPush, publicationRoot } from './fixtures/publication-baseline.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyPrepushFailure, reconcilePrepushReservations } from '../publication-prepush-recovery.mjs';
@@ -73,8 +74,10 @@ test('planner can dispatch only a verified no-push retry through the existing re
   const request = (path, data) => {
     path = path.replace('repos/aiskillstore/marketplace/', '');
     if (data) { writes.push({ path, data }); return; }
-    if (path === 'git/trees/main') return { tree: [{ path: 'pending', sha: 'tree' }] };
+    if (path === 'git/trees/main') return publicationRoot({ path: 'pending', sha: 'tree' });
+    if (path.endsWith(`git/trees/${successfulPush.head_sha}`)) return publicationRoot();
     if (path === 'git/trees/tree?recursive=1') return { tree: [{ path: 'owner/skill/skill-report.json', sha: 'report' }] };
+    if (path.includes('actions/workflows/sync-to-supabase')) return { workflow_runs: [successfulPush] };
     if (path.includes('actions/workflows/')) return { workflow_runs: [] };
     if (path.startsWith('pulls?')) return [pr];
     if (path === 'pulls/11') return pr;

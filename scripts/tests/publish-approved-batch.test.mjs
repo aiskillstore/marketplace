@@ -24,8 +24,8 @@ test('batch identity and distinct Skill limits fail closed', () => {
   assert.throws(() => validateBatchPlans([{plan:{skills:Array.from({length:65},(_,i)=>({targetDir:`skills/s${i}`}))}}]), /1\.\.64/);
 });
 
-for (const {duplicates, rejectFirst = false, callbackFailure = false, unsafeFirst = false, recoveryState, prepushMode} of [{duplicates:[]}, {duplicates:[1]}, {duplicates:[1,2]}, {duplicates:[],rejectFirst:true}, {duplicates:[],callbackFailure:true}, {duplicates:[],rejectFirst:true,unsafeFirst:true}, {duplicates:[],recoveryState:'success'}, {duplicates:[],recoveryState:'failure'},
-  ...['prepush','race-pending','race-failure','race-success','proof-fail','main-advanced'].map(prepushMode => ({duplicates:[],prepushMode}))]) test(`batch covers squash, duplicates ${duplicates}, preflight rejection ${rejectFirst}, callback failure ${callbackFailure}, unsafe path ${unsafeFirst}, recovery ${recoveryState}, prepush ${prepushMode}`, async () => {
+for (const {duplicates, staleSync = false, rejectFirst = false, callbackFailure = false, unsafeFirst = false, recoveryState, prepushMode} of [{duplicates:[],staleSync:true}, {duplicates:[]}, {duplicates:[1]}, {duplicates:[1,2]}, {duplicates:[],rejectFirst:true}, {duplicates:[],callbackFailure:true}, {duplicates:[],rejectFirst:true,unsafeFirst:true}, {duplicates:[],recoveryState:'success'}, {duplicates:[],recoveryState:'failure'},
+  ...['prepush','race-pending','race-failure','race-success','proof-fail','main-advanced'].map(prepushMode => ({duplicates:[],prepushMode}))]) test(`batch covers squash, stale sync ${staleSync}, duplicates ${duplicates}, preflight rejection ${rejectFirst}, callback failure ${callbackFailure}, unsafe path ${unsafeFirst}, recovery ${recoveryState}, prepush ${prepushMode}`, async () => {
   const temp = mkdtempSync(join(tmpdir(), 'publish-batch-'));
   const root = join(temp, 'work'), remote = join(temp, 'remote.git'), bin = join(temp, 'bin');
   mkdirSync(root); mkdirSync(bin);
@@ -35,6 +35,7 @@ for (const {duplicates, rejectFirst = false, callbackFailure = false, unsafeFirs
   server.listen(0,'127.0.0.1'); await once(server,'listening');
   try {
     git(['init','-b','main']);git(['config','user.name','Test']);git(['config','user.email','test@example.com']);
+    mkdirSync(join(root,'skills')); writeFileSync(join(root,'skills/README.md'),'existing catalog');
     writeFileSync(join(root,'README.md'),'fixture');git(['add','.']);git(['commit','-m','base']);
     const prs=[],files={},publishedReports={};
     if(unsafeFirst){
@@ -66,6 +67,10 @@ for (const {duplicates, rejectFirst = false, callbackFailure = false, unsafeFirs
     }
     const before=git(['rev-parse','HEAD']);git(['clone','--bare',root,remote]);git(['remote','add','origin',remote]);
     const responses = {};
+    const syncHead = recoveryState ? 'f'.repeat(40) : before;
+    responses[`git/trees/${syncHead}`] = { truncated: false, tree: [
+      { path: 'skills', type: 'tree', sha: staleSync ? '1'.repeat(40) : git(['rev-parse', 'HEAD:skills']) },
+    ] };
     if (recoveryState) {
       const original = 'f'.repeat(40), parent = 'e'.repeat(40), head = 'd'.repeat(40);
       const syncCorrelation = `source-monitor-pr-90-${head}-${original}-${'c'.repeat(64)}`;
@@ -125,7 +130,7 @@ if(post){const body=JSON.parse(fs.readFileSync(0,'utf8'));state.writes.push({end
  else if(endpoint.startsWith('statuses/')){(state.statuses[endpoint.slice(9)]??=[]).unshift(body);out=body;}else throw new Error(endpoint);
 }else if(state.responses[endpoint])out=state.responses[endpoint];
 else if(endpoint.startsWith('pulls/')){const n=Number(endpoint.split('/')[1]);out=endpoint.includes('/files')?state.files[n]:state.prs.find(p=>p.number===n);}
-else if(endpoint.startsWith('actions/workflows/'))out={workflow_runs:[{event:'push',status:'completed',conclusion:'success',created_at:'2026-09-08T00:00:00Z'}]};
+else if(endpoint.startsWith('actions/workflows/'))out={workflow_runs:[{head_sha:'${before}',event:'push',status:'completed',conclusion:'success',created_at:'2026-09-08T00:00:00Z'}]};
 else if(endpoint.startsWith('git/matching-refs/'))out=Object.values(state.refs).filter(r=>r.ref.startsWith('refs/'+endpoint.slice('git/matching-refs/'.length)));
 else if(endpoint.startsWith('git/ref/'))out=state.refs['refs/'+endpoint.slice(8)];
 else if(endpoint.startsWith('commits/'))out=state.statuses[endpoint.split('/')[1]]??[];
@@ -138,6 +143,15 @@ fs.writeFileSync(process.env.TEST_STATE,JSON.stringify(state));process.stdout.wr
       let output='';child.stdout.on('data',s=>output+=s);child.stderr.on('data',s=>output+=s);child.on('close',code=>resolveRun({code,output}));
     });
     const result=await run();
+    if (staleSync) {
+      assert.notEqual(result.code, 0);
+      assert.match(result.output, /does not cover the current skills tree/);
+      const failed = JSON.parse(readFileSync(state));
+      assert.deepEqual(failed.writes, []);
+      assert.equal(failed.pushes, 0);
+      assert.deepEqual(callbacks, []);
+      return;
+    }
     if(prepushMode && prepushMode!=='prepush') {
       assert.notEqual(result.code,0,result.output);
       const failed=JSON.parse(readFileSync(state));

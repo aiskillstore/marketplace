@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { publicationIdentity, chooseAttempt, batchIdentity, preflightContext, maxBatchSkills, publicationFiles } from './continue-merged-publications.mjs';
+import { publicationIdentity, chooseAttempt, batchIdentity, preflightContext, maxBatchSkills, publicationFiles, pushCoversSkills } from './continue-merged-publications.mjs';
 import { resolveApprovedSubmission, PublicationValidationError } from './resolve-approved-submission.mjs';
 import { recoveredPushSync } from './recovered-push-sync.mjs';
 import { reconcilePrepushReservations, readPublicationJobLog } from './publication-prepush-recovery.mjs';
@@ -95,6 +95,10 @@ export async function main() {
   git(['config', 'credential.helper', '!gh auth git-credential']);
   git(['fetch', ...(part ? [] : ['--depth=1']), 'origin', 'main', ...new Set(rows.flatMap(r => [r.pr.base.sha, r.pr.merge_commit_sha]))]);
   const base = git(['rev-parse', 'origin/main']);
+  // Recheck the actual base after dispatch, before reserving or mutating anything.
+  if (!pushCoversSkills(last, git(['rev-parse', `${base}:skills`]), api)) {
+    throw new Error('Previous push sync does not cover the current skills tree');
+  }
   // Runtime code is already imported from the immutable workflow checkout.
   git(['checkout', '--detach', base]);
   if (part) {

@@ -1,3 +1,4 @@
+import { successfulPush, publicationRoot } from './fixtures/publication-baseline.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync, mkdtempSync, rmSync } from 'node:fs';
@@ -18,7 +19,8 @@ test('61-skill approvals fit the bound; unattempted oversized approvals cannot b
     ({ filename: `pending/owner/s${n}-${i}/skill-report.json`, sha: `r${n}-${i}` }));
   const request = (endpoint, data) => {
     if (data) { writes.push(data); return; }
-    if (endpoint.endsWith('/git/trees/main')) return { tree: [{ path: 'pending', sha: 'tree' }] };
+    if (endpoint.endsWith('/git/trees/main')) return publicationRoot({ path: 'pending', sha: 'tree' });
+    if (endpoint.endsWith(`git/trees/${successfulPush.head_sha}`)) return publicationRoot();
     if (endpoint.includes('/git/trees/tree?')) return { tree: prs.flatMap(p => files(p.number)
       .map(f => ({ path: f.filename.slice('pending/'.length), sha: f.sha }))) };
     if (endpoint.includes('/pulls?')) return prs;
@@ -26,6 +28,7 @@ test('61-skill approvals fit the bound; unattempted oversized approvals cannot b
     if (file) return files(Number(file[1]));
     const pr = endpoint.match(/\/pulls\/(\d+)$/);
     if (pr) return prs[Number(pr[1]) - 1];
+    if (endpoint.includes('actions/workflows/sync-to-supabase')) return { workflow_runs: [successfulPush] };
     if (endpoint.includes('/actions/workflows/')) return { workflow_runs: [] };
     if (endpoint.includes('/statuses?')) return endpoint.includes(prs[0].merge_commit_sha) ? oldestStatuses : [];
     if (endpoint.includes('/git/matching-refs/')) return endpoint.includes(publicationIdentity(prs[0]).digest) ? oldestRefs : [];
@@ -111,11 +114,12 @@ test('current pending inventory stops after its exact owners; fresh A prevents d
   const b = makePr(2, '2026-09-02T00:00:00Z', 'c');
   const { digest } = publicationIdentity(a);
   const calls = [];
-  let syncRuns = [];
+  let syncRuns = [successfulPush];
   const request = (endpoint, data) => {
     calls.push(endpoint);
     assert.equal(data, undefined, 'fresh earlier outbox must prevent every write');
-    if (endpoint.endsWith('/git/trees/main')) return { tree: [{ path: 'pending', sha: 'tree' }] };
+    if (endpoint.endsWith('/git/trees/main')) return publicationRoot({ path: 'pending', sha: 'tree' });
+    if (endpoint.endsWith(`git/trees/${successfulPush.head_sha}`)) return publicationRoot();
     if (endpoint.includes('/git/trees/tree?')) return { tree: [{ path: 'owner/a/skill-report.json', sha: 'ra' }, { path: 'owner/b/skill-report.json', sha: 'rb' }] };
     if (endpoint.includes('/pulls?')) {
       assert.ok(endpoint.endsWith('page=1'), 'do not scan 1000 old PRs after finding all current owners');
@@ -155,7 +159,8 @@ test('repeated failed dependencies stay blocked without writes; only verified re
   const request = (endpoint, data) => {
     calls.push(endpoint);
     if (data) { writes.push({ endpoint, data }); return; }
-    if (endpoint.endsWith('/git/trees/main')) return { tree: [{ path: 'pending', sha: 'tree' }] };
+    if (endpoint.endsWith('/git/trees/main')) return publicationRoot({ path: 'pending', sha: 'tree' });
+    if (endpoint.endsWith(`git/trees/${successfulPush.head_sha}`)) return publicationRoot();
     if (endpoint.includes('/git/trees/tree?')) return { truncated, tree: [{ path: 'owner/demo/skill-report.json', sha: 'blob' }] };
     if (endpoint.includes('/actions/workflows/sync-to-supabase')) {
       if (brokenApi) throw new Error('GitHub API unavailable');
@@ -231,13 +236,15 @@ test('automatic continuation dispatches at most 25 approvals and leaves reservat
   let preflightStatus = null, receiverStatus = null;
   const request=(endpoint,data)=>{
     if(data){writes.push({endpoint,data});return;}
-    if(endpoint.endsWith('/git/trees/main'))return {tree:[{path:'pending',sha:'tree'}]};
+    if(endpoint.endsWith('/git/trees/main'))return publicationRoot({ path: 'pending', sha: 'tree' });
+    if (endpoint.endsWith(`git/trees/${successfulPush.head_sha}`)) return publicationRoot();
     if(endpoint.includes('/git/trees/tree?'))return {tree:prs.map(p=>({path:`owner/s${p.number}/skill-report.json`,sha:`r${p.number}`}))};
     if(endpoint.includes('/pulls?'))return prs;
     const file=endpoint.match(/\/pulls\/(\d+)\/files/);
     if(file)return [{filename:`pending/owner/s${file[1]}/skill-report.json`,sha:`r${file[1]}`}];
     const pr=endpoint.match(/\/pulls\/(\d+)$/);
     if(pr)return prs[Number(pr[1])-1];
+    if (endpoint.includes('actions/workflows/sync-to-supabase')) return { workflow_runs: [successfulPush] };
     if(endpoint.includes('/actions/workflows/'))return {workflow_runs:[]};
     if(endpoint.includes('/statuses?'))return endpoint.includes(prs[0].merge_commit_sha)?[preflightStatus,receiverStatus].filter(Boolean):[];
     if(endpoint.includes('/git/matching-refs/'))return [];
@@ -298,9 +305,11 @@ test('final push can recover once after verified transient reads, never after un
       ['Notify skillstore - Published submissions', 'skipped'],
     ].map(([name, conclusion]) => ({ name, conclusion })) };
   let evidence = { total_count: 1, jobs: [job] }, fresh = push, writes = [];
+  const synced = publicationRoot();
   const request = (path, data) => {
     if (data) { writes.push(path); return; }
-    if (path.endsWith('/git/trees/main')) return { tree: [] };
+    if (path.endsWith('/git/trees/main')) return publicationRoot();
+    if (path.endsWith(`git/trees/${push.head_sha}`)) return synced;
     if (path.includes('/actions/workflows/sync-to-supabase')) return { workflow_runs: [push] };
     if (path.includes('/statuses?')) return [];
     if (path.endsWith('/attempts/1/jobs?per_page=100')) return evidence;
@@ -329,6 +338,10 @@ test('final push can recover once after verified transient reads, never after un
     process.env.COMPLETED_SYNC_ID = '70';
     assert.equal(main(request).outcome, 'blocked');
     process.env.COMPLETED_SYNC_ID = '71';
+    synced.tree[0].sha = 'c'.repeat(40);
+    assert.equal(main(request).outcome, 'blocked');
+    assert.deepEqual(writes, [], 'cannot retry a stale push when skills changed');
+    synced.tree[0].sha = publicationRoot().tree[0].sha;
     assert.equal(main(request).outcome, 'waiting');
     assert.deepEqual(writes, ['repos/aiskillstore/marketplace/actions/runs/71/rerun-failed-jobs']);
     push.run_attempt = 2;
@@ -384,8 +397,10 @@ test('only a pinned split with an unreserved next part can be dispatched', async
   const writes = [], statuses = [];
   const request = (path,data) => {
     if (data) return writes.push(data.inputs);
-    if (path.endsWith('/git/trees/main')) return {tree:[{path:'pending',sha:'t'}]};
+    if (path.endsWith('/git/trees/main')) return publicationRoot({ path: 'pending', sha: 't' });
+    if (path.endsWith(`git/trees/${successfulPush.head_sha}`)) return publicationRoot();
     if (path.includes('/git/trees/t?')) return {tree:files.map(f=>({path:f.filename.slice(8),sha:f.sha}))};
+    if (path.includes('actions/workflows/sync-to-supabase')) return { workflow_runs: [successfulPush] };
     if (path.includes('/actions/workflows/')) return {workflow_runs:[]};
     if (path.includes('/pulls?')) return [pr];
     if (path.endsWith('/pulls/4737')) return pr;
@@ -426,4 +441,39 @@ test('source rechecks are bounded to one authentic availability failure after a 
     { description:'No publication mutations: Distribution suppressed or identity unavailable' }]) {
     assert.equal(retryableSourcePreflight([{...source,...change}],now),false);
   }
+});
+
+test('idle requires an empty queue and proof that the latest sync covers the published tree', () => {
+  const pending = {path:'pending', type:'tree', sha:'inventory'};
+  const root = publicationRoot();
+  const drift = publicationRoot();
+  drift.tree[0].sha = 'c'.repeat(40);
+  const residue = [{path:'author/demo/SKILL.md', type:'blob'}];
+  const reports = [{path:'author/demo/skill-report.json', type:'blob', sha:'report'}];
+  function inspect({ current = root, synced = root, runs = [successfulPush], entries = [], publishing = false } = {}) {
+    return main((path, data) => {
+      assert.equal(data, undefined, 'no dispatch or rerun on incomplete evidence');
+      if (path.endsWith('/git/trees/main')) return current;
+      if (path.includes('/git/trees/inventory?')) return {truncated:false, tree:entries};
+      if (path.endsWith('/git/trees/' + successfulPush.head_sha)) return synced;
+      if (path.includes('/actions/workflows/sync-to-supabase')) return {workflow_runs:runs};
+      if (path.includes('/actions/workflows/')) return {workflow_runs:publishing ? [{id: 9, status:'queued'}] : []};
+      if (path.includes('/statuses?')) return [];
+      throw new Error('Unexpected request before proof: ' + path);
+    });
+  }
+  process.argv.push('--apply');
+  try {
+    assert.equal(inspect().outcome, 'idle');
+    assert.equal(inspect({current:publicationRoot({path:'docs', type:'tree'})}).outcome, 'idle');
+    assert.equal(inspect({synced:drift, publishing:true}).outcome, 'waiting');
+    for (const input of [
+      {current:{...root,truncated:true}}, {synced:{...root,truncated:true}},
+      {current:{tree:[],truncated:false}}, {synced:{tree:[],truncated:false}},
+      {current:publicationRoot(pending),entries:residue}, {synced:drift},
+      {current:publicationRoot(pending),entries:reports,synced:drift},
+      {runs:[]}, {runs:[{...successfulPush,conclusion:'skipped'}]},
+      {runs:[{...successfulPush,event:'workflow_dispatch'}]},
+    ]) assert.equal(inspect(input).outcome, 'blocked', JSON.stringify(input));
+  } finally { process.argv.pop(); }
 });

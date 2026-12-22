@@ -153,9 +153,19 @@ export function retryableSourcePreflight(history, now) {
     && now - Date.parse(failure.created_at) >= 15 * 60_000;
 }
 
+// A push workflow can be missing from the Actions list. Changes outside skills/
+// (including pending-only cleanup) do not require a new provider sync.
+export function pushCoversSkills(push, currentSha, read) {
+  if (!/^[0-9a-f]{40}$/.test(push?.head_sha) || !/^[0-9a-f]{40}$/.test(currentSha)) return false;
+  const root = read(`git/trees/${push.head_sha}`);
+  return root.truncated === false && root.tree.some(t => t.path === 'skills' && t.type === 'tree' && t.sha === currentSha);
+}
+
 export function main(request = api, readJobLog = readPublicationJobLog) {
   const live = process.argv.includes('--apply');
   const tree = request(`repos/${repo}/git/trees/main`);
+  if (tree.truncated !== false) return reportContinuation('blocked', 'Cannot verify an incomplete main tree');
+  const skills = tree.tree.find(t => t.path === 'skills' && t.type === 'tree');
   const pending = tree.tree.find(t => t.path === 'pending');
   const inventory = pending ? request(`repos/${repo}/git/trees/${pending.sha}?recursive=1`) : { tree: [] };
   if (inventory.truncated) throw new Error('Truncated pending inventory');
@@ -176,10 +186,12 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
   }
   const lastPush = syncRuns.filter(r => r.event === 'push')
     .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-  if (lastPush && !['success', 'skipped'].includes(lastPush.conclusion)
+  if (!lastPush) return reportContinuation('blocked', 'No provider push sync baseline in recent runs');
+  const coversMain = () => pushCoversSkills(lastPush, skills?.sha, path => request(`repos/${repo}/${path}`));
+  if (lastPush.conclusion !== 'success'
     && !recoveredPushSync(lastPush, syncRuns, request)) {
     if (live && process.env.COMPLETED_SYNC_ID === String(lastPush.id)
-      && retryPublicationRead(lastPush, syncRuns, request)) {
+      && coversMain() && retryPublicationRead(lastPush, syncRuns, request)) {
       return reportContinuation('waiting', `Requested one retry of sync ${lastPush.id} after exhausted reads before provider write`, { runIds: [lastPush.id] });
     }
     return reportContinuation('blocked', `Previous push sync ${lastPush.id} is ${lastPush.conclusion}; inspect its effects and complete verified reconciliation before continuing`, { runIds: [lastPush.id] });
@@ -188,7 +200,11 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
     const active = request(`repos/${repo}/actions/workflows/${workflow}/runs?per_page=100`).workflow_runs.filter(r => r.status !== 'completed');
     if (active.length) return reportContinuation('waiting', `Waiting for ${workflow}`, { runIds: active.map(r => r.id) });
   }
-  if (!reports.size) return reportContinuation('idle', 'No pending skills');
+  if (!coversMain()) {
+    return reportContinuation('blocked', `Push sync ${lastPush.id} does not cover the current skills tree. Inspect missing or delayed sync before continuing.`, { runIds: [lastPush.id] });
+  }
+  if (!pending) return reportContinuation('idle', 'No pending skills');
+  if (!reports.size) return reportContinuation('blocked', 'Pending contains entries without a skill report. Inspect remaining files.');
   const owners = new Map();
   const skillCounts = new Map();
   // Stop when every CURRENT pending report has an exact merged owner. Scanning
