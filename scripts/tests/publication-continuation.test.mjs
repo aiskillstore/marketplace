@@ -252,6 +252,13 @@ test('automatic continuation dispatches at most 25 approvals and leaves reservat
   writes.length=0;process.argv.push('--apply');try{main(request);}finally{process.argv.pop();}
   assert.equal(writes[0].data.inputs.pr_numbers,prs.slice(1).map(p=>p.number).join(','),'invalid first item must not consume capacity or poison later approvals');
   assert.equal(writes[0].data.inputs.batch_id,batchIdentity(prs.slice(1).map(p=>publicationIdentity(p).correlation)));
+  preflightStatus={...preflightStatus, creator:{id:254047988,login:'ai-skill-store[bot]'},
+    target_url:'https://github.com/aiskillstore/marketplace/actions/runs/123',
+    created_at:new Date(Date.now()-16*60_000).toISOString(),
+    description:'No publication mutations: Source distribution verification unavailable (HTTP 503; curl exit 22)'};
+  writes.length=0;process.argv.push('--apply');try{main(request);}finally{process.argv.pop();}
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].data.inputs.pr_numbers,'1','source recheck must run alone');
   receiverStatus={context:`agentcrew/publication/${publicationIdentity(prs[0]).digest}`,state:'failure'};
   writes.length=0;process.argv.push('--apply');try{main(request);}finally{process.argv.pop();}
   assert.equal(writes.length,0,'receiver evidence overrides a preflight rejection; unknown effects still block');
@@ -401,4 +408,22 @@ test('only a pinned split with an unreserved next part can be dispatched', async
     assert.equal(main(request).outcome,'blocked');
     assert.equal(writes.length,1);
   } finally { process.argv.pop(); }
+});
+
+test('source rechecks are bounded to one authentic availability failure after a cooldown', async () => {
+  const { retryableSourcePreflight } = await import('../continue-merged-publications.mjs');
+  const now = Date.now(), source = {
+    creator: { id:254047988, login:'ai-skill-store[bot]' }, state:'failure',
+    created_at:new Date(now - 15 * 60_000).toISOString(),
+    target_url:'https://github.com/aiskillstore/marketplace/actions/runs/50960705887',
+    description:'No publication mutations: Source distribution verification unavailable (HTTP 503; curl exit 22)',
+  };
+  assert.ok(retryableSourcePreflight([source],now));
+  assert.equal(retryableSourcePreflight([source],now-1),false);
+  assert.equal(retryableSourcePreflight([source,source],now),false);
+  for (const change of [{ creator:{} }, { target_url:'https://example.org' }, { state:'pending' },
+    { created_at:'unknown' }, { description:source.description.replace('503','403') },
+    { description:'No publication mutations: Distribution suppressed or identity unavailable' }]) {
+    assert.equal(retryableSourcePreflight([{...source,...change}],now),false);
+  }
 });

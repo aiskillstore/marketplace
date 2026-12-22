@@ -175,3 +175,7 @@ may run after sync failure. Preserve its effects and all failed run history;
 never rerun a run that may already have written the provider. Verify the full
 recovery, then run normal provider reconciliation with its exact recovery run. The separate full
 provider proof remains mandatory for continuation and future sync baselines.
+
+### Transient source preflight
+
+A regular approval with exactly one trusted, pre-mutation source HTTP 429, 500, 502, 503 or 504 result and no reservation may re-enter the receiver by itself after 15 minutes. All source, distribution and snapshot checks run again. A second rejection stays isolated. A suppressed source, changed tree, missing proof or existing reservation never qualifies. Check the original source before retiring an unavailable approval.
