@@ -8,13 +8,13 @@
       "prepared"
     ],
     "actionable": "Only dependency-free step with simulation.status=passed. Official preflight/user confirmation still apply in production; local execution requires separately authorized test signer.",
-    "dependencies": "Gateway gameplay uses a reusable unlimited CELERY approval; other ERC20 reset/exact approvals are sequential. Verify first receipt and rerun with reprepareInput, even when calldata for later steps is shown. Listing and accepting an offer do not need separate NFT approvals.",
+    "dependencies": "Gateway gameplay and other ERC20 payments use sequential reset/exact approvals when needed; existing sufficient allowances are reused. Verify first receipt and rerun with reprepareInput, even when calldata for later steps is shown. NFT listings need no separate NFT approval. Gateway transfers listed CEL directly into Treasury escrow.",
     "frozen": [
       "asset/price/expiry",
-      "mint expectedDay/expectedRoundVersion/expectedWorkNonce/challenge/proofNonce/maxFeeWei/valueWei",
+      "mint expectedDay/expectedRoundVersion/expectedWorkNonce/maxDrawCredits/maxFeeWei/valueWei; the extra-credit cap remains fixed on reprepare",
       "NFT expectedRevision(s)",
       "buy expectedOrderNonce(s)",
-      "offerId and protection mask",
+      "CEL orderId, market address and protection mask",
       "reforge positiveOnly",
       "arena expectedTier/maxFeeUnits/expectedRevisions and seasonId/tier/player/proof"
     ],
@@ -23,22 +23,22 @@
   },
   "daily": {
     "day": "floor(block.timestamp/86400)",
-    "taskMask": "Original claim bits0 self-attested check-in,1 successful base draw,2 NFT holder,3 completed Fusion,4 completed reforge,5 self-attested Twitter share,6 completed Upgrade. Built-in listing/wheel, Agent ID and registered task claims also count toward the configurable task bonus.",
-    "allowance": "3 base plus up to7 qualifying tasks; optional task39 checks Agent ID and adds2 paid shared slots. This is one contribution to the shared daily allowance.",
-    "extraAllowance": "A contribution of 4 base plus 4 after the configured number of claimed tasks (default 7). This combines into a default maximum of 20 shared paid draws.",
-    "occupiedMask": "First 12 physical shared task slots, pending + settled; every draw pays BNB.",
+    "taskMask": "Claim bits 0–6 represent check-in, base draw, NFT holdings, fusion, reforges, collected positions and upgrade. Read taskStatus for listings, spins, Agent ID and registered tasks. Tasks 40 and 41 grant separate Standard rewards.",
+    "allowance": "The initial 3 base slots and up to 9 task credits share 12 physical slots. Tasks 0 (check-in), 1 (base draw settled on its UTC request day), 2 (hold 5 NFTs), 7 (list 3 different NFTs), 8 (settle 5 wheel spins) and 39 (verify Agent ID) each grant one slot. Tasks 3 (fusion), 4 (settle 2 reforges), 5 (draw 4 different positions of one quality) and 6 (settle a quality or T upgrade) each grant two.",
+    "extraAllowance": "The extra 3 base slots and up to 5 additional task credits use the second mask. The daily allowance starts at 6 slots (3 base + 3 extra). Built-in claims bring it to 19 without Agent ID or 20 with task 39. Each request holds at most 20 cards.",
+    "occupiedMask": "First 12 physical shared task slots, pending + settled; the card price and keeper fee are separate.",
     "settledMask": "All slot bits for a successful draw settle together when the queue mints its cards.",
-    "roundAttempts": "(roundId,buyer,day): occupied free/task slots only; purchased and invitation credits bypass the free-slot cap but not stock or the per-request limit.",
+    "roundAttempts": "(roundId,buyer,day): occupied free/task slots only; purchased credits and claimed Standard rewards bypass the ordinary wallet cap. Supply and request limits still apply.",
     "reserved": "round.minted + round pending including ready requests",
     "workNonce": "increases on successful request admission, never rolls back for later refund",
-    "batchClaims": "claimTasks accepts an explicit unique set of IDs and freezes expectedDay. All claims revert together on a stale day or ineligible task; receipt requires every matching event. Self-attested tasks require explicit user authorization.",
+    "batchClaims": "The claimTask operation calls claimTasks(expectedDay, [task]). Both modes share one contract entry point. claimTasks accepts an explicit unique set of IDs and freezes expectedDay. All claims revert together on a stale day or ineligible task; receipt requires every matching event. For self-attested off-chain actions, the user must confirm the action happened and explicitly authorize the claim; other self-attested declarations must also be truthful and explicitly authorized.",
     "taskEligibility": "inspect.account.tasks eligible means unclaimed and meeting the on-chain task conditions for the current UTC day. It does not evaluate action pauses, gas or the truth of a self-attested external action.",
-    "taskProgress": "Base draw records task 1 on completion only when settled on the original request day. Fusion/Reforge/Upgrade completions record tasks 3/4/6 on completion day.",
-    "extraDayState": "The remaining eight physical task slots use a uint8 occupied/settled mask. Purchased and invitation credits use a separate shared balance. Queued draws have no refund.",
-    "agentIdTask": "Reserved ID39; on-chain Agent ID verified at claim, two additional shared slots for the UTC day. A claimed bonus survives a later registry outage.",
-    "extraCredits": "Purchased CEL credits and claimed invitation rewards share an extra balance, expire next UTC midnight after successful issue, do not carry over, and still require BNB. Invitation rewards do not raise the purchase-price tier.",
-    "thresholdPolicy": "GameRules schedules holder, reforge, listings, spins and bonus thresholds for the next UTC day; today is unchanged.",
-    "taskThresholds": "Holder, reforge, listing, spin and task bonus targets come from GameRules.taskThresholds(day). Owner changes start the next UTC day and do not alter current-day progress."
+    "taskProgress": "Base draw records task 1 on completion only when settled on the original request day. Fusion/Reforge/Upgrade completions record tasks 3/4/6 on completion day. Reforge, listing and wheel progress stops counting at the current threshold. Actions while a target is already met are not backfilled if the threshold later rises. Task 5 counts distinct positions within each quality from settled draws, grouped by the UTC day of the request. Recycling or transferring cards preserves progress. Market purchases never count. DailyTasks.collectionProgress(player, day) returns the highest count across qualities. In DailyMint.collected(player, day), each of five bytes is a position bitmap, starting with Bronze in the least significant byte.",
+    "extraDayState": "The remaining eight physical task slots use a uint8 occupied/settled mask. Purchased credits and invitation rewards use separate balances. Queued draws have no refund.",
+    "agentIdTask": "Task 39 verifies Agent ID on chain at claim and grants one shared slot for that UTC day.",
+    "extraCredits": "Purchased credits expire at the next UTC midnight and still require card and keeper fees. Claimed invitation rewards never expire and waive one Standard card per request. Invitation rewards do not raise the purchase-price tier.",
+    "thresholdPolicy": "GameRules applies updated targets immediately. Claimed task status remains.",
+    "taskThresholds": "GameRules.taskThresholds(day) returns hold, reforges, listings, spins and positions. The initial targets are 5, 2, 3, 5 and 4 respectively."
   },
   "requests": {
     "statuses": {
@@ -59,22 +59,22 @@
       ]
     ],
     "mintPayments": "MintRequest.fee is BNB wei; usdFee and oracle fields record the accepted quote. New requests use requestMint. CEL separately purchases extra credits.",
-    "settlement": "Requests settle via the queue after their earliest eligible block; recorded entropy is fixed, and they cannot be refunded or rerolled. Market BNB refunds and payouts may be claimed separately.",
-    "mintPricing": "Every draw pays BNB using a USD oracle quote. All packs and credits share the daily discount sequence."
+    "settlement": "Requests settle via the queue after their earliest target block; they cannot be refunded or rerolled. Market BNB refunds and payouts may be claimed separately.",
+    "mintPricing": "DailyMint reads its configured Chainlink BNB/USD feed directly for paid draws. A fully waived card price skips the price lookup. All packs and credits share the daily discount sequence. Each Standard request can waive at most one card price. Keeper and network gas still cost BNB."
   },
   "reforge": {
     "lock": "unique actionNonce-derived lockKey plus NFT revision, original owner and protection mask",
-    "history": "getRequest.beforeAffixes and beforeGenes retain original attributes; status 3 is settled.",
+    "history": "ReforgeTerms records beforeAffixes, beforeGenes, rulesVersion and feePolicyVersion. Verify rulesVersion against the signed expectedRulesVersion. Match CardSettled and ReforgeFinished when requestStatus is 3.",
     "finish": "protected values and current battle-stat total preserved; rerollsUsed++, unlock/revision++, saved Celery Gateway policy applied to escrowed fee atomically",
     "maxCompleted": 5,
     "maxCompletedNote": "Initial value only; the current shared limit is rules.maxReforges. Lowering it does not prevent an already submitted request from finishing.",
     "positiveOnly": "Snapshotted request boolean. True multiplies the rounded affix base fee; protection beyond the live free count is charged separately. Rerolled words are nonnegative, protected negative words are unchanged, and the result can still reduce total score.",
     "affixes": "kind:uint8,quality:uint8,bps:int16,absolute:bool; signed numeric bps must not be decoded as uint16. absolute distinguishes whole CELERY additions from multiplicative bps.",
-    "settlementMode": "queued-block requests set an earliest future block and settle via the queue; no refund.",
+    "settlementMode": "queued-block requests set an earliest future block; the keeper triggers the queue, which records the latest completed eligible block; no refund.",
     "unified": {
       "operation": "requestUnifiedReforge",
       "protection": "bits 0..2 affix slots; 3 ATK, 4 DEF, 5 SPD, 6 element; 1 protects",
-      "storedMask": "bit 7 marks a unified request; strip it for the protection mask",
+      "storedMask": "The request holds the seven protection bits. Bit 7 is invalid.",
       "restrictions": "No nonexistent affix bits; the current contract permits zero, one or all three protected ATK/DEF/SPD stats, but rejects exactly two; at least one item must reroll. One protected stat can be combined with an existing affix or element: ATK plus first affix is mask 9, ATK plus element is mask 72, whereas ATK plus DEF is the rejected mask 24. All protected items share the live free allowance.",
       "fee": "sum of current base quotes for each group that rerolls plus the protection surcharge; positive-only multiplier applies only to the affix base",
       "finish": "One request and count; ReforgeFinished plus GenesReforged when any battle field is unprotected",
@@ -84,21 +84,21 @@
   "fusion": {
     "scope": "Random-fusion deployments require eight distinct positions with the same quality; rounds and set labels may differ.",
     "burn": "Random fusion locks eight NFTs; the keeper triggers finish, which burns them and issues CEL. Queued requests cannot cancel or refund.",
-    "mint": "Fusion mints user output after its fee and separately mints the fee for distribution. The initial fee is 1% of output and is initially split equally between the wheel and Treasury; the request saves its policy.",
-    "quotes": "previewMergeDetails returns base, user output and score details. previewMergeRange provides net bounds; request minOut cannot exceed the minimum.",
+    "mint": "Fusion mints net output to the player and mints the fee directly to GameTreasury. GameTreasury applies the saved policy. The initial fee is 1% of output, split equally between the wheel and TreasuryVault.",
+    "quotes": "previewMergeDetails returns base, userOutput, scores, counts, bonuses, revisions, minimum and maximum. The estimated userOutput and both bounds are net of the fusion fee. The request minOut cannot exceed minimum.",
     "precision": "NFT base steps are1e16 raw CELERY (0.01); renderer shows2 decimals. ERC20 decimals stay18. Never round raw transaction amounts to display precision.",
-    "settlementMode": "queued-block requests set an earliest future block and normally settle via the keeper; no refund."
+    "settlementMode": "queued-block requests set an earliest future block; the keeper triggers the queue, which records the latest completed eligible block; no refund."
   },
   "market": {
     "listing": "not NFT custody; locked/burned/revised NFT invalidates old orders",
     "orderNonce": "independent persistent orderNonces changes on list/cancel/sale; does not reset with deleted Listing",
     "approvalRevocation": "Revoking an NFT approval does not cancel a listing; explicitly cancel it or wait for expiry. Historical market approvals remain active until separately revoked.",
-    "offer": "Market address plus offer ID identify the original asset and expectedRevision. Transfer, reforge, lock or burn invalidate acceptance; the price and reserved buyer fee remain refundable. Only this offer's own CEL escrow counts toward its buyer's balance. Unused reserved fee is refunded at settlement. Anyone may refund an offer from a retired market to its original buyer.",
+    "celMarket": "Gateway transfers the seller’s CEL to GameTreasury. GameTreasury releases the units to the buyer on each fill and returns unsold units to the seller on cancellation. A purchase fills whole units at a fixed price in BNB. Only the seller can recover unsold units at the original address. Treasury records deferred BNB payouts for collection through GameMarket.claimNative(to).",
     "batch": "single asset, atomic",
-    "fee": "Each party pays its own fee based on settlement-time CEL balance: initially 5% below 1,000 CEL, 2% at 1,000 and 1% at 10,000. Orders save the schedule and creator's fee cap; the taker supplies a fee cap at settlement. Each order also saves the relevant CEL or BNB Celery Gateway policy version; BNB saves recipient terms. BNB initially goes entirely to Treasury; CEL initially splits equally between wheel and Treasury."
+    "fee": "Each party pays its own fee based on settlement-time CEL balance: initially 3% below 1,000 CEL, 2% at 1,000 and 1% at 10,000. Orders save the schedule and creator's fee cap; the taker supplies a fee cap at settlement. CEL orders save their Gateway distribution version and initially split fees equally between wheel and Vault. BNB orders use version 0 and send all fees to TreasuryVault."
   },
   "governance": {
-    "handoff": "deployer bootstraps all bindings then may initiate two-step transfers; agent accepts only its pending roles",
+    "handoff": "The deployer completes setup before initiating a two-step ownership transfer on CoreUpgradeManager. The public player client excludes ownership administration.",
     "modules": [
       "coreUpgradeManager",
       "nft",
@@ -107,23 +107,23 @@
       "vault",
       "mint",
       "rules",
-      "oracle",
       "random",
       "gate"
     ],
     "config": "candidate until final model/implementation validation and freeze; ownership acceptance does not freeze or alter rules",
-    "coreUpgrades": "CoreUpgradeManager governs upgrades to each core proxy, including itself. The currently deployed BSC implementation requires a seven-day proposal; candidate replacements remove the wait only after they are upgraded. Both settlement lanes and NFT locks must be clear for ordinary upgrades; state remains at the proxy address, but compatibility and governance authority require review."
+    "addressDirectory": "On deployments with the Core directory, moduleAddress(bytes32) and moduleAddresses(bytes32[]) resolve deployment names such as mint or wheel, right-padded with zeros. The queue uses random. On shared deployments, invites and gate use tasks. Both controllerGuard and controllerManager use gameplayRegistry. Verify the network, configured Core and returned addresses before signing. Stop on a mismatch. Publishing an ext. address grants no approval or gameplay permissions.",
+    "coreUpgrades": "In the current contracts, CoreUpgradeManager can change implementations without a waiting period. Ordinary upgrades require drained settlement lanes and no active gameplay locks. External application locks are tracked separately. Verify the actual deployment and review upgrade authority before spending."
   },
   "receipt": {
     "success": "successful canonical receipt + confirmation threshold + expected tx + supported operation events/effects",
     "pending": "hash is not success; wait/read rather than duplicate",
     "reverted": "report reverted and verified=false; do not execute recovery blindly",
     "currentState": "inspect after confirmation; later transactions may change state without negating earlier verified events",
-    "mint": "Verify MintRequested/MintPayment, escrow, future target and queue job; settlement later emits Minted and MintClaimed and releases escrow.",
+    "mint": "Verify MintRequested/MintPayment, any nonzero fee escrow, future target and queue job. The draw animation only indicates waiting. Confirm settlement via Minted and MintClaimed for the request, then inspect the actual NFTs.",
     "generalQueue": "queueSettlement reports completed draws, reforges, fusions, quality upgrades and T upgrades with each job's own event and fee evidence; overall verification requires every requested job to complete and pass. Unknown consumers and partial batches are unverified. Game jobs also anchor saved randomness, NFT locks and resulting states; fusion checks issuance and fee distribution. Missing historical state or same-block NFT changes can leave a successful settlement unverified. Inspect each request before taking further action."
   },
   "wheel": {
-    "availability": "Production script defaults to predeploy and bind Wheel; it first opens at 10000 CEL (the target pool is independently 5000 CEL), stays open after reaching the threshold and accepts no bets during warm-up. Local deployment may omit it.",
+    "availability": "The production script predeploys and binds Wheel; local deployments may omit it. isOpen() checks pool >= activationThreshold (initially 10,000 CEL, adjustable); activated() only records whether it has ever opened. Below threshold new spins stop until the pool recovers, without a global pause or interruption to FIFO settlement. The separate targetPool starts at 5,000 CEL.",
     "statuses": {
       "0": "absent",
       "1": "requested, waiting for queue settlement",
@@ -133,7 +133,7 @@
       [
         "0",
         "1",
-        "spin escrows stake and enqueues the future-block request"
+        "spin escrows stake and enqueues a request with an earliest future block"
       ],
       [
         "1",
@@ -141,21 +141,21 @@
         "queue records entropy and triggers finishSpin for the original player"
       ]
     ],
-    "approval": "When needed, request unlimited CELERY approval to Celery Gateway, with wallet confirmation; it can be revoked.",
-    "settlement": "payout=min(stake*m*phi, gamma*pool), phi=min(1,pool/targetPool). Payout is CEL. The initial stake fee is 5% to Treasury and no burn.",
+    "approval": "When needed, request payment-sized CELERY approval to Celery Gateway, with wallet confirmation; existing sufficient approvals remain until spent or revoked.",
+    "settlement": "payout=min(stake*m*phi, gamma*pool), phi=min(1,pool/targetPool). Payout is CEL. Initially 2% of the stake goes to Treasury. No burn applies.",
     "feePolicy": "Single spins and batches must carry the wheel configuration and Celery Gateway source-5 policy versions the user confirmed; the contract rejects a change before inclusion and saves those versions at submission. Initial source-5 split of the fee is 0% burn / 0% wheel retention / 100% Treasury. The stake fee and split can be adjusted independently for new requests; actual burn uses the saved Gateway fee policy. A retained share stays in Wheel and does not create a Gateway reserve; other contributions are processed separately.",
     "pauses": "spin and spinBatch share the wheel contract pause; queue settlement does not.",
-    "ready": "The deployed Random implementation determines the eligible entropy block; FIFO settlement uses the pool at settlement.",
+    "ready": "New requests use the latest completed eligible block at settlement. FIFO settlement uses the pool at settlement.",
     "plan": "For queued-block verify the spin request, then inspect eventual settlement; no cancel/refund."
   },
   "mechanicsVersion": 4,
   "upgrade": {
     "inputs": "Three distinct owned unlocked same-quality/same-position NFTs. Highest quality4 cannot upgrade.",
     "request": "Locks all three original NFTs with unique keys and revisions; pin the quoted effective bonus rate and Rules version. Changed terms require a fresh review. Approve or reuse CELERY allowance to Celery Gateway. No input burns or task6 progress yet.",
-    "finish": "The keeper normally triggers finish after eligible entropy is available; it burns three inputs, mints one same-position NFT, settles the fee and records task 6.",
+    "finish": "The keeper triggers finish after the earliest eligible block; it burns three inputs, mints one same-position NFT, settles the fee and records task 6.",
     "refund": "Queued requests cannot refund.",
     "fees": "Initial feeByQuality0..3 is configurable by Treasury owner; initial fee hash is not the live fee table or a mechanics fingerprint. Each request saves its quote and Celery Gateway policy.",
-    "settlementMode": "queued-block requests set an earliest future block and normally settle via the keeper; no refund."
+    "settlementMode": "queued-block requests set an earliest future block; the keeper triggers the queue, which records the latest completed eligible block; no refund."
   },
   "arena": {
     "match": {
@@ -176,7 +176,7 @@
       "refundMatch: REQUESTED after acceptedAt + 24h + 1h grace (25h) -> REFUNDED",
       "settleMatch: READY with missing lock -> REFUNDED(reason1)"
     ],
-    "locks": "Mutually exclusive reforge/upgrade/fusion/battle; revision changes on reserve and release. Force release after14days; never release a replacement lock.",
+    "locks": "Mutually exclusive reforge/upgrade/fusion/battle; revision changes on reserve and release. The NFT administrator can immediately force-release an external lock; never release a replacement lock.",
     "activeMatch": "One per address across all seasons; every terminal outcome clears it",
     "cancel": "Challenger anytime OPEN; anyone on expiry/season-change/LADDER-off",
     "funds": "Fixed matchTier fee; internal credit only until claimCredit",
@@ -213,42 +213,42 @@
       8000,
       7000,
       6000,
+      5500,
       5000,
-      4000,
-      3000
+      4000
     ],
     "pity": false,
     "fee": "ceil0.01(main base CELERY * target T * 5%)",
     "feeSource": 3,
     "burnBps": 9000,
     "failure": "Keep the main card without losing T; consume both materials and full fee.",
-    "success": "Increase only main T by one. Keep tokenId, quality, position, base, affixes, genes, reroll usage and original early-rate boundary. Consume both materials and full fee.",
+    "success": "Increase only main T by one. Keep tokenId, quality, position, base, affixes, genes, reroll usage and original recycle deadline. Consume both materials and full fee.",
     "refund": "Queued requests cannot refund.",
     "task": "Both settled outcomes record task6.",
     "issuance": "No CELERY payout. Existing set multipliers unchanged.",
-    "requestGetter": "upgrade.getTierRequest(requestId)",
+    "requestGetter": "upgrade.requestStatus(requestId)",
     "request": "requestTierUpgrade locks main first and two materials. Pin all three revisions, success rate, Rules version and fee cap; changed terms require a fresh review. Approve or reuse CELERY allowance to Celery Gateway.",
     "randomness": "domain29: keccak256(abi.encode(seed,requestId,uint256(29))) %10000 < successBps",
     "finish": "finishTierUpgrade settles either ready result; verified=true means effects verified. Read tierUpgradeSettlement.outcome: upgraded or failed-main-kept.",
     "discovery": "Pass tierUpgradeRequestIds to inspect/plan/queue; automatic discovery uses TierUpgradeRequested events on the existing Upgrade address.",
-    "settlementMode": "queued-block requests set an earliest future block and normally settle via the keeper; no refund."
+    "settlementMode": "queued-block requests set an earliest future block; the keeper triggers the queue, which records the latest completed eligible block; no refund."
   },
   "randomness": {
     "modePrecedence": "Read drawMode and randomnessMode; queued-draw and queued-block use automatic settlement.",
     "permissions": "CeleryRandom owner controls allowedConsumers for gen/reserve. Revocation blocks new draws but not recording or settlement of existing requests.",
-    "limitations": "Block producers can influence hashes; in selected-block mode an authorized recorder can influence outcomes by choosing when to record. Settlement depends on the deployed contracts and keeper availability. There is no VRF or unbiasedness claim.",
+    "limitations": "Block producers and reorganizations can influence hashes. Wheel payouts use the live pool at settlement. There is no VRF or unbiasedness claim.",
     "reference": "security.md",
-    "queued-block": "All listed gameplay requests set an earliest future target and enter SettlementQueue. Legacy queues allow public triggers; the planned restricted upgrade allows only the configured keeper. Wheel jobs are FIFO and others unordered; no refund or reroll.",
+    "queued-block": "All listed gameplay requests set an earliest future block and enter SettlementQueue. Only the keeper triggers the queue, which records the latest completed eligible block. Wheel jobs are FIFO and other jobs are unordered; no refund.",
     "queued-draw": "DailyMint reserves a future target and enters the queue; no inventory, refund or reroll."
   },
   "queuedBlock": {
-    "admission": "Request locks payment/assets and sets targetBlock=requestBlock+1 before the target exists; ID and completion selector are registered in SettlementQueue. Depending on Random implementation the target is fixed or the earliest eligible block.",
-    "finish": "Legacy implementations allow public recording and queue triggers. The planned upgrade restricts recording to the configured keeper or queue, and queue triggers to the keeper. Only the queue can call finish; cards go to the original buyer.",
+    "admission": "Request locks payment/assets and fixes targetBlock=requestBlock+1 before the target exists; ID and completion selector are registered in SettlementQueue.",
+    "finish": "The keeper triggers the queue, which records the latest completed eligible block and calls the corresponding finish; all cards go to the original buyer.",
     "failure": "A failed wheel head blocks later wheel spins; failed general jobs do not block other requests. Saved hashes and earlier successful jobs survive. No refund or reroll.",
     "lanes": "Lane 0 contains unordered draw, reforge, upgrade and random fusion jobs. Lane 1 contains wheel spins and enforces FIFO. There is no global order between lanes.",
-    "selfTrigger": "Check deployed queue permissions; legacy implementations permit public triggers, while the planned upgrade restricts them to the configured keeper. Verify the exact Completed event; a successful batch may contain failed or pending jobs.",
-    "recovery": "For legacy fixed-target requests, authenticated historical-header proofs can recover a missed original target subject to data, gas and deployed permissions. Selected-block implementations record a later eligible block for unrecorded requests; already recorded seeds remain fixed.",
-    "limits": "Block producers can influence the hash; an authorized recorder can influence selected-block outcomes through timing. Queue execution depends on an authorized caller and gas; a blocked wheel head can stall later spins."
+    "selfTrigger": "Only the configured keeper can call triggerBatch. Players can inspect pending requests and wait for settlement.",
+    "recovery": "Requests remain eligible after 256 blocks. Retries reuse the saved selection for each request.",
+    "limits": "Block producers can influence the hash. Settlement requires a funded, active keeper. A blocked wheel head stalls later wheel spins."
   },
   "queuedDraw": {
     "condition": "deployment.drawMode == queued-draw",
@@ -256,30 +256,30 @@
     "settlement": "The queue alone calls finishMint, minting all requested cards for the original buyer and settling the entire fee.",
     "statuses": {
       "1": "requested",
-      "2": "target hash recorded, awaiting settlement (view)",
+      "2": "entropy recorded, awaiting settlement (view)",
       "3": "settled"
     },
-    "refund": "DailyMint has no refund or manual claim entry points; legacy historical recovery preserves the original hash, while selected-block mode uses an eligible later block for an unrecorded request.",
-    "clock": "Each direct-draw NFT has recycleUntil=mint time+its saved window (initially 1h); the later recycle rate applies after it, and immediately to cards without a draw window.",
-    "risk": "Validator influence, selected-block recorder timing and keeper availability remain relevant; historical RPC availability affects legacy recovery."
+    "refund": "DailyMint has no refund or manual claim entry points. New requests use the latest completed eligible block at settlement.",
+    "clock": "A direct draw keeps its mint time plus the saved window as recycleUntil. The middle rate covers the final middleSeconds before expiry. No remaining window means the late rate. Initial rates are 70% before minute 10, 50% from minute 10 and 30% from minute 60.",
+    "risk": "Validator influence and keeper or historical RPC availability remain relevant."
   },
-  "parameterSnapshot": "Pending draws, reforges, upgrades, random fusions and wheel spins retain request-time parameters. BNB draw escrow and market orders retain the applicable native fee version and recipient terms; CEL orders retain their CEL version. Daily counters and the wheel pool remain live; an upgradeable implementation remains a governance trust boundary.",
+  "parameterSnapshot": "Pending draws, reforges, upgrades, random fusions and wheel spins retain request-time parameters. CEL orders retain their Gateway version. BNB fees go entirely to TreasuryVault. Daily counters and the wheel pool remain live; an upgradeable implementation remains a governance trust boundary.",
   "nativeClaims": {
-    "credit": "Failed BNB refunds or market payouts are booked in Treasury claimableNative for the original recipient. Separately, configured BNB fee recipients accrue Gateway nativeClaimable; the two claimNative methods belong to different contracts. Invitation draw credits are claimed separately and are not fusion shares.",
-    "claim": "Only the credited account can claim its whole balance: prepare claimNative for Treasury or claimGatewayNative for Celery Gateway.",
-    "verify": "Confirm NativeClaimed from the intended Treasury or Gateway address and the corresponding cleared claimable balance."
+    "credit": "GameTreasury records deferred BNB seller proceeds under claimableNative.",
+    "claim": "The original seller uses claimNative through the active GameMarket to collect the entire balance.",
+    "verify": "Verify the Treasury NativeClaimed event and cleared claimable balance."
   },
   "invitations": {
     "registration": "Register an existing parent or zero root. The relationship is permanent and one level deep.",
-    "qualification": "After binding, the invitee completes a draw and is counted once. A failed callback can be retried with syncInvitee.",
-    "rewards": "Initially one eligible invitee earns one draw credit; group size and credits are configurable. Each group keeps the terms saved at its first qualifying invitee's binding, including on retry. With no active group the displayed target is the latest setting; older bindings can start a group under older terms.",
-    "claim": "Unclaimed credits accumulate across days; claim all at once. The credited balance expires at UTC midnight and draws still require BNB.",
-    "upgrade": "The Mint owner proposes a GameInvites implementation and upgrades after both settlement queues and NFT locks drain. The current BSC implementation requires seven days; a proposed replacement removes that wait after upgrade. Its state contains permanent relationships, qualification deduplication and pending rewards."
+    "qualification": "Each invitee counts once when a draw with at least one paid card settles after binding. Mixed draws qualify. Keeper fees and gas alone do not qualify. Check mint.lastPaidDraw(invitee) > invites.drawsAtBinding(invitee). A failed callback can be retried with syncInvitee.",
+    "rewards": "By default, each qualifying invitee earns the inviter one free Standard draw. Group size and rewards are configurable. Each group keeps the terms saved at its first qualifying invitee's binding, including on retry. With no active group the displayed target is the latest setting; older bindings can start a group under older terms.",
+    "claim": "Claim all pending rewards with claimInviteCredits. Both pending and claimed rewards last indefinitely. Each reward provides one free Standard draw. At most one card per request is free. Keeper fees and gas still apply.",
+    "upgrade": "The invitation proxy stores permanent relationships, qualification history and pending rewards. On this version its bound core manager authorizes upgrades without a waiting period. Verify the deployment before relying on older upgrade rules."
   },
   "taskProgressFailure": "A TaskProgressFailed event identifies the player and task when a notification fails. The gameplay action remains complete; missed daily task progress is not retried or compensated.",
   "celeryTokenMarket": {
     "listing": "A separate exact CELERY approval precedes listing; seller escrow is in whole 1000-CELERY units.",
     "fill": "Each partial fill pays BNB plus saved buyer fee, deducts the saved seller fee, and sends both fees to the current vault; each fee rounds up per fill.",
-    "exit": "Cancel unsold units or claim deferred BNB on the original current or retired market. Market replacement preserves predecessor links."
+    "exit": "Cancel unsold units at the original market. Claim deferred BNB through GameMarket.claimNative(to)."
   }
 }

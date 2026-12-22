@@ -9,7 +9,7 @@
     "settings": "https://github.com/binance/binance-skills-hub/blob/main/skills/binance-web3/binance-agentic-wallet/references/wallet-setting.md"
   },
   "productionChainId": "56",
-  "executor": "Agent using installed official @binance/agentic-wallet baw CLI",
+  "executor": "Agent using installed official @binance/agentic-wallet baw CLI; wallet owner personally completes authentication in a private terminal",
   "helperRunsBaw": false,
   "installation": "Follow the current official Binance skill/preflight version requirements; this package does not install CLI or change global skills",
   "preflight": [
@@ -21,7 +21,7 @@
         "--json"
       ],
       "require": "success=true and data.status=CONNECTED",
-      "onDisconnected": "Run official auth flow; do not assume App success implies CLI connected"
+      "onDisconnected": "The wallet owner completes the official auth flow privately; do not assume App success implies CLI connected"
     },
     {
       "argv": [
@@ -72,7 +72,8 @@
       "signin",
       "--json"
     ],
-    "show": "Display actual pairingCode verbatim and returned urlForWeb without reconstructing it; user confirms in App",
+    "show": "The wallet owner checks that urlForWeb is a Binance-owned destination, opens it unchanged and confirms in the Binance App. The CLI returns no pairing code.",
+    "onAlreadyConnected": "If signin returns ALREADY_CONNECTED, skip pairing and have the user recheck baw wallet status --json.",
     "verifyArgvTemplate": [
       "baw",
       "auth",
@@ -81,8 +82,15 @@
       "${signin.data.qrCodeId}",
       "--json"
     ],
-    "wait": "Keep verify running until completion or its timeout; then wallet status must be CONNECTED",
-    "expiration": "Restart signin for a fresh QR after expiration; do not reuse a rejected code"
+    "wait": "The user keeps this verify running in the foreground until it returns PAIRING_REQUIRED or a terminal result. PAIRING_REQUIRED means App confirmation succeeded but sign-in is not complete.",
+    "pairing": {
+      "codeSource": "Only after PAIRING_REQUIRED, the wallet owner enters the App code in their private terminal; see quickstart.md. Celery and its agent must never request, receive, forward or record the code, including in chat or a project service.",
+      "privateTerminal": "The user completes both official baw steps on the same trusted machine, OS account and wallet session in a terminal whose input is not recorded by the agent. The CLI receives the code as an argument visible briefly to other local processes.",
+      "onUnavailable": "If the wallet owner cannot privately access that session, stop pairing until they can; do not ask for the code as a fallback.",
+      "success": "Require success=true and data.status=SUCCESS, then have the user run baw wallet status --json and confirm data.status=CONNECTED.",
+      "incorrectCode": "On PAIRING_CODE_INVALID, the user re-enters the App code in the private terminal while attempts remain. Follow the official reference if the pairing locks, without sharing the code."
+    },
+    "expiration": "For an expired or terminal sign-in, consult the official authentication reference for status and error handling; the owner starts a fresh signin when appropriate. Do not reuse an expired qrCodeId or share a pairing code with the agent, even if another guide suggests it."
   },
   "preview": {
     "argvTemplate": [
@@ -108,7 +116,7 @@
       "authorityChanges",
       "expiresAt"
     ],
-    "guard": "Successful preview only; present parsed operation and risks and obtain required explicit user confirmation; helper does not provide this approval",
+    "guard": "Reprepare an unsubmitted action near preview; compare chain, signer, target, calldata, value and decoded method, recipients and authority changes with the user's authorized intent. Stop on mismatch or unknown fields. Successful preview and required explicit user confirmation only; changed transactions need a new preview. The helper does not automatically re-simulate at wallet signing or provide approval.",
     "gas": "Normally omit gas options. If a preview times out, show the fresh step.gas.suggestedGasLimitUnits and estimated maximum fee; only append a specific gasLimit if the user explicitly chooses it. Use 21000..15000000 gas and never invent gas price options. The limit is gas units, separate from gas price and keeper prepayment. A custom limit does not bypass a risk block. See quickstart.md#preview-timeout-and-gas-limit.",
     "value": "Copy transaction.value in raw wei; payable BNB draws must not be replaced with zero."
   },
@@ -158,7 +166,7 @@
   ],
   "celeryAdmission": "Core gameplay accepts ordinary wallets. Task39 alone checks schema4 deployment.gate.isEligible(from); experimental arena retains its own gate.",
   "status": "Official flow reference only; this helper does not run/authenticate Binance or certify the production deployment or its block-based randomness",
-  "governance": "acceptOwnership prepares only for the recorded pendingOwner of coreUpgradeManager/nft/celery/treasury/vault/mint/rules/oracle/random/gate. Account-level Agent ID status does not add a new governance/exit gate.",
+  "governance": "The public player client does not prepare acceptance of contract ownership, round configuration or protocol-vault withdrawals. Account-level Agent ID status does not add a governance/exit gate; on-chain owner permissions remain in effect.",
   "checkedAt": "2026-11-24",
   "quickstart": "/agent/celery/references/quickstart.md",
   "interaction": "Agents call RPC and the Celery CLI/MCP, then invoke the official wallet separately for authorized execution; do not automate the game UI."
