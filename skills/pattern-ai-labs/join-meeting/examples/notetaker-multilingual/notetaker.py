@@ -223,7 +223,7 @@ def save_summary(
     now = datetime.now()
     filename = output_file or f"meeting-multilingual-{now.strftime('%Y-%m-%d-%H%M')}.md"
 
-    with open(filename, "w") as f:
+    with open(filename, "w", encoding="utf-8") as f:
         f.write(f"# Multilingual Meeting Notes — {now.strftime('%Y-%m-%d %H:%M')}\n\n")
         f.write(f"**Call ID:** {call_id}  \n")
         f.write(f"**Duration:** {duration_sec / 60:.0f} minutes  \n")
@@ -244,6 +244,10 @@ async def listen(call: dict, save_audio: bool, enable_english_stt: bool, output_
     ws_url = call["ws_url"]
     if ws_url.startswith("https://"):
         ws_url = ws_url.replace("https://", "wss://")
+    elif ws_url.startswith("http://"):
+        ws_url = ws_url.replace("http://", "ws://")
+    sep = "&" if "?" in ws_url else "?"
+    authed_ws_url = ws_url if "api_key=" in ws_url else f"{ws_url}{sep}api_key={API_KEY}"
 
     audio_buffer = bytearray()
     participants = set()
@@ -254,7 +258,7 @@ async def listen(call: dict, save_audio: bool, enable_english_stt: bool, output_
     print(f"Connecting to WebSocket: {ws_url}")
 
     try:
-        async with websockets.connect(ws_url) as ws:
+        async with websockets.connect(authed_ws_url) as ws:
             print("Connected. Collecting audio...\n")
 
             async for msg in ws:
@@ -265,12 +269,15 @@ async def listen(call: dict, save_audio: bool, enable_english_stt: bool, output_
                     print("Bot is in the meeting. Recording audio...\n")
 
                 elif event_type == "participant.joined":
-                    name = event.get("name", "Unknown")
+                    p = event.get("participant")
+                    name = (p.get("name") if isinstance(p, dict) else None) or event.get("name") or "Unknown"
                     participants.add(name)
                     print(f"  + {name} joined")
 
                 elif event_type == "participant.left":
-                    print(f"  - {event.get('name', 'Unknown')} left")
+                    p = event.get("participant")
+                    name = (p.get("name") if isinstance(p, dict) else None) or event.get("name") or "Unknown"
+                    print(f"  - {name} left")
 
                 elif event_type == "audio.chunk":
                     # Raw PCM audio data (base64-encoded, 16kHz 16-bit mono)
@@ -286,7 +293,8 @@ async def listen(call: dict, save_audio: bool, enable_english_stt: bool, output_
 
                 elif event_type == "transcript.final" and enable_english_stt:
                     # Collect English STT transcripts for speaker diarization hints
-                    speaker = event.get("speaker", "Unknown")
+                    raw_speaker = event.get("speaker")
+                    speaker = raw_speaker.get("name", "Unknown") if isinstance(raw_speaker, dict) else str(raw_speaker or "Unknown")
                     text = event.get("text", "")
                     timestamp = event.get("timestamp", "")
                     participants.add(speaker)

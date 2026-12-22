@@ -7,7 +7,8 @@ How to handle interruptions in AgentCall so the bot stops talking when someone s
 - Without it, the bot talks over people — terrible UX in meetings
 - Different modes have different interruption mechanisms
 - **Collaborative mode**: GetSun (collaborative voice intelligence) handles it automatically via `text.partial`
-- **Direct mode**: the agent must handle it (or use VAD on the webpage)
+- **Realtime mode**: the bot's own voice stops by itself
+- **Direct mode**: in webpage modes the page handles it (Approach 0); in audio mode the agent must
 
 ---
 
@@ -38,16 +39,24 @@ event during bot speech is a real interruption signal — not echo.
 
 ### Approach 0: Automatic (webpage modes 2-4) — RECOMMENDED
 
-In webpage modes, `agentcall-audio.js` handles interruption automatically:
-- When `transcript.partial` arrives while audio is playing → audio is cleared immediately
-- The `tts.interrupted` event is sent back through WebSocket with sentence tracking info
-- The bridge script forwards it to the agent as:
-  `{"event": "tts.interrupted", "reason": "user_speaking", "sentence_index": 1, "elapsed_ms": 800}`
-- The agent knows which sentence was interrupted and can decide how to respond
+In webpage modes, `agentcall-audio.js` handles interruption automatically. It ignores short
+sounds like "uh-huh":
+- The first `transcript.partial` while audio is playing **pauses** the audio and starts a 2-second window
+- 2 or more words within the window: it is an interruption. The audio is cleared and the page reports it
+- Fewer words: a false alarm. The bot continues where it paused, and nothing is reported
 
-**No code needed** — this works out of the box with all built-in templates (orb, avatar,
-dashboard, blank, voice-agent). If you build a custom webpage, include `agentcall-audio.js`
-and wire the `onInterrupted` callback to send `tts.interrupted` back through the WebSocket.
+The bridge script forwards the report to the agent:
+`{"event": "tts.interrupted", "reason": "user_speaking", "played": ["Q3 revenue was 2.4 million."], "not_played": ["Enterprise was the main driver."]}`
+- `played`: sentences the participants heard in full
+- `not_played`: the sentence that was cut, and those that never started
+
+This is for direct mode only. In collaborative and realtime mode the voice handles interruptions
+itself, and the page does not report them.
+
+**No code needed** — this works out of the box with all built-in templates (`pattern`, `ring`,
+`orb`, `avatar`, `dashboard`, `blank`, `voice-agent`). If you build a custom webpage, include
+`agentcall-audio.js` and wire the `onInterrupted` callback to send `tts.interrupted` back through
+the WebSocket.
 
 ### Approach 1: Simple — Check transcript.partial Before Speaking (audio mode)
 
@@ -76,12 +85,14 @@ When interrupted (via VAD or `tts.audio_clear`), the page can report:
 ```json
 {
   "type": "tts.interrupted",
-  "sentence_index": 1,
-  "elapsed_ms": 800
+  "reason": "user_speaking",
+  "played": ["Q3 revenue was 2.4 million."],
+  "not_played": ["Enterprise was the main driver.", "The rest came from self-service."]
 }
 ```
 
-The agent knows: sentence 0 completed, sentence 1 was cut at 800ms, sentences 2+ never played.
+Only these three fields reach the agent. `AgentCallAudio` fills the lists for you and passes them to
+`onInterrupted`; a page with its own player has to keep track of the sentences itself.
 
 ### Approach 3: VAD on Webpage (Best Accuracy)
 
@@ -167,15 +178,9 @@ source.connect(processor);
 processor.connect(audioCtx.destination);
 
 function onSpeechDetected() {
-  // Someone is talking in the meeting — stop bot audio
-  audioPlayer.clear();
-  
-  // Optionally notify agent
-  ws.send(JSON.stringify({
-    type: 'tts.interrupted',
-    sentence_index: audioPlayer.currentSentenceIndex || 0,
-    reason: 'vad_speech_detected'
-  }));
+  // Someone is talking in the meeting — stop the bot's audio. This also calls
+  // onInterrupted (Step 3) with the sentences that were played and not played.
+  audioPlayer._handleInterruption('vad_speech_detected');
 }
 ```
 
@@ -187,7 +192,9 @@ const audioPlayer = new AgentCallAudio({
     // Only run VAD when bot is playing audio (save CPU)
     if (playing) startVAD();
     else stopVAD();
-  }
+  },
+  // Tell the agent what the participants heard: { reason, played, not_played }
+  onInterrupted: (info) => ws.send(JSON.stringify({ type: 'tts.interrupted', ...info }))
 });
 ```
 
@@ -202,22 +209,20 @@ const audioPlayer = new AgentCallAudio({
 ## Resume vs New Response (Agent Decision)
 
 When the agent is notified of an interruption, it has full context:
-- Which sentence was playing (`sentence_index`)
-- How far into that sentence (`elapsed_ms`)
+- Which sentences the participants heard (`played`)
+- Which ones were cut or never started (`not_played`)
 - What the interruptor said (`transcript.final` arrives shortly after)
 
 ### Pattern 1: Resume From Where Stopped
 
 ```python
 async def handle_interruption(interrupted_event, transcript_event):
-    interrupted_idx = interrupted_event["sentence_index"]
     interruptor_text = transcript_event["text"]
     
     # Check if it's a brief interruption ("uh huh", "right", "ok")
     if is_backchannel(interruptor_text):
         # Brief acknowledgment — resume from interrupted sentence
-        remaining = original_sentences[interrupted_idx:]
-        for sentence in remaining:
+        for sentence in interrupted_event["not_played"]:
             await client.send_command({
                 "type": "tts.speak", "text": sentence
             })
@@ -244,7 +249,7 @@ async def handle_interruption(interrupted_event, transcript_event):
     
     if is_follow_up(text, current_topic):
         # Related to what bot was saying — answer the follow-up
-        context = f"I was saying: {get_completed_text(interrupted_idx)}. They asked: {text}"
+        context = f"I was saying: {' '.join(interrupted_event['played'])} They asked: {text}"
         response = await generate_response(context)
     elif is_correction(text):
         # "No, I meant Q2 not Q3" — correct and re-answer
@@ -254,8 +259,7 @@ async def handle_interruption(interrupted_event, transcript_event):
         response = await generate_response(text)
     else:
         # Brief interruption — resume
-        remaining = original_sentences[interrupted_idx:]
-        for s in remaining:
+        for s in interrupted_event["not_played"]:
             await client.send_command({"type": "tts.speak", "text": s})
         return
     

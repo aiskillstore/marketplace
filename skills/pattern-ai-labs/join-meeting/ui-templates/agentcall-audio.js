@@ -102,8 +102,18 @@ class AgentCallAudio {
     // Chunk gate. Set true after _handleInterruption clears the queue;
     // makes playChunk drop incoming chunks until the next tts.started
     // event opens the gate. Prevents in-flight backend chunks from
-    // resuming bot audio after a confirmed interrupt.
+    // resuming bot audio after a confirmed interrupt. Direct mode only in
+    // practice: the page gets no transcript.partial in the other modes.
     this.interrupted = false;
+  }
+
+  _ensureResumed() {
+    if (this.ctx && this.ctx.state === 'suspended') {
+      try {
+        const p = this.ctx.resume();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch { /* ignore */ }
+    }
   }
 
   /**
@@ -112,6 +122,7 @@ class AgentCallAudio {
    * transcript.partial.
    */
   handleEvent(msg) {
+    if (!msg || typeof msg !== 'object') return;
     const eventType = msg.event || msg.type;
 
     if (eventType === 'tts.webpage_audio' && msg.data) {
@@ -153,12 +164,16 @@ class AgentCallAudio {
    */
   _onPartialDuringPlayback(text) {
     const n = (text || '').trim().split(/\s+/).filter(Boolean).length;
+    if (n === 0) return;
 
     if (!this.partialPending) {
       this.partialPending = true;
       this.wordCount = n;
       if (this.ctx) {
-        this.ctx.suspend();
+        try {
+          const p = this.ctx.suspend();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch { /* ignore */ }
       }
       this.partialWindowTimer = setTimeout(
         () => this._resumeAfterTimeout(),
@@ -184,9 +199,7 @@ class AgentCallAudio {
       // (clear() in _handleInterruption stops all queued sources, even
       // on a suspended context). The chunk gate set by _handleInterruption
       // keeps in-flight chunks from refilling the queue.
-      if (this.ctx) {
-        this.ctx.resume();
-      }
+      this._ensureResumed();
     }
   }
 
@@ -196,9 +209,7 @@ class AgentCallAudio {
     this.partialWindowTimer = null;
     this.partialPending = false;
     this.wordCount = 0;
-    if (this.ctx) {
-      this.ctx.resume();
-    }
+    this._ensureResumed();
     if (this.onSuspensionEnd) {
       this.onSuspensionEnd();
     }
@@ -220,7 +231,7 @@ class AgentCallAudio {
    * (one sentence per tts.speak) bypasses this path entirely.
    */
   _splitSentences(text) {
-    return (text || '').split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(s => s.length > 0);
+    return (text || '').split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(s => s.length > 0);
   }
 
   /**
@@ -272,21 +283,38 @@ class AgentCallAudio {
     }
 
     if (!this.ctx) {
-      this.ctx = new (window.AudioContext || window.webkitAudioContext)({
+      const AudioCtx = (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext))
+        || (typeof globalThis !== 'undefined' && (globalThis.AudioContext || globalThis.webkitAudioContext));
+      this.ctx = new AudioCtx({
         sampleRate: this.sampleRate
       });
     }
+    if (!this.partialPending) {
+      this._ensureResumed();
+    }
 
     // Decode base64 → PCM bytes → Float32 samples.
-    const bytes = Uint8Array.from(atob(base64Data), c => c.charCodeAt(0));
-    const samples = new Float32Array(bytes.length / 2);
+    let rawStr;
+    try {
+      rawStr = atob(base64Data);
+    } catch {
+      return;
+    }
+    const bytes = new Uint8Array(rawStr.length);
+    for (let i = 0; i < rawStr.length; i++) {
+      bytes[i] = rawStr.charCodeAt(i);
+    }
+    const sampleCount = Math.floor(bytes.length / 2);
+    if (sampleCount === 0) return;
+
+    const samples = new Float32Array(sampleCount);
     const view = new DataView(bytes.buffer);
-    for (let i = 0; i < samples.length; i++) {
+    for (let i = 0; i < sampleCount; i++) {
       samples[i] = view.getInt16(i * 2, true) / 32768.0;
     }
 
     // Create AudioBuffer.
-    const buffer = this.ctx.createBuffer(1, samples.length, this.sampleRate);
+    const buffer = this.ctx.createBuffer(1, sampleCount, this.sampleRate);
     buffer.getChannelData(0).set(samples);
 
     // Create source node.
@@ -305,7 +333,10 @@ class AgentCallAudio {
     // _pushSentenceEntries above. Capture this.nextTime as the schedule start
     // BEFORE the `+= buffer.duration` below advances it.
     if (metadata.sentenceIndex !== undefined) {
-      this._pushSentenceEntries(metadata, this.nextTime);
+      const effectiveMeta = (!metadata.durationMs || metadata.durationMs <= 0)
+        ? { ...metadata, durationMs: buffer.duration * 1000 }
+        : metadata;
+      this._pushSentenceEntries(effectiveMeta, this.nextTime);
       this.currentSentence = metadata.sentenceIndex;
     }
 
@@ -316,14 +347,17 @@ class AgentCallAudio {
     this.queue.push(source);
     source.onended = () => {
       const idx = this.queue.indexOf(source);
-      if (idx !== -1) this.queue.splice(idx, 1);
+      if (idx === -1) return;
+      this.queue.splice(idx, 1);
+      try { source.disconnect(); } catch { /* ignore */ }
       if (this.queue.length === 0) {
         this.playing = false;
         this.sentences = [];
         this.currentSentence = -1;
-        // Bot finished naturally — reset partial debounce so next
-        // utterance starts fresh.
+        // Bot finished naturally — reset partial debounce and ensure context
+        // isn't left suspended if the last chunk ended during a suspend window.
         this._resetPartialState();
+        this._ensureResumed();
         if (this.onStateChange) this.onStateChange(false);
       }
     };
@@ -393,7 +427,11 @@ class AgentCallAudio {
    */
   clear(opts = {}) {
     for (const source of this.queue) {
+      // Detach onended BEFORE stop() so async ended events cannot fire
+      // stale onStateChange(false) callbacks after suppressStateChange.
+      source.onended = null;
       try { source.stop(); } catch (e) { /* already stopped */ }
+      try { source.disconnect(); } catch (e) { /* ignore */ }
     }
     this.queue = [];
     this.nextTime = 0;
@@ -401,6 +439,9 @@ class AgentCallAudio {
     this.sentences = [];
     this.currentSentence = -1;
     this._resetPartialState();
+    // Ensure a suspended context (e.g. clear arriving mid-debounce window)
+    // is resumed so future audio chunks play normally.
+    this._ensureResumed();
     if (this.onStateChange && !opts.suppressStateChange) {
       this.onStateChange(false);
     }

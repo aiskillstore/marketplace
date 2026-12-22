@@ -27,7 +27,7 @@ CACHE_VERSION = 1
 FETCH_TIMEOUT = 5  # seconds
 
 UPDATE_COMMANDS = {
-    "marketplace": "/plugin marketplace update pattern-ai-labs-agentcall && /plugin update join-meeting",
+    "marketplace": "/plugin marketplace update agentcall && /plugin update join-meeting",
     "git": "git pull",
     "zip": f"Download the latest release from {REPO_URL}",
 }
@@ -76,7 +76,8 @@ def compare_versions(current: str, latest: str) -> bool:
 def load_cache() -> dict:
     try:
         with open(cache_path(), "r") as f:
-            return json.load(f)
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
     except Exception:
         return {}
 
@@ -126,6 +127,9 @@ def build_result(current: str, latest: str) -> dict:
 def main() -> int:
     current = read_current_version()
     cache = load_cache()
+    result = cache.get("cached_result")
+    if not isinstance(result, dict) or result.get("current_version") != current:
+        cache = {}  # broken, or from before an update of the skill
 
     # Serve cached result if fresh.
     if cache_is_fresh(cache):

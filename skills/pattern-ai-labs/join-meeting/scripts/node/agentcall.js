@@ -34,6 +34,8 @@ export class AgentCallClient {
         'Authorization': `Bearer ${this.apiKey}`,
         'Content-Type': 'application/json',
       },
+      // Longer than AgentCall's own 30 s limit, so we never give up on an answer that still comes.
+      signal: AbortSignal.timeout(60000),
     };
     if (body) opts.body = JSON.stringify(body);
     const resp = await fetch(url, opts);
@@ -41,7 +43,8 @@ export class AgentCallClient {
       const text = await resp.text();
       throw new Error(`API error ${resp.status}: ${text}`);
     }
-    return resp.json();
+    // A transcript in "text" format is plain text; everything else is JSON.
+    return (resp.headers.get('content-type') || '').startsWith('text/plain') ? resp.text() : resp.json();
   }
 
   // --- Call Management ---
@@ -62,6 +65,7 @@ export class AgentCallClient {
     return this._fetch('GET', '/v1/calls');
   }
 
+  // format 'json' returns an object, 'text' a readable string.
   async getTranscript(callId, format = 'json') {
     return this._fetch('GET', `/v1/calls/${callId}/transcript?format=${format}`);
   }

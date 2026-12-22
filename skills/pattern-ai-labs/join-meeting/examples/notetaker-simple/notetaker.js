@@ -113,6 +113,9 @@ async function listen(call) {
   const callId = call.call_id;
   let wsUrl = call.ws_url;
   if (wsUrl.startsWith("https://")) wsUrl = wsUrl.replace("https://", "wss://");
+  if (wsUrl.startsWith("http://")) wsUrl = wsUrl.replace("http://", "ws://");
+  const sep = wsUrl.includes("?") ? "&" : "?";
+  const authedWsUrl = wsUrl.includes("api_key=") ? wsUrl : `${wsUrl}${sep}api_key=${encodeURIComponent(API_KEY)}`;
 
   const transcriptLines = [];
   const participants = new Set();
@@ -121,7 +124,7 @@ async function listen(call) {
   console.log(`Connecting to WebSocket: ${wsUrl}`);
 
   return new Promise((resolve) => {
-    const ws = new WebSocket(wsUrl);
+    const ws = new WebSocket(authedWsUrl);
 
     ws.on("open", () => {
       console.log("Connected. Waiting for events...\n");
@@ -134,14 +137,16 @@ async function listen(call) {
       if (eventType === "call.bot_ready") {
         console.log("Bot is in the meeting. Listening for transcripts...\n");
       } else if (eventType === "participant.joined") {
-        const name = event.name || "Unknown";
+        const name = (event.participant && event.participant.name) || event.name || "Unknown";
         participants.add(name);
         console.log(`  + ${name} joined`);
       } else if (eventType === "participant.left") {
-        const name = event.name || "Unknown";
+        const name = (event.participant && event.participant.name) || event.name || "Unknown";
         console.log(`  - ${name} left`);
       } else if (eventType === "transcript.final") {
-        const speaker = event.speaker || "Unknown";
+        const speaker = typeof event.speaker === "object" && event.speaker !== null
+          ? event.speaker.name || "Unknown"
+          : String(event.speaker || "Unknown");
         const text = event.text || "";
         const timestamp = event.timestamp || "";
         participants.add(speaker);
@@ -208,7 +213,7 @@ async function main() {
 // Cleanup: always end the call to stop billing
 async function cleanup(callId) {
   try {
-    await fetch(`${API_BASE}/calls/${callId}`, { method: "DELETE", headers: HEADERS });
+    await fetch(`${API_BASE}/v1/calls/${callId}`, { method: "DELETE", headers: HEADERS });
     console.log("Call ended (cleanup)");
   } catch (e) {
     console.error("Cleanup failed:", e.message);

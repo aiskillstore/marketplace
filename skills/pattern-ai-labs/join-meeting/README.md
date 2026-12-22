@@ -15,6 +15,7 @@ Your AI agent joins a meeting as a participant and can:
 - **Present** — screenshare URLs, dashboards, slides dynamically during the call
 - **Chat** — send and receive meeting chat messages
 - **Collaborate** — use GetSun voice intelligence for natural multi-party conversations
+- **Realtime** — the bot's own voice answers by itself within about a second, in many languages, and hands you anything it can't do (look-ups in your systems, chat posts, research, tasks)
 
 The agent keeps its full session context — it can search code, edit files, run commands, and commit changes while talking in the meeting. The meeting is just another I/O channel.
 
@@ -35,7 +36,10 @@ This is a **skill, not a standalone app** — it runs on top of a coding agent. 
    - Junie
 2. **Python 3.10+** or **Node.js 18+**
 3. **Dependencies**: `pip install aiohttp websockets` (Python) or `npm install ws` (Node.js)
-4. **AgentCall API key** — free at https://app.agentcall.dev/api-keys
+4. **An AgentCall account** — free, and the agent can create it for you. On first
+   run with no key, the skill registers you via a one-time email code (or paste an
+   existing key from https://app.agentcall.dev/api-keys). New accounts include free
+   trial credits.
 
 ### Install
 
@@ -107,8 +111,9 @@ Tell your agent: *"Join this meeting: https://meet.google.com/abc-def-ghi"*
 
 | Strategy | How it works | Best for |
 |----------|-------------|----------|
-| `direct` | Agent controls TTS directly | 1-on-1 conversations, customer support |
+| `direct` | Agent controls TTS directly | Listen-only / note-taking calls, scripted 1-on-1 conversations |
 | `collaborative` | GetSun voice intelligence handles timing | Group meetings, natural conversation flow |
+| `realtime` (default) | The bot's own voice listens and answers by itself; it asks the agent (`agent.request`) for facts, tools and tasks | Meetings with people — fastest, most natural replies, multilingual; up to 10,000 characters of context (facts, tone, what to hand to the agent). Keep the default voice for the best performance |
 
 ## Features
 
@@ -118,10 +123,34 @@ Tell your agent: *"Join this meeting: https://meet.google.com/abc-def-ghi"*
 - **Sentence tracking** — knows which sentence was interrupted and when
 - **WebSocket reconnection** — auto-reconnects on network blips with call status check
 - **Crash recovery** — reconnects to active calls after agent restart
+- **Zoom connect** — connect your Zoom account once (`zoom.*` or the dashboard) and the bot joins Zoom meetings on your behalf, the way Zoom approves for bots; you need to be in the meeting (`--zoom-join`, `--zoom-connections`)
+- **Fast join (reservations)** — Pro / Enterprise can reserve up to 4 bots for a 15-minute window ; a reserved bot skips the machine start (`reserve.*`, `--reservation-id`)
 - **7 built-in templates** — pattern, orb, ring, avatar, dashboard, blank, voice-agent
 - **Screenshots** — capture what's on screen at any time
 - **Chat I/O** — send URLs, code, text that's hard to speak
 - **API key persistence** — saved to `~/.agentcall/config.json`, asked once
+
+## Readable Transcript
+
+With `--output meeting-events.jsonl`, a bridge writes everything that happens in the call to a file, including
+what the bot said and posted. To get only the conversation, during the call or afterwards:
+
+```bash
+python scripts/python/transcript.py meeting-events.jsonl --output meeting.txt --bot-name Juno
+node scripts/node/transcript.js meeting-events.jsonl --format markdown --output meeting.md
+```
+
+```
+Call call-550e8400, 2026-12-22, times in UTC
+10:00:01 Alice: Juno, how did the third quarter go?
+10:00:03 Juno: Revenue was 2.4 million.
+10:00:05 Juno: Enterprise was the main driver. (cut off)
+10:00:09 Juno (chat): https://example.com/q3
+```
+
+Without `--output` it prints to the screen. The events file is never changed, and an existing file is never
+overwritten. Whether the bot was interrupted is known in realtime (`[cut off]` after the words people heard) and
+for `bridge-visual` with the direct strategy (`(cut off)`, and `(not spoken)` for what never came).
 
 ## Agent Frameworks
 
@@ -139,16 +168,40 @@ Works with any agent that can spawn a subprocess and read stdout:
 | GitHub Copilot | Full support |
 | Aider | Partial (no subprocess) |
 
+## Network endpoints & credentials
+
+The skill's scripts make outbound connections to these endpoints only:
+
+| Endpoint | Used by | Purpose |
+|---|---|---|
+| `https://api.agentcall.dev` | `scripts/*/agentcall.*`, `join.*`, bridges | Create and end calls, read call state and transcripts |
+| `wss://api.agentcall.dev/v1/calls/{id}/ws` | bridges | Live meeting events in; agent commands (speak, chat, screenshare) out |
+| `wss://api.agentcall.dev/internal/tunnel/connect` | `tunnel.*` (webpage modes only) | Outbound tunnel that lets the meeting bot load your local UI page, which is served on `127.0.0.1` only. No inbound port is opened on your machine |
+| `https://api.agentcall.dev/v1/auth/email-otp/*` | `register.*` (optional) | One-time email code to create an account and mint an API key |
+| `https://api.agentcall.dev/v1/reservations` | `reserve.*` (optional) | Book, list, check and cancel bot reservations (fast join) |
+| `https://api.agentcall.dev/v1/zoom/*` | `zoom.*` (optional) | Get a one-time Zoom connect link, list / set default / disconnect connected Zoom accounts |
+| `https://raw.githubusercontent.com/pattern-ai-labs/agentcall/main/.claude-plugin/plugin.json` | `check_update.*` (optional) | Reads the published version string to tell you an update exists. Cached for 7 days; sends no data |
+
+`https://app.agentcall.dev` appears only as a link for you to create or manage keys — the scripts never call it. The API base can be overridden with the `AGENTCALL_API_URL` environment variable (or `api_url` in the config file).
+
+**Credentials:** one AgentCall API key (`ak_ac_…`), read from the `AGENTCALL_API_KEY` environment variable or the `api_key` field of `~/.agentcall/config.json`. It is sent only to `api.agentcall.dev` — as an `Authorization` header, and as an `api_key` query parameter on the WebSocket connection. No other credentials, environment variables, or files are read.
+
+**Local files:** `~/.agentcall/config.json` (API key, optional `api_url`; written by `register.*`, merging existing fields) and `~/.agentcall/update-check.json` (version-check cache).
+
+**Install behaviour:** no install or postinstall scripts and no downloaded binaries. `scripts/run.sh` uses an existing Python or Node runtime; if dependencies are missing it prints the `pip install` / `npm install` command for you to run rather than running it.
+
+**Meeting data:** the bot is a visible, named participant. Meeting audio and transcripts stream through `api.agentcall.dev` in real time and are not permanently stored — see the [Privacy Policy](https://agentcall.dev/privacy).
+
 ## Documentation
 
 - **[SKILL.md](SKILL.md)** — Complete reference (modes, events, commands, patterns, Claude Code integration)
-- **[examples/](examples/)** — 7 working examples (notetakers, support agent, meeting assistants, coding companion)
-- **[references/](references/)** — API reference + guides (collaborative mode, interruption handling, crash recovery, screenshare)
+- **[examples/](examples/)** — 8 working examples (notetakers, support agent, meeting assistants, coding companion, ElevenLabs voice)
+- **[references/](references/)** — API reference + guides (realtime mode, collaborative mode, interruption handling, crash recovery, screenshare, reservations)
 
 ## Pricing
 
 Base plan: 6 hours of meeting time, 1 concurrent call. All features included.
-Paid: per-minute billing. See [agentcall.dev](https://agentcall.dev) for details.
+Paid: per-minute billing. The realtime voice is a per-minute add-on (team meetings and one-on-one calls are priced separately). See [agentcall.dev/pricing](https://agentcall.dev/pricing) for details.
 
 ## License
 

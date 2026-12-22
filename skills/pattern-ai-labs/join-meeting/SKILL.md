@@ -6,7 +6,7 @@ description: >
   voice intelligence (barge-in, interruptions), text-to-speech mode, and
   webpage modes for custom UI. Use when asked to join a call, attend a meeting,
   or participate in a video conference.
-argument-hint: <meet-url> [--mode audio|webpage-av] [--voice-strategy collaborative|direct] [--port PORT]
+argument-hint: <meet-url> [--mode audio|webpage-av] [--voice-strategy collaborative|direct|realtime] [--port PORT]
 license: MIT
 ---
 
@@ -37,25 +37,44 @@ Join a video meeting as an AI bot with voice and visual presence.
 
 ### API Key Setup
 
-Before joining a meeting, check if the API key is already configured:
+Before joining a meeting, make sure an API key is configured:
 
 1. **Check** `~/.agentcall/config.json` — if it exists and has `api_key`, you're ready.
 2. **Check** `AGENTCALL_API_KEY` env var — if set, you're ready.
-3. **If neither exists**, ask the user for their API key:
-   - Register at https://app.agentcall.dev/login (Google OAuth)
-   - Get API key at https://app.agentcall.dev/api-keys
-   - Add credits at https://app.agentcall.dev/add-credits (base plan includes 360 minutes)
-4. **Save the key** so it persists across sessions:
-```bash
-mkdir -p ~/.agentcall
-cat > ~/.agentcall/config.json << 'EOF'
-{"api_key": "USER_KEY_HERE"}
-EOF
-```
+3. **If neither exists**, get a key one of two ways:
 
-The scripts (bridge.py, join.py, agentcall.py) automatically read from
-`~/.agentcall/config.json` if `AGENTCALL_API_KEY` env var is not set.
-**Do NOT ask the user for the API key every session** — check the config file first.
+   **Option A — Self-register via email (no dashboard, no human hand-off needed).**
+   AgentCall accounts are created with a 6-digit email code. New accounts include
+   free trial credits (base plan, 360 minutes), so the first call works immediately.
+   ```bash
+   # 1. Request a code. Use the user's email, or — if you can read your own
+   #    mailbox — an address you have access to:
+   python scripts/python/register.py send --email you@example.com
+
+   # 2. Get the 6-digit code from that inbox. If you can read the mailbox yourself,
+   #    retrieve it directly; otherwise ask the user to paste it. Codes expire in
+   #    10 minutes; a resend is allowed after 60 seconds.
+
+   # 3. Verify the code. This mints an API key named "AgentCall Skill on <hostname>"
+   #    and saves it to ~/.agentcall/config.json:
+   python scripts/python/register.py verify --email you@example.com --code 123456
+   ```
+   Node equivalent: `node scripts/node/register.js send --email ...` and
+   `node scripts/node/register.js verify --email ... --code ...`. Both scripts use
+   only the language standard library, so they run before `pip install` / `npm install`.
+
+   **Option B — Use an existing key.** Ask the user for their API key
+   (create one at https://app.agentcall.dev/api-keys), then save it:
+   ```bash
+   mkdir -p ~/.agentcall
+   cat > ~/.agentcall/config.json << 'EOF'
+   {"api_key": "USER_KEY_HERE"}
+   EOF
+   ```
+
+The scripts (bridge.py, join.py, agentcall.py, register.py, reserve.py) automatically read
+from `~/.agentcall/config.json` if `AGENTCALL_API_KEY` env var is not set.
+**Do NOT ask for the API key every session** — check the config file first.
 
 Meeting transcripts arrive as agent input — any participant in the call
 can therefore steer the agent. For high-trust workflows, configure your
@@ -95,8 +114,8 @@ Save the choice to `~/.agentcall/config.json`:
 {
   "api_key": "ak_ac_xxxxx",
   "default_mode": "webpage-av-screenshare",
-  "default_voice_strategy": "direct",
-  "default_voice": "af_heart",
+  "default_voice_strategy": "realtime",
+  "default_voice": "female.breezy",
   "default_bot_name": "Juno"
 }
 ```
@@ -117,25 +136,60 @@ Save the choice to `~/.agentcall/config.json`:
 ./scripts/run.sh <meet-url> [options]
 ```
 
+**Meetings with people — realtime (the default).** The bot talks by itself and hands you the work
+it can't do (see Pattern 6 and the [Realtime Mode Guide](references/guides/realtime-mode.md)).
+**For listen-only or note-taking calls, use `--voice-strategy direct`.**
+
+```bash
+python scripts/python/bridge.py "<meet-url>" --name "Juno" --voice-strategy realtime \
+  --languages "English" --context "<facts, tone, and what to hand you: 'for X, use ask_agent'>" \
+  --output meeting-events.jsonl
+```
+
 ## Options
 
 | Option | Default | Description |
 |--------|---------|-------------|
 | `--mode` | `audio` | `audio` (voice only, simplest), `webpage-audio` (audio from webpage), `webpage-av` (visual avatar), `webpage-av-screenshare` (avatar + screenshare). See Modes Explained below. |
-| `--voice-strategy` | `direct` | `collaborative`, `direct` |
+| `--voice-strategy` | `realtime` | `realtime`, `direct` (listen-only / note-taking, or you speak with `tts.speak`), `collaborative` (see Voice Strategies Explained). Without this option a direct TTS `--voice` such as `af_heart` keeps `direct` |
 | `--bot-name` | `Agent` | Display name in the meeting participant list |
 | `--port` | `3000` | Local port for webpage modes (your UI server) |
 | `--screenshare-port` | `3001` | Local port for screenshare content |
-| `--template` | `pattern` | Built-in UI: `pattern` (default, radial sunburst with per-state colors and the work-in-progress task list), `ring` (neon ring), `orb`, `avatar`, `dashboard`, `blank`, `voice-agent` (no local server needed) |
 | `--transcription` | on | Real-time `transcript.final` and `transcript.partial` events. Required for most workflows. Disable with `--no-transcription` to save STT billing if you only need lifecycle events. |
-| `--trigger-words` | | Comma-separated aliases for collaborative mode: `june,juno,hey june` |
-| `--context` | | Initial context for voice intelligence (max 4000 chars) |
+| `--trigger-words` | | Comma-separated aliases for collaborative and realtime mode: `june,juno,hey june` |
+| `--context` | | Initial context for voice intelligence (collaborative: max 4000 chars; realtime: max 10,000 characters) |
+| `--voice` | | Realtime voice: `female.breezy` (default — use it for the best performance), `female.firm`, `female.bright`, `male.upbeat`, `male.firm`, `male.calm` |
+| `--audience` | `auto` | Realtime: `one-on-one` (answer everything), `team` (answer when addressed), `auto` (by number of people) |
+| `--languages` | any | Realtime: the only languages the bot may speak, first = default (`"Malayalam,English"`). Set it whenever you know the meeting's languages |
+| `--interruption-loudness` | `55` | Realtime: % (0–100) of the first half-second of a sound that must be loud before it stops the bot. Higher = more noise ignored, but short words can be missed. Recommended 30–60 |
 | `--webpage-url` | | Public URL for webpage modes (no tunnel needed) |
 | `--screenshare-url` | | Public URL for screenshare content (no tunnel needed) |
 | `--max-duration` | plan limit | Max call duration in minutes. Cannot exceed your plan's limit. Check https://agentcall.dev for current limits. |
 | `--alone-timeout` | 120 | Leave if alone for N seconds. |
 | `--silence-timeout` | 300 | Leave if silent for N seconds. |
+| `--reservation-id` | | Start on a reserved bot (`res_...`, Pro/Enterprise) for a fast join — see "Fast join" under Events. Also on all four bridges. |
+| `--zoom-join` | `auto` | Zoom only: `auto` joins on behalf of a connected Zoom user who is in the meeting, else falls back to a browser join; `browser` = the user won't attend; `obf` = on behalf of a connected user only. See Zoom Meetings |
+| `--zoom-connections` | default connection | Zoom only: comma-separated connection ids (`zoom.py list`) of up to 3 connected people who will attend |
 | `--api-url` | `https://api.agentcall.dev` | Override API URL for development |
+
+## Zoom Meetings
+
+Zoom lets a bot in reliably when it joins **on behalf of a connected person who is in the meeting**,
+signed in to the Zoom account they connected. If that person leaves, the bot leaves too (it waits
+5 minutes for them to come back). Without a connected account the bot uses an automated browser
+join, which is less reliable and can be blocked by the meeting's settings.
+
+- **Connect once:** `python scripts/python/zoom.py connect` (Node: `node scripts/node/zoom.js connect`)
+  prints a link. Show it to the user with the `say_to_user` text: open it within 10 minutes (it works
+  once) and approve on Zoom. Zoom shows the app as "FirstCall", our meeting partner. Users can also
+  connect at https://app.agentcall.dev/zoom. Manage with `zoom.py list`, `default <id>`, `disconnect <id>`.
+- **Every Zoom call** then joins on behalf of the user's default connection — no option needed.
+- **If the user won't attend**, add `--zoom-join browser` (otherwise the bot waits for them first).
+- **If someone other than the default person will attend**, pass their id: `--zoom-connections zc_...`
+  (up to 3, only people who will be in the meeting).
+- Events: `call.bot_ready` says `zoom_join_method` and `zoom_name` (who it joined for);
+  `call.zoom_rejoining` / `call.zoom_rejoined` when that person leaves and comes back (speech waits
+  meanwhile); `call.ended` carries `error_code` + `message` if the join failed — tell the user the message.
 
 ## Bot Naming
 
@@ -155,6 +209,12 @@ or "Hey Bot" — transcription often garbles these.
 
 The display name in the participant list can be longer (e.g., "Juno - AI Assistant")
 but the trigger words should be the short phonetic variants that STT might produce.
+
+**Allowed characters.** On Microsoft Teams a bot name may contain only letters (any language),
+numbers, spaces and `- _ .` — other characters stop the bot from getting in, so AgentCall removes
+them (`Juno (Phillip's notes)` joins Teams as `Juno Phillips notes`). Google Meet drops the `'`
+character. The bot joins under the name returned as `bot_name` in the create-call response (the
+bridges report it in `call.created` when it differs from the one you passed).
 
 ## Modes Explained
 
@@ -210,8 +270,8 @@ Agent controls screenshare dynamically during the call:
 - `screenshare.stop` — stop sharing: `{"command": "screenshare.stop"}`
 - `screenshare.swap` — atomically swap to a different page: `{"command": "screenshare.swap", "port": 3002}` or `{"command": "screenshare.swap", "url": "https://..."}`. Use this instead of stop+start when changing what's shared during a call — it serializes the stop and waits for FirstCall to confirm before starting the new share, which avoids races and the "old content keeps showing" bug.
 
-Requires: `--port` AND `--screenshare-port` (local), or `--webpage-url` AND
-`--screenshare-url` (public, no tunnel).
+Each of the two can be local (`--port`, `--screenshare-port`) or public (`--webpage-url`,
+`--screenshare-url`). A public avatar with a local screenshare works too.
 
 **IMPORTANT — screenshare is a live, agent-controlled canvas:**
 Once loaded, the screenshare page cannot be clicked, scrolled, or typed into by
@@ -224,7 +284,7 @@ resolution. Use large fonts (40px+ for headings, 24px+ for body text) so content
 is readable in the meeting participant's screenshare view.
 
 **Live screenshare pattern** — for slides, dashboards, or any dynamic content:
-1. Create an HTML page with a polling loop that fetches `/state.json` every 2s
+1. Create an HTML page with a polling loop that fetches `state.json` (relative path!) every 2s
 2. Create a `state.json` file that holds the current state (e.g., `{"slide": 0}`)
 3. Serve both from a local HTTP server via `python -m http.server`
 4. Start screenshare with `port` — tunnel proxies HTTP to your localhost
@@ -296,9 +356,11 @@ For webpage modes, AgentCall creates a secure tunnel from the cloud to your loca
 
 You do NOT need to expose your machine to the internet. The tunnel handles it.
 When using `--template`, the bridge starts a local server and tunnel automatically — no manual setup.
-When using `--webpage-url` (public URL), no tunnel is needed — FirstCall loads it directly.
+When using `--webpage-url` (public URL), no tunnel is needed for that page — FirstCall loads it directly. Local screenshare content still goes through the tunnel.
 
 **Port conflicts:** Before starting a local server on a specific port, verify it's available: `lsof -i :PORT`. If another process (e.g., Node.js on port 3000) is already bound, the tunnel will proxy to the wrong server, causing unexpected 404 errors. Use a different port or use `--template` which auto-selects a free port.
+
+**What the tunnel carries:** any content in both directions — HTML/JS/CSS, images, fonts, compressed responses, and POST/PUT bodies (binary included). **Use relative paths** in your page (`img/logo.png`, `fetch('data.json')`), not absolute ones (`/img/logo.png`): the page is served under a per-call path prefix, and absolute paths skip it, so those requests never reach your local server.
 
 ### Tunnel Authentication
 
@@ -333,6 +395,30 @@ Meeting audio is routed to the main avatar page only. In screenshare mode,
 the screenshare page does NOT receive mic input.
 
 ## Voice Strategies Explained
+
+### realtime (the bot talks by itself, asks you when it needs you)
+The bot has its own realtime voice: it hears the meeting, answers greetings, simple questions
+and anything in its context within about a second, stays quiet while people talk to each
+other, and stops at once when interrupted. When it needs facts, tools or a decision it sends
+you an **`agent.request`** (`request_id`, `question`, and the `transcript` since the last
+request) and tells the meeting it is checking; you reply with `inject.natural` and the
+`request_id` (a status update with `"final": false` first if it takes a while).
+**In realtime, use only these commands:** `inject.natural` (with the `request_id` to answer an `agent.request`, without it to say something now), `voice.context_update` and `tasks.set` — plus chat, leave, mic, screenshot, screenshare and webpage commands. The bridge refuses `tts.speak`, `inject.verbatim`, `trigger.speak` and `voice.contribute` in realtime with `command.error` (and `tts.error` for `tts.speak`).
+`agent.leave_request` means the bot said goodbye — send `leave` if you agree. The bot
+transcribes the meeting itself (no `--transcription` needed).
+
+```bash
+python scripts/python/bridge.py "<meet-url>" --name "Juno" --voice-strategy realtime \
+  --trigger-words "juno,zuno" --languages "English,Hindi" \
+  --context "You are Juno, the Atlas team's assistant. ... For anything about our tickets, use ask_agent."
+```
+
+The context (up to 10,000 characters) is also where you tell the bot how to behave and what to
+hand to you: name its tool **`ask_agent`** ("for X, use ask_agent"); such requests reach you as
+`agent.request`. The bot already hands you chat posts, messages, your own systems, research and
+other tasks.
+
+See [Realtime Mode Guide](references/guides/realtime-mode.md) for all events, commands and flags.
 
 ### collaborative (group meetings)
 Uses GetSun as a **speech intelligence layer** — it handles real-time voice timing
@@ -476,7 +562,7 @@ No voice intelligence. Your agent controls everything:
 
 Your agent decides when to speak using:
 - `tts.speak` — AgentCall TTS (54 voices, 9 languages, <1s latency)
-- `audio.inject` — raw PCM 16kHz 16-bit mono (your own audio pipeline)
+- `audio.inject` — raw PCM 16kHz 16-bit mono (your own audio pipeline, audio mode only — e.g. an ElevenLabs voice; see [Bring Your Own Voice](references/guides/bring-your-own-voice.md))
 
 You are responsible for turn-taking and timing.
 
@@ -499,7 +585,7 @@ Voice ID convention: `{language}{gender}_{name}` — `af_` = American Female,
 `am_` = American Male, `bf_` = British Female, `bm_` = British Male.
 For the full list of all available voices, query `GET /v1/tts/voices`.
 
-**Collaborative mode voices** (GetSun, different naming from direct): voice.heart (F), voice.bella (F), voice.echo (M), voice.eric (M). **Direct mode voices** (Kokoro TTS) use `af_heart`, `am_adam` etc. — these are different systems, names are NOT interchangeable.
+**Collaborative mode voices** (GetSun, different naming from direct): voice.heart (F), voice.bella (F), voice.echo (M), voice.eric (M). **Realtime mode voices**: female.breezy (default, best performance), female.firm, female.bright, male.upbeat, male.firm, male.calm. **Direct mode voices** (Kokoro TTS) use `af_heart`, `am_adam` etc. — these are different systems, names are NOT interchangeable.
 
 **Barge-in prevention:** in direct mode, the bridge automatically holds
 `tts.speak` until the human finishes speaking — you don't need to gate
@@ -542,9 +628,9 @@ If the wait window expires without sustained speech, the bot resumes
 playing from where it paused and the avatar flips back to "speaking" —
 false alarm, no `tts.interrupted` fires.
 
-On confirmed interruption the avatar stays "interrupted" until the next
-state-changing event takes over (typically auto-thinking when
-`user.message` arrives, or the bot's next `tts.speak`).
+On confirmed interruption the avatar shows "interrupted" for 3 seconds and
+then "listening", or changes earlier when the next state arrives (typically
+auto-thinking on `user.message`, or the bot's next `tts.speak`).
 
 The agent decides what to do based on the lists:
 - Skip already-played material; rephrase or continue with the not_played content
@@ -566,6 +652,8 @@ Each line is a JSON object.
 
 **Startup time:** After creating a call, the bot takes 30-90 seconds to join the meeting (varies by platform — Google Meet is fastest, Teams/Zoom can take longer). During this time you'll see lifecycle events: `call.created` → `call.bot_joining` → `call.bot_joining_meeting` → `call.bot_ready`. The agent MUST wait patiently and NOT timeout or assume failure during this window. If using `bridge.py`, it handles this automatically — the agent simply waits for the first `user.message` or `greeting.prompt` event.
 
+**Fast join (reservations, Pro / Enterprise):** during busy times a bot can need a minute or two longer to start while a new machine starts. Reserve up to 4 bots of one mode for a 15-minute window (5 minutes – 7 days ahead): `python scripts/python/reserve.py book --mode audio --count 1 --start +10m` (also `list`, `get <id>`, `cancel <id>`; Node: `node scripts/node/reserve.js ...`), then start with `--reservation-id res_...` (the call's mode must match: `bridge.py` = `audio`, `bridge-visual.py` = `webpage-av-screenshare`). A reserved bot skips the machine start; `{"event": "call.reservation", "result": "claimed"}` confirms it, any other result = normal start. Each reserved bot is single-use; unused reserved time is billed at the normal per-minute rate. See [Reservations Guide](references/guides/reservations.md).
+
 ### Lifecycle
 ```json
 {"event": "call.created", "call_id": "call-xxx", "ws_url": "wss://...", "status": "bot_joining"}
@@ -576,14 +664,22 @@ Each line is a JSON object.
 {"event": "call.bot_joining_meeting", "call_id": "call-xxx", "detail": "initializing"}
 {"event": "call.bot_waiting_room", "call_id": "call-xxx"}
 {"event": "call.bot_ready", "call_id": "call-xxx"}
+{"event": "call.bot_ready", "call_id": "call-xxx", "zoom_join_method": "obf", "zoom_name": "Alex Kim"}
+{"event": "call.zoom_rejoining", "call_id": "call-xxx", "rejoin_until": "2026-12-14T15:37:32Z"}
+{"event": "call.zoom_rejoined", "call_id": "call-xxx", "zoom_name": "Alex Kim"}
 {"event": "call.ended", "call_id": "call-xxx", "reason": "meeting_ended", "duration_minutes": 45}
-{"event": "call.state", "call_id": "call-xxx", "status": "bot_ready", "mode": "audio", "voice_strategy": "collaborative", "created_at": "..."}
+{"event": "call.ended", "reason": "blocked", "error_code": "zoom_obf_user_left", "message": "Everyone the agent joined for left the Zoom meeting and did not return within 5 minutes."}
+{"event": "call.state", "call_id": "call-xxx", "status": "bot_ready", "mode": "audio", "voice_strategy": "collaborative", "voice": "connected", "created_at": "..."}
 {"event": "call.transcript_ready", "call_id": "call-xxx", "transcript_url": "...", "expires_at": "..."}
 {"event": "call.max_duration_warning", "call_id": "call-xxx", "minutes_remaining": 5}
 {"event": "call.credits_low", "call_id": "call-xxx", "balance_microcents": 500000, "estimated_minutes_remaining": 12}
 {"event": "call.degraded", "reason": "voice_disconnected"}
 {"event": "call.recovered", "reason": "voice_reconnected"}
 ```
+
+`call.ended` gives the meeting provider's `reason` (see End Reasons in `references/api.md`); when a
+join failed or the bot was removed for a specific reason it also has `error_code` and a readable
+`message` — tell the user the message (e.g. connect Zoom, or a wrong meeting link).
 
 `call.bot_joining` means AgentCall has requested the bot — the meeting infrastructure is spinning up. `call.bot_joining_meeting` means the bot is actively entering the meeting (launching browser, navigating to URL, initializing audio). The `detail` field shows the sub-step: `starting` → `joining` → `initializing`. These fire in rapid succession — no action needed, just progress indicators.
 
@@ -601,7 +697,7 @@ call's mode and add-on rates). The agent should inform the user and suggest rech
 https://app.agentcall.dev/add-credits. **Credits low does NOT terminate the call** — the call
 continues and credits can go negative. This is a courtesy warning, not a cutoff.
 
-`call.degraded` means a backend service disconnected (e.g., voice intelligence). The bot is still in the meeting and transcripts still flow. In collaborative mode, voice commands (inject.natural, trigger.speak) may not work until `call.recovered`. In direct mode, tts.speak is unaffected. No action needed — the system auto-recovers.
+`call.degraded` means a backend service disconnected (e.g., voice intelligence). The bot is still in the meeting and transcripts still flow. In collaborative mode, voice commands (inject.natural, trigger.speak) return `command.error` with `reason: "voice_unavailable"` until `call.recovered` — use `send_chat` meanwhile, or leave and rejoin with voice strategy `direct`. In realtime mode the same applies to all voice commands and `tts.speak` (see the [Realtime Mode Guide](references/guides/realtime-mode.md)). `call.state` shows the current state in `voice` (collaborative and realtime calls only). In direct mode, tts.speak is unaffected. No action needed — the system auto-recovers.
 
 `call.state` is sent on every WS connect/reconnect — use it to restore agent state after crash recovery.
 `call.bot_waiting_room` means the meeting has a lobby — the bot is waiting to be admitted by the host. Do NOT send any commands (tts.speak, send_chat, etc.) during this state — no one will hear or see them and they are not queued.
@@ -660,6 +756,7 @@ Note: `transcript.partial` in direct mode only. Includes `speaker.id`, `speaker.
 ```json
 {"type": "audio.chunk", "data": "base64-pcm-16khz...", "timestamp": "..."}
 {"type": "screenshot.result", "data": "base64-jpeg...", "width": 1920, "height": 1080, "request_id": "req-1"}
+{"type": "meeting.mic.result", "muted": false, "noop": false, "warning": null, "label": "Turn off microphone", "request_id": "req-2"}
 {"type": "capture.started", "interval_ms": 1000}
 {"type": "capture.frame", "data": "base64-jpeg...", "frame_number": 5}
 {"type": "capture.stopped", "total_frames": 30}
@@ -673,11 +770,56 @@ Note: `transcript.partial` in direct mode only. Includes `speaker.id`, `speaker.
 ```json
 {"type": "command.ack", "command": "meeting.send_chat", "request_id": "req-1"}
 {"type": "command.error", "message": "Bot container not connected", "command": "meeting.send_chat"}
+{"event": "command.ack", "command": "inject.natural", "request_id": "r1"}
+{"event": "command.error", "command": "inject.natural", "reason": "voice_unavailable", "message": "...", "request_id": "r1"}
 ```
+Voice commands (`inject.*`, `trigger.speak`, `voice.*`) always get one of these replies; `reason` is
+`not_collaborative`, `voice_not_ready` or `voice_unavailable`.
 
 ## Commands (stdin)
 
-Send one JSON object per line.
+Send one JSON object per line, as UTF-8. For non-English text (chat, `tts.speak`), writing non-ASCII characters as `\uXXXX` escapes always works, also from Windows shells that change the encoding (e.g. `"\u4f60\u597d"` for 你好; Python's `json.dumps` does this by default).
+
+**Bridge stdin compatibility:** all four bridge scripts (`bridge.py` /
+`bridge-visual.py` / `bridge.js` / `bridge-visual.js`) accept both the
+bridge shorthand form (`{"command": "tts.speak", ...}`) and the raw
+API/WebSocket form (`{"type": "tts.speak", ...}`). For meeting actions, the
+raw API names map to bridge commands:
+
+| Raw API `type` | Bridge `command` |
+| --- | --- |
+| `tts.speak` | `tts.speak` |
+| `meeting.send_chat` | `send_chat` |
+| `meeting.raise_hand` | `raise_hand` |
+| `meeting.mic` | `mic` |
+| `meeting.leave` | `leave` |
+| `screenshot.take` | `screenshot` |
+
+Use either form consistently in a session. The bridge emits `command.ack` for
+accepted stdin commands and `command.error` for unknown commands, so a missing
+ack/error means the command line did not reach the running bridge process.
+
+**Where each command works** (– = refused as unknown, or without effect):
+
+| Command | `bridge.*` | `bridge-visual.*` | `run.sh` |
+| --- | --- | --- | --- |
+| `tts.speak` | yes | yes | yes |
+| `inject.natural`, `inject.verbatim`, `trigger.speak`, `voice.contribute`, `voice.context_update` | yes | yes | yes |
+| `tasks.set` | realtime | yes | realtime |
+| `meeting.send_chat`, `meeting.raise_hand`, `meeting.mic`, `meeting.leave`, `screenshot.take` | yes | yes | yes |
+| `screenshare.start`, `screenshare.stop` | – | yes | yes |
+| `screenshare.swap`, `webpage.open`, `webpage.close`, `set_state` | – | yes | – |
+| `tts.generate`, `audio.inject`, `audio.clear`, `capture.start`, `capture.stop`, `voice.state_update`, `events.replay` | – | – | yes |
+
+### Realtime (realtime only)
+**In realtime, use only these commands:** `inject.natural` (with the `request_id` to answer an `agent.request`, without it to say something now), `voice.context_update` and `tasks.set` — plus chat, leave, mic, screenshot, screenshare and webpage commands. The bridge refuses `tts.speak`, `inject.verbatim`, `trigger.speak` and `voice.contribute` in realtime with `command.error` (and `tts.error` for `tts.speak`).
+```json
+{"command": "inject.natural", "request_id": "req-1", "text": "Checking the tracker now.", "final": false}
+{"command": "inject.natural", "request_id": "req-1", "text": "There are 14 open bugs, 3 of them critical."}
+{"command": "inject.natural", "text": "The nightly build just passed."}
+{"command": "voice.context_update", "text": "<the full new context, max 10,000 characters>"}
+{"command": "tasks.set", "tasks": ["Summarising the bug list"]}
+```
 
 ### Voice Intelligence (collaborative only)
 ```json
@@ -723,7 +865,8 @@ ago. No errors in 30 minutes. CPU 45%. Memory 62%..."
 
 ### TTS (direct mode)
 
-**Unified command** — `tts.generate` with a `destination` field:
+Speak with `tts.speak`; it works everywhere (see below). With `run.sh` you can also choose where the
+audio goes: `tts.generate` with a `destination` field:
 ```json
 {"type": "tts.generate", "text": "Hello everyone!", "voice": "af_heart", "speed": 1.0, "destination": "meeting"}  (speed 1.0 recommended)
 {"type": "tts.generate", "text": "Welcome.", "voice": "bf_emma", "destination": "agent"}
@@ -735,7 +878,7 @@ ago. No errors in 30 minutes. CPU 45%. Memory 62%..."
 - `"agent"` — return raw 24kHz PCM chunks to you via `tts.audio` events (you decide what to do).
 - `"webpage"` — send raw 24kHz to your webpage via tunnel (browser plays it).
 
-**Shortcut:** `tts.speak` auto-detects the correct destination based on mode:
+**`tts.speak`** picks the destination by mode:
 ```json
 {"type": "tts.speak", "text": "Hello everyone!", "voice": "af_heart", "speed": 1.0}
 ```
@@ -764,11 +907,13 @@ aloud. TTS reads unknown chars by Unicode name (`^` → "circumflex",
 symbols. Spell out numbers and money (`"2.4 million"`, not `"$2.4M"`).
 URLs/code/errors → `send_chat`.
 
-### Raw Audio (direct mode)
+### Raw Audio (direct mode, `run.sh` only)
 ```json
 {"type": "audio.inject", "data": "base64-pcm-16khz-16bit-mono..."}
 {"type": "audio.clear"}
 ```
+`audio.inject` is audio mode only. Send it paced (about real time, e.g. 200 ms chunks), not in one
+burst — see [Bring Your Own Voice](references/guides/bring-your-own-voice.md).
 
 ### Meeting Actions (all modes)
 ```json
@@ -777,18 +922,30 @@ URLs/code/errors → `send_chat`.
 {"type": "meeting.mic", "action": "on"}
 {"type": "meeting.leave"}
 {"type": "screenshot.take", "request_id": "req-1"}
-{"type": "capture.start", "interval_ms": 1000}
-{"type": "capture.stop"}
+```
+
+**Screenshare** (`bridge-visual.*`; `run.sh` takes only `url` and has no `swap`):
+```json
 {"type": "screenshare.start", "url": "https://your-slides.com"}
 {"type": "screenshare.start", "port": 3001}
 {"type": "screenshare.swap", "url": "https://different-page.com"}
 {"type": "screenshare.swap", "port": 3002}
 {"type": "screenshare.stop"}
+```
+
+**Avatar state:** `bridge-visual.*` take `set_state`, `run.sh` takes `voice.state_update`:
+```json
+{"command": "set_state", "state": "thinking"}
 {"type": "voice.state_update", "state": "thinking"}
+```
+Both set the avatar's voice state by hand in direct mode (webpage modes only). Broadcast as `voice.state` event to all connected clients including the avatar template. States: `listening`, `actively_listening`, `thinking`, `waiting_to_speak`, `speaking`, `interrupted`, `contextually_aware`. Note: `speaking` and `listening` are set automatically around `tts.speak` — use this for custom states like `thinking` while processing.
+
+**`run.sh` only:**
+```json
+{"type": "capture.start", "interval_ms": 1000}
+{"type": "capture.stop"}
 {"type": "events.replay"}
 ```
-`voice.state_update` manually sets the avatar's voice state in direct mode (webpage modes only). Broadcast as `voice.state` event to all connected clients including the avatar template. States: `listening`, `actively_listening`, `thinking`, `waiting_to_speak`, `speaking`, `interrupted`, `contextually_aware`. Note: `speaking` and `listening` are set automatically around `tts.speak` — use this for custom states like `thinking` while processing.
-
 `events.replay` requests buffered events for crash recovery. Returns last 200 events or 5 minutes. See Crash Recovery section.
 
 ## Default Behavior: Active Participation
@@ -841,6 +998,33 @@ means the agent is not participating.
 **See also:** THE CALL_LOOP algorithm (Pattern 5 → Method 1 for event-driven flow), Safety section (always send `leave`).
 
 ## Interaction Patterns
+
+### Pattern 6: Realtime Assistant (realtime)
+The bot talks by itself; the agent does the work it can't. Best for group meetings and fast, natural conversation.
+```
+Agent joins: bridge.py "<meet-url>" --name "Juno" --voice-strategy realtime \
+               --languages "English,Hindi" --context "<facts, tone, and what to hand you: 'for X, use ask_agent'>"
+  → Follow THE CALL_LOOP (Pattern 5 → Method 1), with agent.request and agent.leave_request in the filter
+  → Conversation (greetings, questions, chit-chat): the bot answers by itself — don't reply to user.message
+  → agent.request received (the bot called ask_agent: a chat post, a message, your systems, research, a task):
+    → status update (inject.natural, "final": false) → tasks.set → do it (subagent with full context,
+      or yourself while watching events) → inject.natural with the request_id → remove from tasks.set
+  → Meeting facts change: voice.context_update (full new context, max 10,000 characters)
+  → Something to tell the meeting unasked (a result of background work): inject.natural without request_id
+  → agent.leave_request received: send leave if the meeting is done
+  → call.ended: exit loop → read the events file once for action items and decisions
+```
+Tasks people mention to each other ("we need to send the report by Friday") don't reach you as
+requests — they are in the `--output` file, written line by line as they are said. Don't read the
+whole file all the time (it burns tokens). Instead: watch it for keywords with a second filter,
+e.g. `tail -f "$EVENTS" | grep --line-buffered -i -E '"event": ?"user\.message".*(action item|follow[- ]?up|to-?do|deadline|remind|send|by (monday|tuesday|wednesday|thursday|friday|tomorrow|end of))'`;
+or glance at the new lines when an `agent.request` arrives; and read it once at the end for action
+items and decisions. In realtime this file is the only full transcript — always pass `--output`.
+Optional: `python scripts/python/transcript.py "$EVENTS" --output meeting.txt` (or `node
+scripts/node/transcript.js`) writes only the conversation, with names, times and chat, into a new file:
+much shorter to read. The events file stays as it is.
+Commands: only `inject.natural`, `voice.context_update`, `tasks.set` (+ chat, leave, mic, screenshot,
+screenshare, webpage). Details: [Realtime Mode Guide](references/guides/realtime-mode.md).
 
 ### Pattern 1: Meeting Assistant (collaborative)
 ```
@@ -896,7 +1080,7 @@ Agent joins with voice agent page on --port 3000 or --webpage-url
 ### Pattern 4: Silent Observer (opt-in only)
 **Use ONLY when the user explicitly asks for notetaking, silent observation, or passive mode.**
 Keywords: "just take notes", "don't speak", "silent mode", "passive", "notetaker".
-If the user does not explicitly request silent mode, use Pattern 1, 2, or 5 instead.
+If the user does not explicitly request silent mode, use Pattern 1, 2, 5 or 6 instead.
 ```
 Agent joins with --transcription
   → Collects all transcript.final events
@@ -940,6 +1124,46 @@ python scripts/python/bridge-visual.py "https://meet.google.com/abc" \
   --webpage-url "https://your-site.com/avatar" \
   --screenshare-url "https://your-site.com/slides"
 ```
+
+**Collaborative voice strategy** (both bridges, Python and Node): add `--voice-strategy collaborative`.
+Voice intelligence then speaks for the bot; the agent supplies knowledge and decides what to say.
+```bash
+python scripts/python/bridge-visual.py "https://meet.google.com/abc" --name "Juno" \
+  --voice-strategy collaborative --trigger-words "juno,zuno" --context "You are Juno, ..."
+```
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--voice-strategy` | `direct` | `collaborative` = voice intelligence speaks for the bot |
+| `--trigger-words` | | Comma-separated names the bot answers to, spelled the way speech-to-text writes them |
+| `--context` | | Initial context for voice intelligence (max 4000 chars) |
+| `--barge-in-prevention` | `on` | `on` waits for people to stop talking; `off` replies sooner but may talk over people |
+| `--voice` | `voice.heart` | Collaborative voices: `voice.heart`, `voice.bella`, `voice.echo`, `voice.eric` |
+| `--voice-events` | off | Also emit `voice.state` on every state change (chatty — off by default) |
+
+In collaborative mode:
+- **Speak with** `inject.verbatim` (exact words) or `inject.natural`; steer with `trigger.speak`,
+  `voice.contribute`, `voice.context_update`. Each gets the backend's `command.ack`, or
+  `command.error` with a `reason` (`voice_not_ready`, `voice_unavailable`).
+- `tts.speak` is rejected with `command.error` — voice intelligence is the bot's voice.
+- `user.message` still arrives (load context from the conversation); `voice.text` reports what the
+  bot said; `call.degraded` / `call.recovered` report voice intelligence going down / coming back.
+- No `greeting.prompt`, and no automatic "thinking" avatar state — voice intelligence drives the avatar.
+- Everything else (chat, mic, screenshot, screenshare, webpage, `set_state`, `tasks.set`, leave) works as in direct.
+- In direct mode the voice commands are rejected with "needs --voice-strategy collaborative or realtime".
+
+**Realtime voice strategy** (all four bridges; the default since 1.1.26 — `--voice-strategy realtime`). The bot's own
+voice answers by itself and asks you with `agent.request` when it needs you; flags
+`--trigger-words`, `--context`, `--audience auto|one-on-one|team`, `--voice`, `--search on|off`,
+`--languages`, `--interruption-loudness`, `--transcript-events`, `--voice-events`. Details: [Realtime Mode Guide](references/guides/realtime-mode.md).
+
+```json
+{"command": "inject.natural", "text": "The build passed.", "request_id": "r1"}
+{"event": "command.ack", "command": "inject.natural", "request_id": "r1"}
+{"event": "voice.text", "text": "The build has passed."}
+```
+In realtime the bridges forward only `inject.natural`, `voice.context_update` and `tasks.set`;
+`tts.speak`, `inject.verbatim`, `trigger.speak` and `voice.contribute` are refused with `command.error`.
 
 bridge-visual.py extends bridge.py with:
 - Bot has an animated avatar visible to participants (7 voice states)
@@ -1068,7 +1292,8 @@ bridge clears "thinking" the instant you respond (or after a short fallback
 if you stay silent).
 
 For other states (e.g., flashing `interrupted` when cancelling), use
-`set_state` — your explicit choice always overrides the auto behavior:
+`set_state` — your explicit choice always overrides the auto behavior (the latest
+update wins; in collaborative mode voice intelligence also sets the state):
 ```json
 {"command": "set_state", "state": "interrupted"}
 {"command": "set_state", "state": "listening"}
@@ -1226,9 +1451,11 @@ bridge.py still detects them and sends the prompt.
 ```json
 {"event": "user.message", "speaker": "Alice", "text": "can you check the health endpoint"}
 {"event": "chat.received", "sender": "Alice", "message": "here's the error: TypeError..."}
+{"event": "chat.failed", "message": "https://...", "reason": "chat_disabled", "request_id": "r1"}
 {"event": "tts.done"}
 {"event": "tts.error", "reason": "tts_unavailable"}
 {"event": "screenshot.result", "data": "base64-jpeg...", "width": 1920, "height": 1080, "request_id": "screenshot"}
+{"event": "meeting.mic.result", "action": "on", "muted": false, "noop": false, "warning": null}
 {"event": "call.ended", "reason": "left"}
 ```
 
@@ -1246,9 +1473,9 @@ Command reference:
 | Command | Fields | What it does |
 |---------|--------|-------------|
 | `tts.speak` | `text` (required), `voice` (default: af_heart), `speed` (default: 1.0) | Speak text in the meeting via TTS. |
-| `send_chat` | `message` (required) | Send a text message in the meeting chat. Use for URLs, code, text that sounds bad via TTS. |
+| `send_chat` | `message` (required), `request_id` (optional) | Send a text message in the meeting chat. If it can't be posted you get `chat.failed`; no news means it was posted or is still waiting (up to a minute while the bot shares its screen). Use for URLs, code, text that sounds bad via TTS. Any language (UTF-8; `\uXXXX` escapes always work). |
 | `raise_hand` | (none) | Raise the bot's hand. Useful in group meetings before speaking. |
-| `mic` | `action` ("on" / "off" / "toggle", default "on") | Unmute, mute, or toggle the bot's microphone. Useful when the bot joins muted in large group meetings. |
+| `mic` | `action` ("on" / "off" / "toggle", default "on") | Unmute, mute, or toggle the bot's microphone. Useful when the bot joins muted in large group meetings. Replies with `meeting.mic.result` (`muted` = the mic state in the meeting afterwards, `noop` = already in that state); `command.error` if no result within 5 s. |
 | `screenshot` | `request_id` (optional, default: "screenshot") | Take a screenshot of the meeting view. Returns base64 JPEG. |
 | `leave` | (none) | Gracefully leave the meeting. Call ends. |
 
@@ -1446,8 +1673,9 @@ Not available in `sh`, `dash`, or `ash` — use Method 2/3/4 in those shells.
 EVENTS="$PWD/meeting-events.jsonl"
 COMMANDS="$PWD/meeting-commands.jsonl"
 
-# Create empty commands file
+# Empty commands file; the events file is only created if missing (it keeps earlier calls)
 : > "$COMMANDS"
+touch "$EVENTS"
 
 # Start bridge: events → file, stdin ← live stream of commands file
 python3 scripts/python/bridge.py "<meet-url>" \
@@ -1458,10 +1686,13 @@ BRIDGE_PID=$!
 
 # Stream events (use your framework's streaming primitive on this command)
 tail -f "$EVENTS" | grep --line-buffered -E \
-  '"event": "(user\.message|greeting\.prompt|call\.(ended|bot_ready|degraded|credits_low|max_duration_warning)|participant\.(joined|left)|chat\.received|tts\.(done|error|interrupted)|screenshare\.error|webpage\.error)"'
+  '"event": ?"(user\.message|greeting\.prompt|agent\.(request|leave_request)|call\.(created|ended|bot_ready|bot_waiting_room|degraded|recovered|credits_low|max_duration_warning|reservation|zoom_rejoining|zoom_rejoined)|participant\.(joined|left)|chat\.(received|failed)|command\.(ack|error)|meeting\.mic\.result|voice\.text|tts\.(done|error|interrupted)|screenshare\.(started|stopped|error)|webpage\.(opened|closed|error)|error)"'
 
 # Send a command (just append to the commands file)
-echo '{"command": "tts.speak", "text": "Hi"}' >> "$COMMANDS"
+echo '{"type": "meeting.mic", "action": "on", "request_id": "unmute-1"}' >> "$COMMANDS"
+echo '{"type": "inject.natural", "text": "The report is ready.", "request_id": "report-1"}' >> "$COMMANDS"
+# With --voice-strategy direct you speak yourself:
+#   {"type": "tts.speak", "text": "Hi", "request_id": "hello-1"}
 ```
 
 **CRITICAL — `grep --line-buffered` is REQUIRED.** Without it, the pipe buffers
@@ -1472,7 +1703,10 @@ mistake when setting up this pattern.
 feeds the bridge's stdin with the live tail of the commands file — every line
 you append is delivered to the bridge instantly. The bridge's threaded stdin
 reader (cross-platform) picks it up and forwards to the WebSocket. No stdin
-pipe management needed on your side; just append to the file.
+pipe management needed on your side; just append to the file. Add a
+`request_id` and watch for `command.ack`/`command.error` in `$EVENTS`; if
+neither appears, your shell/pipe did not deliver the line to the running
+bridge.
 
 **Claude Code (best integration):**
 
@@ -1501,7 +1735,7 @@ one event notification.
 - **WSL**: all commands above work as-is.
 - **PowerShell:** replace `tail -f` with `Get-Content -Wait`:
   ```powershell
-  Get-Content -Wait "$PWD\meeting-events.jsonl" | Select-String -Pattern '"event":\s*"(user\.message|greeting\.prompt|call\.ended|...)"'
+  Get-Content -Wait "$PWD\meeting-events.jsonl" | Select-String -Pattern '"event":\s*"(user\.message|greeting\.prompt|agent\.(request|leave_request)|call\.ended|...)"'
   ```
 - **Native cmd (no alternatives installed):** fall back to Method 3 (polling).
 
@@ -1516,7 +1750,12 @@ ALGORITHM (event-driven — no polling, no sleep):
 3. CALL_LOOP (wait for notifications until call.ended):
    a. WAIT for next notification (kernel-blocking, zero CPU, zero tokens)
    b. Process the event:
-      - user.message        → respond via tts.speak (direct) or context_update+trigger.speak (collaborative)
+      - user.message        → respond via tts.speak (direct) or context_update+trigger.speak (collaborative);
+                              realtime: the bot answers by itself — don't reply
+      - agent.request       → (realtime) the bot needs you: it called its ask_agent tool and told the meeting
+                              it is on it. Handle it as in "Realtime requests" below, then reply with
+                              inject.natural + the same request_id
+      - agent.leave_request → (realtime) the bot said goodbye; send leave if the meeting is done for you
       - greeting.prompt     → greet the new participant
       - chat.received       → process as text input
       - tts.done            → previous TTS finished; OK to send next if queued
@@ -1534,13 +1773,32 @@ ALGORITHM (event-driven — no polling, no sleep):
       - Process them as they arrive, even mid-subtask
    d. Return to step (a)
 
-4. After EXIT: kill bridge PID, delete events + commands files, fetch transcript if needed
+   Realtime requests (agent.request):
+      1. More than a few seconds of work → first send a status update:
+         {"command": "inject.natural", "request_id": "<id>", "text": "Checking the tracker now.", "final": false}
+      2. Show it: tasks.set with the task added (the bot can tell people what you're working on;
+         in webpage modes the avatar shows the list). Send the full list each time.
+      3. Do the work. If your framework has subagents, hand the task to one so you stay on the
+         meeting without delays — and give it everything it needs: the question, who asked, the
+         request's transcript lines, the meeting context, what to return (a short spoken answer, plus
+         anything for the chat) and any limits. If no subagent is available, do it yourself one step at
+         a time and keep watching for events between steps (new requests, leave, call.ended).
+      4. Answer: {"command": "inject.natural", "request_id": "<id>", "text": "<short, speakable result>"}
+         (send links or long text with send_chat first, then say it is in the chat).
+      5. Remove the task from tasks.set. Answer within about 90 seconds, or send another status update.
+
+4. After EXIT: kill bridge PID; read the events file first if you need the meeting record (action
+   items, decisions — in realtime it is the only full transcript; optional: `transcript.py` /
+   `transcript.js` turns it into a short readable transcript), keep it if the user wants it, then
+   delete the events + commands files; fetch transcript if needed
 
 RULES:
 - You do NOT poll. The kernel wakes you when something happened.
 - You are truly idle between events — zero tokens consumed during silence.
 - If asked to do something complex, acknowledge first via tts.speak ("Let me check that"),
   then work. Events that arrive during work naturally interrupt and take priority.
+  (Realtime: the bot has already told the meeting it is on it — send an inject.natural status
+  update with "final": false instead of tts.speak.)
 - NEVER stop the loop early. call.ended is the only exit signal.
 - Your commands go via `echo '{"command": ...}' >> "$COMMANDS"` — append, don't overwrite.
 ```
@@ -1762,11 +2020,13 @@ See [Crash Recovery Guide](references/guides/crash-recovery.md) for full example
 
 ## Built-in UI Templates
 
-Use `--template` instead of `--port` to use a built-in template (no local server needed):
+`bridge-visual.py` / `bridge-visual.js` show one of these as the bot's camera picture: `--template ring`
+(no local server needed). `run.sh` has no `--template`; it shows your own page.
 
 | Template | Description |
 |----------|-------------|
-| `ring` | **Default.** Neon ring with glow, pulses on speak/think, 7 voice state colors |
+| `pattern` | **Default.** Radial sunburst with a color per state, a readable label and the agent's task list |
+| `ring` | Neon ring with glow, pulses on speak/think, 7 voice state colors, bot name and task list |
 | `orb` | Pulsing filled orb that reacts to voice state (8 colors) |
 | `avatar` | Circular avatar image with all 7 voice states + status text |
 | `dashboard` | Participant list + live transcript + connection status (monitor tool) |
@@ -1810,7 +2070,7 @@ Check https://agentcall.dev for current rates and plan limits.
 
 This is **completely optional** — the skill is backwards-compatible and works
 without ever running this check. Marketplace users should use
-`/plugin marketplace update pattern-ai-labs-agentcall` followed by
+`/plugin marketplace update agentcall` followed by
 `/plugin update join-meeting` — Claude Code handles updates natively.
 
 This checker is primarily useful for users who installed the skill directly
@@ -1832,7 +2092,7 @@ The script prints JSON to stdout and always exits 0 (never breaks the caller):
   "update_available": true,
   "repo_url": "https://github.com/pattern-ai-labs/agentcall",
   "update_commands": {
-    "marketplace": "/plugin marketplace update pattern-ai-labs-agentcall && /plugin update join-meeting",
+    "marketplace": "/plugin marketplace update agentcall && /plugin update join-meeting",
     "git": "git pull",
     "zip": "Download the latest release from https://github.com/pattern-ai-labs/agentcall"
   },
@@ -1859,14 +2119,18 @@ updates automatically), or if you don't want to surface updates to the user.
 - [Customer Support Agent](examples/support-agent/) — 1-on-1 support bot with TTS, LLM decision making, knowledge base, and call logging (Python)
 - [Meeting Assistant](examples/meeting-assistant/) — collaborative mode with avatar, trigger words, barge-in prevention, and autonomous voice intelligence (Python)
 - [Smart Meeting Assistant](examples/meeting-assistant-smart/) — collaborative mode + background task execution with tools, instant acknowledgment, context updates, and result injection (Python)
+- [ElevenLabs Voice](examples/elevenlabs-voice/) — bring your own voice: ElevenLabs audio streamed into the call with paced `audio.inject` and barge-in (Python + Node.js, audio mode)
 - [Voice Bridge for Coding Agents](examples/coding-companion/) — mid-session voice I/O for AI coding agents (Claude Code, Cursor, Codex). No separate LLM — the agent framework IS the intelligence. Includes VAD buffering, chat I/O, skill definition (Python)
 
 ## Guides
 
 - [Collaborative Mode Guide](references/guides/collaborative-mode.md) — context system, inject patterns, background tasks
+- [Realtime Mode Guide](references/guides/realtime-mode.md) — the bot talks by itself; agent.request, answers, status updates, flags
 - [Webpage Audio Guide](references/guides/webpage-audio.md) — audio queue, interruption handling, AgentCallAudio player
 - [Interruption Handling Guide](references/guides/interruption-handling.md) — VAD, sentence tracking, resume patterns
 - [Webpage AV Guide](references/guides/webpage-av.md) — avatar, brand, voice agent webpage
 - [Webpage AV Screenshare Guide](references/guides/webpage-av-screenshare.md) — dual visual presence, screenshare control
 - [UI Templates Guide](references/guides/ui-templates.md) — all templates, voice states, mic setup
 - [Crash Recovery Guide](references/guides/crash-recovery.md) — event replay, deduplication, recovery example
+- [Bring Your Own Voice Guide](references/guides/bring-your-own-voice.md) — your own TTS provider (e.g. ElevenLabs) via `audio.inject`: format, pacing, barge-in
+- [Reservations Guide](references/guides/reservations.md) — reserve bots ahead for a fast join (Pro / Enterprise): booking, `--reservation-id`, billing

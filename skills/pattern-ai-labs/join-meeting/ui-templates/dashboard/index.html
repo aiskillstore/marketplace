@@ -37,62 +37,100 @@
 <script src="agentcall-audio.js"></script>
 <script>
 let ws = null;
+const statusEl = document.getElementById('agent-status');
+// "Interrupted" is a short signal: after 3 s the label goes back to what the bot is doing now.
+const INTERRUPTED_MS = 3000;
+let interruptedTimer = null;
+function setLabel(state) {
+  clearTimeout(interruptedTimer);
+  if (state === 'interrupted') {
+    interruptedTimer = setTimeout(() => setLabel(audioPlayer.isPlaying() ? 'speaking' : 'listening'), INTERRUPTED_MS);
+  }
+  statusEl.textContent = state.replace(/_/g, ' ');
+}
 const audioPlayer = new AgentCallAudio({
+  onStateChange: (playing) => {
+    setLabel(playing ? 'speaking' : 'listening');
+  },
   onInterrupted: (info) => {
+    setLabel('interrupted');
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'tts.interrupted', ...info }));
     }
   }
 });
-const participants = {};
+const participants = new Map();
 let activeSpeaker = '';
 
 function renderParticipants() {
   const el = document.getElementById('participants');
-  el.innerHTML = Object.values(participants).map(p =>
-    `<div class="participant"><div class="dot ${p.name === activeSpeaker ? 'speaking' : ''}"></div>${p.name}</div>`
-  ).join('');
+  el.textContent = '';
+  for (const p of participants.values()) {
+    const row = document.createElement('div');
+    row.className = 'participant';
+    const dot = document.createElement('div');
+    dot.className = 'dot' + (p.name === activeSpeaker ? ' speaking' : '');
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = p.name || 'Unknown';
+    row.appendChild(dot);
+    row.appendChild(nameSpan);
+    el.appendChild(row);
+  }
 }
 
 function addTranscript(speaker, text) {
   const el = document.getElementById('transcript');
   const entry = document.createElement('div');
   entry.className = 'transcript-entry';
-  entry.innerHTML = `<div class="speaker">${speaker}</div><div class="text">${text}</div>`;
+  const speakerEl = document.createElement('div');
+  speakerEl.className = 'speaker';
+  speakerEl.textContent = speaker;
+  const textEl = document.createElement('div');
+  textEl.className = 'text';
+  textEl.textContent = text;
+  entry.appendChild(speakerEl);
+  entry.appendChild(textEl);
   el.appendChild(entry);
-  el.scrollTop = el.scrollHeight;
+  const scrollContainer = el.parentElement || el;
+  scrollContainer.scrollTop = scrollContainer.scrollHeight;
 }
 
 const params = new URLSearchParams(window.location.search);
 const wsURL = params.get('ws');
 if (wsURL) {
   ws = new WebSocket(wsURL);
-  ws.onopen = () => document.getElementById('agent-status').textContent = 'connected';
+  ws.onopen = () => { statusEl.textContent = 'connected'; };
   ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
     audioPlayer.handleEvent(msg);
     const type = msg.event || msg.type || '';
 
     if (type === 'participant.joined') {
       const p = msg.participant || {};
-      participants[p.id || p.name] = p;
+      const key = p.id || p.name;
+      if (key) participants.set(key, p);
       renderParticipants();
     } else if (type === 'participant.left') {
       const p = msg.participant || {};
-      delete participants[p.id || p.name];
+      const key = p.id || p.name;
+      if (key) participants.delete(key);
       renderParticipants();
     } else if (type === 'active_speaker') {
       activeSpeaker = (msg.speaker || {}).name || '';
       renderParticipants();
     } else if (type === 'transcript.final') {
-      addTranscript((msg.speaker || {}).name || 'Unknown', msg.text || '');
-    } else if (type === 'voice.state') {
+      const spk = typeof msg.speaker === 'string' ? msg.speaker : ((msg.speaker || {}).name || 'Unknown');
+      addTranscript(spk, msg.text || '');
+    } else if (type === 'voice.state' && typeof msg.state === 'string') {
       // Ignore server's listening reset if audio is still playing
       if (msg.state === 'listening' && audioPlayer.isPlaying()) return;
-      document.getElementById('agent-status').textContent = (msg.state || '').replace(/_/g, ' ');
+      if (audioPlayer.interrupted && (msg.state === 'speaking' || msg.state === 'listening')) return;
+      setLabel(msg.state);
     }
   };
-  ws.onclose = () => document.getElementById('agent-status').textContent = 'disconnected';
+  ws.onclose = () => { statusEl.textContent = 'disconnected'; };
 }
 </script>
 </body>

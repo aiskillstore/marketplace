@@ -106,7 +106,8 @@
     background: currentColor;
     opacity: 0.4;
     transform-origin: center bottom;
-    will-change: opacity, height;
+    transform: var(--spoke-base-transform);
+    will-change: opacity, transform;
     animation: spoke-pulse var(--pulse-period, 1.8s) ease-in-out infinite;
   }
   /* Default opacity-only pulse — outer circle stays perfectly round. */
@@ -114,10 +115,10 @@
     0%, 100% { opacity: var(--bar-base, 0.4); }
     50%      { opacity: var(--bar-peak, 1); }
   }
-  /* Speaking — soothing length breath, ~20% expand, anchored at inner end. */
+  /* Speaking — soothing length breath, ~20% expand via compositor transform. */
   @keyframes speaking-breath {
-    0%, 100% { height: 60px; opacity: 0.9; }
-    50%      { height: 72px; opacity: 1;   }
+    0%, 100% { transform: var(--spoke-base-transform) scaleY(1); opacity: 0.9; }
+    50%      { transform: var(--spoke-base-transform) scaleY(1.2); opacity: 1; }
   }
   .radial[data-state="speaking"] .bar {
     animation: speaking-breath 1.05s ease-in-out infinite;
@@ -225,7 +226,7 @@ const ACTIVITY_TEXT = {
   "holding":            "✋ Can I add something?",
   "contextually_aware": "Following up",
   "interrupted":        "Interrupted",
-  "connecting":         "Joining the call",
+  "connecting":         "Getting ready",
   "initializing":       "Setting up",
 };
 
@@ -243,14 +244,21 @@ for (let i = 0; i < BAR_COUNT; i++) {
   bar.className = "bar";
   bar.style.left = "50%";
   bar.style.top  = "50%";
-  bar.style.transform = `translate(-50%, -100%) translate(${cx}px, ${cy}px) rotate(${angleDeg + 90}deg)`;
+  bar.style.setProperty("--spoke-base-transform", `translate(-50%, -100%) translate(${cx}px, ${cy}px) rotate(${angleDeg + 90}deg)`);
   bar.style.transformOrigin = "50% 100%";
   inner.appendChild(bar);
 }
 
 let currentState = "listening";
 
+// "Interrupted" is a short signal: after 3 s the label goes back to what the bot is doing now.
+const INTERRUPTED_MS = 3000;
+let interruptedTimer = null;
 function setState(state) {
+  clearTimeout(interruptedTimer);
+  if (state === 'interrupted') {
+    interruptedTimer = setTimeout(() => setState(audioPlayer.isPlaying() ? 'speaking' : 'listening'), INTERRUPTED_MS);
+  }
   if (!(state in ACTIVITY_TEXT)) state = "listening";
   currentState = state;
   radial.dataset.state = state;
@@ -302,6 +310,7 @@ if (wsURL) {
   ws.onmessage = (e) => {
     let msg;
     try { msg = JSON.parse(e.data); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
     const t = msg.event || msg.type;
     if (t === "voice.state" && msg.state) {
       // Suppress server's listening reset if audio is still playing —
@@ -335,8 +344,6 @@ if (wsURL) {
     i++;
   })();
 }
-
-setState("listening");
 
 // --- Work-in-progress task list (polled from bridge's /tasks.json every 2s) ---
 // Same pattern as avatar/orb/ring templates. Independent of voice state.
