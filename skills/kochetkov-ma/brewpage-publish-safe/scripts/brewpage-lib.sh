@@ -4,7 +4,7 @@
 
 bp_python() { command python3 -I -S "$@"; }
 
-bp_curl() { command env -i PATH="$PATH" LC_ALL=C curl -q --proto '=https' "$@"; }
+bp_curl() { command env -i PATH="$PATH" LC_ALL=C curl -q --proto '=https' --connect-timeout 10 --max-time 300 "$@"; }
 
 bp_scan_input() { bp_python "$HERE/inputs.py" scan "$1" "$2" "${BP_HEADER_FILE:-}"; }
 
@@ -137,6 +137,11 @@ bp_begin() {
   fi
 }
 
+# $1 = curl's exit code; the numbers repeat the limits of the requests.
+bp_curl_reason() {
+  if [ "$1" = 28 ]; then echo 'timed out (limits: 10 s to connect, 300 s in total)'; else echo "failed (curl exit $1)"; fi
+}
+
 # curl reads the header file; neither shell argv nor output contains the password.
 # A function has its own positional parameters, so no `set --` juggling is needed.
 bp_request() {
@@ -155,11 +160,20 @@ bp_request() {
   if [ -n "${BP_HEADER_FILE:-}" ]; then
     set -- -H "@$BP_HEADER_FILE" "$@"
   fi
-  local output status
+  local output status rc=0
+  # Emptied before the pending record: a reason left by an earlier request must never clear it.
+  : > "$BP_RUN_DIR/curl-exit.txt" || return 1
   : > "$BP_RUN_DIR/http-status.txt" || return 1
   if [ "$method" = POST ]; then printf '%s' "$BP_OPERATION_REQUEST" | bp_history pending || return 1; fi
-  output=$(bp_curl -s -A "$BP_UA" -X "$method" "$url" "$@" -w $'\nBP_HTTP_STATUS:%{http_code}') || return 1
+  output=$(bp_curl -s -A "$BP_UA" -X "$method" "$url" "$@" -w $'\nBP_HTTP_STATUS:%{http_code} %{time_appconnect}') || rc=$?
   status="${output##*$'\n'BP_HTTP_STATUS:}"
+  if [ "$rc" -ne 0 ]; then
+    # No answer and no finished TLS handshake with the API (behind a proxy too) = no byte of the request left.
+    case "$status" in '000 0'[.,]000000) rc="$rc unsent" ;; esac
+    printf '%s' "$rc" > "$BP_RUN_DIR/curl-exit.txt"
+    return 1
+  fi
+  status="${status%% *}"
   case "$status" in
     [0123456789][0123456789][0123456789])
       printf '%s' "$status" > "$BP_RUN_DIR/http-status.txt" || return 1
@@ -360,6 +374,7 @@ bp_finish() {
   if [ "$nonowned_merge" -eq 1 ]; then echo 'NOTICE: existing publication returned without ownership; no owner capability saved'; fi
   printf '%s' "$response" | jq -r '
     (.listed | booleans | "LISTED: " + tostring),
+    (.expiresAt | strings | select(test("^[0-9TZ:.+-]+$")) | "EXPIRES: " + .),
     (select(.result.action == "merged") | "NOTICE: BrewPage returned an existing publication"),
     (select(.result.action == "created_missing_assets") | "NOTICE: the HTML refers to assets outside this publication")' 2>/dev/null || true
   [ "$failed" = 0 ]
@@ -370,6 +385,8 @@ bp_archive_gate() {
   local rc="$1" manifest="$2" zip="$3"
   if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then
     [ -n "$zip" ] && rm -f "$zip"
+    # Only the packer's limit lines pass: they hold numbers, never a file name.
+    printf '%s\n' "$manifest" | grep -E '^FAILED: (site is over a BrewPage limit|archive exceeds local inspection limits): ' || true
     echo "FAILED: archive not verified (publish.mjs exit $rc) — nothing was uploaded"
     return 1
   fi
