@@ -13,6 +13,16 @@ const { validateSkillName } = require('../validate-marketplace-skill-name.cjs');
 
 const workflow = readFileSync('.github/workflows/validate-marketplace.yml', 'utf8');
 
+test('only PR updates supersede first-attempt read-only validation for that PR', () => {
+  const { concurrency, jobs } = require('yaml').parse(workflow);
+  assert.equal(concurrency.group,
+    "validate-marketplace-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}");
+  assert.equal(concurrency['cancel-in-progress'],
+    "${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}");
+  assert.deepEqual(jobs['action-pin-policy'].permissions, { contents: 'read' });
+  assert.deepEqual(jobs.validate.permissions, { contents: 'read', 'pull-requests': 'read' });
+});
+
 function runBlock(stepName) {
   const marker = `      - name: ${stepName}\n`;
   const start = workflow.indexOf(marker);
