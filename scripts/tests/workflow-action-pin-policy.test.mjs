@@ -357,6 +357,13 @@ test('pull_request validation executes fork head only on GitHub-hosted read-only
     /ref: \$\{\{ github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/,
   );
   assert.match(policyJob, /persist-credentials: false/);
+  assert.match(policyJob, /sparse-checkout-cone-mode: false/);
+  const sparse = policyJob.match(/sparse-checkout: \|\n((?: {12}\/.*\n)+)/)?.[1];
+  assert.deepEqual(sparse?.trim().split(/\s+/), [
+    '/.github/', '/governance/', '/ops/', '/schemas/', '/scripts/', '/package.json', '/package-lock.json',
+  ]);
+  assert.match(policyJob, /git ls-files --error-unmatch -t/);
+  assert.match(policyJob, /git diff --quiet HEAD/);
   assert.match(policyJob, /uses: actions\/setup-node@[0-9a-f]{40} # v5/);
   assert.match(policyJob, /run: npm ci --ignore-scripts/);
   assert.match(policyJob, /scripts\/tests\/workflow-action-pin-policy\.test\.mjs/);

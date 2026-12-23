@@ -167,7 +167,10 @@ test('report auto-fix rebinds every changed report and verifies its hash contrac
 
 test('normal validation rejects changed reports that do not match packaged bytes', () => {
   assert.match(verifyChangedReportHashContract, /github event|comparison SHA|VALIDATION_BASE_SHA/);
-  assert.match(verifyChangedReportHashContract, /git fetch --no-tags --depth=1 origin/);
+  assert.ok(verifyChangedReportHashContract.includes('if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then'));
+  assert.ok(verifyChangedReportHashContract.includes('git fetch --no-tags --depth=1 origin "$VALIDATION_BASE_SHA"'));
+  assert.ok(verifyChangedReportHashContract.includes('git fetch --no-tags --depth=1 --filter=blob:none origin "$VALIDATION_BASE_SHA"'));
+  assert.ok(runBlock('Setup isolated temporary workspace').includes('fetch --no-tags --depth 1 pull-head "$HEAD_SHA"'));
   assert.match(verifyChangedReportHashContract, /git diff --no-renames --name-only -z --diff-filter=ACMRT/);
   assert.match(verifyChangedReportHashContract, /skills\/\*\*\/SKILL\.md/);
   assert.match(verifyChangedReportHashContract, /pending\/\*\*\/SKILL\.md/);

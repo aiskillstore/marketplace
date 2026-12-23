@@ -101,6 +101,31 @@ jobs:
           repository: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          # The pin mutation test copies all five trees, including every contract test.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /governance/
+            /ops/
+            /schemas/
+            /scripts/
+            /package.json
+            /package-lock.json
+
+      - name: Verify policy inputs before installing dependencies
+        env:
+          EXPECTED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          inputs=(.github governance ops schemas scripts package.json package-lock.json)
+          git ls-files --error-unmatch -t -- "${inputs[@]}" > "$RUNNER_TEMP/policy-inputs"
+          if ! awk '$1 != "H" { exit 1 }' "$RUNNER_TEMP/policy-inputs"; then
+            echo "::error::Policy inputs missing from the sparse checkout"
+            exit 1
+          fi
+          git diff --quiet HEAD -- "${inputs[@]}"
 
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -635,7 +660,12 @@ jobs:
             exit 0
           fi
 
-          git fetch --no-tags --depth=1 origin "$VALIDATION_BASE_SHA"
+          # Compare trees only. The checked-out head still contains every package byte.
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 --filter=blob:none origin "$VALIDATION_BASE_SHA"
+          else
+            git fetch --no-tags --depth=1 origin "$VALIDATION_BASE_SHA"
+          fi
           CHANGED_ARTIFACTS="$RUNNER_TEMP/changed-report-artifact-paths-${GITHUB_RUN_ID}.bin"
           git diff --no-renames --name-only -z --diff-filter=ACMRT \
             "$VALIDATION_BASE_SHA" HEAD -- \
