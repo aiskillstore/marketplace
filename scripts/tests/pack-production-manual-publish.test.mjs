@@ -1024,7 +1024,7 @@ test('signature verification fails closed on a changed signed payload', () => {
   );
 });
 
-test('workflow separates public authority, credential-free runtime, and hosted completion', () => {
+test('workflow separates public authority, credential-free runtime, and isolated completion', () => {
   const workflow = readFileSync(join(REPO_ROOT, '.github/workflows/publish-pack-production-v4.yml'), 'utf8');
   assert.match(workflow, /workflow_dispatch:\n\s+inputs:\n\s+source_run_id:/);
   const inputs = workflow.slice(workflow.indexOf('    inputs:'), workflow.indexOf('\npermissions:'));
@@ -1094,7 +1094,7 @@ test('workflow separates public authority, credential-free runtime, and hosted c
   assert.match(runtime, /PACK_EVALUATOR_ACTIVITY_FILE=\/home\/packproxy\/evidence\/proxy-activity\.jsonl/);
   assert.match(runtime, /proxy-activity\.jsonl/);
   const completion = workflow.slice(workflow.indexOf('  complete:'));
-  assert.match(completion, /runs-on: ubuntu-latest/);
+  assert.match(completion, /^    runs-on:\n      group: ci-marketplace-main$/m);
   assert.doesNotMatch(completion, /name: pack-production-readback/);
   assert.match(completion, /secrets\.PACK_PRODUCTION_READBACK_KEY/);
   assert.doesNotMatch(completion, /secrets\.PACK_PRODUCTION_MANUAL_PUBLISH_KEY/);
