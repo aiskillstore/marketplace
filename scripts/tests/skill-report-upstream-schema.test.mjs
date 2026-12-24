@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 const schema = JSON.parse(readFileSync('schemas/skill-report.schema.json', 'utf8'));
-const testWorkflow = readFileSync('.github/workflows/test-recalculate-scores.yml', 'utf8');
+const testWorkflow = readFileSync('.github/workflows/test-recalculate-scores.yml', 'utf8') +
+  readFileSync('.github/workflows/test-recalculate-scores-main.yml', 'utf8');
 const meta = schema.properties.meta;
 
 test('strict report schema declares the complete CLI upstream metadata contract', () => {
