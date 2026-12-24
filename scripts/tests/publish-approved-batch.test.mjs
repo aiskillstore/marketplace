@@ -113,13 +113,22 @@ for (const {duplicates, staleSync = false, rejectFirst = false, callbackFailure 
     }
     const state=join(temp,'state.json');writeFileSync(state,JSON.stringify({prs,files,responses,refs,statuses,writes:[],prepushMode,pushes:0}));
     const realGit=execFileSync('which',['git'],{encoding:'utf8'}).trim();
-    writeFileSync(join(bin,'git'),`#!${process.execPath}\n`+`
-const fs=require('node:fs'),cp=require('node:child_process'),args=process.argv.slice(2);
-const state=JSON.parse(fs.readFileSync(process.env.TEST_STATE));
-if(args[0]==='push'){state.pushes++;fs.writeFileSync(process.env.TEST_STATE,JSON.stringify(state));}
-if(args[0]==='ls-remote'&&state.prepushMode==='main-advanced')process.stdout.write('f'.repeat(40)+'\\trefs/heads/main\\n');
-else {const r=cp.spawnSync(${JSON.stringify(realGit)},args,{stdio:'inherit'});process.exit(r.status??1);}
-`,{mode:0o755});
+    // Only pushes need to write fixture state. Forward normal Git calls without starting Node.
+    writeFileSync(join(bin, 'git'), `#!/bin/sh
+set -eu
+if [ "$1" = push ]; then
+  "$TEST_NODE" -e '
+    const fs = require("node:fs");
+    const state = JSON.parse(fs.readFileSync(process.env.TEST_STATE));
+    state.pushes++;
+    fs.writeFileSync(process.env.TEST_STATE, JSON.stringify(state));
+  '
+elif [ "$1" = ls-remote ] && [ "$TEST_MAIN_ADVANCED" = true ]; then
+  printf '%s\\trefs/heads/main\\n' '${'f'.repeat(40)}'
+  exit 0
+fi
+exec "$TEST_REAL_GIT" "$@"
+`, { mode: 0o755 });
     writeFileSync(join(bin,'gh'),`#!${process.execPath}\n`+`
 const fs=require('node:fs');const args=process.argv.slice(2);const endpoint=args.find(a=>a.startsWith('repos/')).replace('repos/aiskillstore/marketplace/','');
 const state=JSON.parse(fs.readFileSync(process.env.TEST_STATE));const post=args.includes('--method');let out;
@@ -139,7 +148,9 @@ fs.writeFileSync(process.env.TEST_STATE,JSON.stringify(state));process.stdout.wr
 `,{mode:0o755});
     writeFileSync(join(bin,'curl'),`#!${process.execPath}\nprocess.stdin.resume();process.stdin.on('end',()=>process.stdout.write(JSON.stringify({allowed:true,repositoryId:7})+'\\n200'));`,{mode:0o755});
     const run = (selected=prs) => new Promise(resolveRun => {
-      const child=spawn(process.execPath,[script],{cwd:root,env:{...process.env,PATH:`${bin}:${process.env.PATH}`,TEST_STATE:state,PR_NUMBERS:selected.map(p=>p.number).join(','),BATCH_ID:batchIdentity(selected.map(p=>publicationIdentity(p).correlation)),GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'aiskillstore/marketplace',GITHUB_RUN_ID:'123',SKILLSTORE_API_URL:`http://127.0.0.1:${server.address().port}`,SKILLSTORE_CALLBACK_TOKEN:'test-only',CACHE_INVALIDATE_SECRET:'local-test-only'}});
+      const child=spawn(process.execPath,[script],{cwd:root,env:{...process.env,PATH:`${bin}:${process.env.PATH}`,TEST_STATE:state,
+        TEST_REAL_GIT: realGit, TEST_NODE: process.execPath, TEST_MAIN_ADVANCED: String(prepushMode === 'main-advanced'),
+        PR_NUMBERS:selected.map(p=>p.number).join(','),BATCH_ID:batchIdentity(selected.map(p=>publicationIdentity(p).correlation)),GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'aiskillstore/marketplace',GITHUB_RUN_ID:'123',SKILLSTORE_API_URL:`http://127.0.0.1:${server.address().port}`,SKILLSTORE_CALLBACK_TOKEN:'test-only',CACHE_INVALIDATE_SECRET:'local-test-only'}});
       let output='';child.stdout.on('data',s=>output+=s);child.stderr.on('data',s=>output+=s);child.on('close',code=>resolveRun({code,output}));
     });
     const result=await run();

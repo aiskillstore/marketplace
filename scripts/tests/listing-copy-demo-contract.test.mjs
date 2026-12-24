@@ -96,12 +96,14 @@ test('preview remains a draft-only result and helpers never mutate base or input
  assert.deepEqual(s,prior);assert.deepEqual(base,snapshot);
 });
 test('CI filters and sparse checkout include both module and fixture sources',()=>{
- for(const path of ['.github/workflows/validate-marketplace.yml','.github/workflows/test-recalculate-scores.yml']){
-  const workflow=readFileSync(path,'utf8');
-  assert.equal((workflow.match(/- "scripts\/listing-copy-demo-\*\.mjs"/g)??[]).length,2);
+ const filter=/- "scripts\/listing-copy-demo-\*\.mjs"/g;
+ const validate=readFileSync('.github/workflows/validate-marketplace.yml','utf8');
+ assert.equal((validate.match(filter)??[]).length,2);
+ for(const file of ['test-recalculate-scores.yml','test-recalculate-scores-main.yml']){
+  const workflow=readFileSync('.github/workflows/'+file,'utf8');
+  assert.equal((workflow.match(filter)??[]).length,1);
+  assert.match(workflow,/sparse-checkout:[\s\S]*\n            docs\/proposals\n/);
  }
- const isolated=readFileSync('.github/workflows/test-recalculate-scores.yml','utf8');
- assert.match(isolated,/sparse-checkout:[\s\S]*\n            docs\/proposals\n/);
 });
 test('HTML discloses simulation, imports fixed fixture, uses safe text and no remote effects',()=>{
  const html=readFileSync('docs/proposals/listing-copy-demo.html','utf8');
