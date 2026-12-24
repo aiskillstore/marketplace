@@ -35,7 +35,7 @@ test('the scheduled drain is isolated from the incremental sync baseline', () =>
     scheduledWorkflow,
     /concurrency:\n\s+group: security-event-reconciler\n\s+cancel-in-progress: false/,
   );
-  assert.match(scheduledWorkflow, /runs-on: ubuntu-latest/);
+  assert.match(scheduledWorkflow, /runs-on:\n      group: ci-marketplace-main$/m);
   assert.match(scheduledWorkflow, /timeout-minutes: 20/);
 });
 
