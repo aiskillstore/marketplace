@@ -402,8 +402,8 @@ test('recalculate-scores workflow is manual-only, bounded, and fails closed', ()
 	assert.match(workflow, /--success-slugs-file "\$SUCCESS_SLUGS_FILE"/, 'workflow must materialize exact successes');
 	assert.match(workflow, /--failed-slugs-file "\$FAILED_SLUGS_FILE"/, 'workflow must materialize exact terminal failures');
 	assert.match(workflow, /name: score-closure-\$\{\{ github\.run_id \}\}/, 'score closure must cross jobs as an artifact');
-	assert.match(workflow, /cache-closure:[\s\S]*runs-on: ubuntu-latest/, 'cache closure must leave the self-hosted runner');
-	assert.match(workflow, /uses: \.\/\.github\/actions\/invalidate-cache/, 'hosted closure must reuse the bounded invalidation action');
+	assert.match(workflow, /cache-closure:[\s\S]*runs-on:\n      group: ci-marketplace-main$/m, 'cache closure must leave the scoring runner for the restricted main group');
+	assert.match(workflow, /uses: \.\/\.github\/actions\/invalidate-cache/, 'isolated closure must reuse the bounded invalidation action');
 	assert.match(workflow, /invalidate-artifacts: 'false'/, 'score recalculation must not invalidate unchanged skill artifacts');
 	assert.match(workflow, /invalidate-dependent-packs: 'false'/, 'score-only closure must not traverse unchanged Pack artifacts');
 	assert.doesNotMatch(workflow, /Batch cache invalidation failed; scores were already written/, 'cache failure must not be downgraded to a warning');

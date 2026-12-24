@@ -212,6 +212,7 @@ test('batch and individual receivers share one writer lock and sync reads the ex
   const single=parse(readFileSync('.github/workflows/on-pr-merge.yml','utf8'));
   const batch=parse(readFileSync('.github/workflows/publish-approved-batch.yml','utf8'));
   assert.equal(batch.concurrency.group,single.concurrency.group);
+  assert.deepEqual(batch.jobs.publish['runs-on'], { group: 'ci-marketplace-main' });
   assert.equal(batch.jobs.publish.if,"github.ref == 'refs/heads/main'");
   const sync=readFileSync('.github/workflows/sync-to-supabase.yml','utf8');
   assert.match(sync,/git log --format=%B "\$PUSH_BEFORE\.\.\$PUSH_SHA"/);
