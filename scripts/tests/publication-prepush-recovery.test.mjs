@@ -60,6 +60,36 @@ test('accepts the audited #4914 execution revision and still binds its receiver 
   assert.throws(() => verifyPrepushFailure(value), /Unaudited execution revision/);
 });
 
+// Any later commit that leaves the audited execution files untouched.
+const laterRevision = 'a'.repeat(40);
+const auditedFiles = JSON.parse(readFileSync(new URL('../publication-audited-executions.json', import.meta.url), 'utf8'))[0].files;
+function laterRun(files = auditedFiles) {
+  const value = fixture();
+  value.run.head_sha = laterRevision;
+  value.receiverBlob = files['scripts/publish-approved-batch.mjs'];
+  const io = readers(value);
+  const request = path => {
+    const directory = /^contents\/(scripts|\.github\/workflows)\?ref=a{40}$/.exec(path)?.[1];
+    if (!directory) return io.request(path);
+    return Object.entries(files).filter(([file, sha]) => sha && file.slice(0, file.lastIndexOf('/')) === directory)
+      .map(([file, sha]) => ({ type: 'file', path: file, sha }));
+  };
+  return { request, readJobLog: io.readJobLog };
+}
+
+test('a later commit with byte-identical audited execution files reconciles without a new registration', () => {
+  const input = reservation();
+  assert.deepEqual(reconcilePrepushReservations(input, laterRun()).prepushSafeRefs, input.refs.map(r => r.ref));
+});
+
+for (const file of Object.keys(auditedFiles)) {
+  test(`a later commit stays blocked when ${file} changed or is missing`, () => {
+    for (const sha of ['0'.repeat(40), undefined]) {
+      assert.throws(() => reconcilePrepushReservations(reservation(), laterRun({ ...auditedFiles, [file]: sha })));
+    }
+  });
+}
+
 test('only proved pre-push reservations allow one fresh attempt; history is unmodified', () => {
   const input = reservation(), before = structuredClone(input);
   const result = reconcilePrepushReservations(input, readers());
