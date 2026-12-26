@@ -25,6 +25,8 @@ const auditedReceiverRevisions = new Map([
   // Independently inspected 2026-11-12 execution: unchanged workflow/imports;
   // only the preceding audited revision registration and tests differ.
   ['51965b79d69e82e99d7adf2602fca28be16788d5', '99e203b5bf8a47478db755e2845f2653bdbf6805'],
+  // #4914 run 51841724360: rejected by the pre-push main check after #4916 merged.
+  ['9e230bb26f644e9a8396b92b7ccd92a8361d7923', '115d461bd87a96215cb90145fd0cf6676ee963b0'],
 ]);
 const repo = 'aiskillstore/marketplace';
 

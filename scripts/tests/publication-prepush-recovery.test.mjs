@@ -51,6 +51,15 @@ function readers(value = fixture()) {
   };
 }
 
+test('accepts the audited #4914 execution revision and still binds its receiver blob', () => {
+  const value = fixture();
+  value.run.head_sha = '9e230bb26f644e9a8396b92b7ccd92a8361d7923';
+  value.receiverBlob = '115d461bd87a96215cb90145fd0cf6676ee963b0';
+  assert.deepEqual(verifyPrepushFailure(value), { runId: 12, jobId: 34, batchId: 'b'.repeat(64) });
+  value.receiverBlob = '99e203b5bf8a47478db755e2845f2653bdbf6805';
+  assert.throws(() => verifyPrepushFailure(value), /Unaudited execution revision/);
+});
+
 test('only proved pre-push reservations allow one fresh attempt; history is unmodified', () => {
   const input = reservation(), before = structuredClone(input);
   const result = reconcilePrepushReservations(input, readers());
