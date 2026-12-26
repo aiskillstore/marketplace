@@ -1,0 +1,80 @@
+name: Publish to PyPI and Official MCP Registry
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  publish-pypi:
+    name: Build & Publish to PyPI
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Run unit & integration tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check --strict dist/*
+          python tests/check_wheel.py dist/*.whl
+
+      - name: Publish package to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
+
+  publish-mcp-registry:
+    name: Publish to Official MCP Registry
+    needs: publish-pypi
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Wait for PyPI package visibility
+        run: |
+          python - <<'PY'
+          import json, time, urllib.request
+          pkg = json.load(open("server.json", encoding="utf-8"))
+          ver = pkg["version"]
+          url = f"https://pypi.org/pypi/hongyan-mcp/{ver}/json"
+          for i in range(24):
+              try:
+                  with urllib.request.urlopen(url, timeout=10) as r:
+                      if r.status == 200:
+                          print(f"PyPI visible: {url}")
+                          raise SystemExit(0)
+              except Exception as exc:
+                  print(f"Attempt {i + 1}/24 waiting for PyPI: {exc}")
+              time.sleep(5)
+          raise SystemExit("Timed out waiting for PyPI release visibility")
+          PY
+
+      - name: Install mcp-publisher
+        run: |
+          curl -sSL https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz -o mcp-publisher.tar.gz
+          tar -xzf mcp-publisher.tar.gz
+          sudo mv mcp-publisher /usr/local/bin/mcp-publisher
+          mcp-publisher --version
+
+      - name: Authenticate & publish server.json
+        run: |
+          mcp-publisher login github-oidc
+          mcp-publisher publish
