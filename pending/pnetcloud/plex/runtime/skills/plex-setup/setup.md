@@ -99,6 +99,9 @@ markers. If instruction integration is declined, omit the flag; retain any exist
 managed block and report if it needs a refresh.
 
 The resolver handles conflicts, backups, retired roles, receipts and rollback.
+Before applying, disclose that private backups under `.plex/backups/` can include
+complete client settings. Keep them out of source control. After verifying the
+result, the owner may remove obsolete run folders if rollback is no longer needed.
 Interactive **Reconfigure** explicitly regenerates edited receipt-owned role files
 from the selected profile and preset overrides after showing their paths. It backs
 up their exact previewed content; changed-after-preview files still block apply.

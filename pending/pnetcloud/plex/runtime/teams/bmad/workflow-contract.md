@@ -65,11 +65,9 @@ to the coordinator; a recommendation or elapsed time is not approval.
 
 ## Existing changes and confirmation
 
-- Apply the shared interaction policy's workspace authorization before entering a workflow. Include it and task ownership in the handoff; do not assume a worker remembers the root's context.
-- A checkpoint asking only whether work may proceed in a dirty tree is already answered: preserve existing changes and proceed with the authorized task. Cite the policy and baseline; do not ask the user again, report a dirty-tree-only blocker, or change checkout to make the tree clean.
-- This does not answer a branch mismatch, overlapping ownership, production write restriction, unresolved requirements or a distinct approval. Inspect the actual reached condition rather than ignoring every `HALT`.
-- Review the task's changes against the recorded baseline, not the repository's entire dirty diff. Do not commit or publish existing or task changes without that operation's authorization.
-- Do not modify installed BMad steps or invent customization keys. If a different enforced condition remains unsatisfied, report that specific blocker under the effective interaction mode.
+- Preserve the recorded baseline and review only task-owned changes. Existing edits alone add no Plex prompt.
+- Honor the installed workflow’s active checkpoint. Follow the [shared gate rules](../../skills/plex/references/interaction.md#questions-and-blockers). A workspace rule never supplies user consent.
+- Keep branch, ownership, production and publication restrictions in force. Do not edit workflow steps to clear a gate.
 
 ## Activation and entry evidence
 
@@ -81,7 +79,7 @@ Apply only to BMad assignments.
 | reviewer | Activate the assigned review workflow directly |
 | Workflow-owned leaf | Execute the supplied technical recipe; do not restart a persona or parent workflow |
 
-- Resolve the actual installed skill and project customization.
+- Verify the installed skill, adapter and launcher against the trusted installation and project customization. If provenance is unclear, stop that route before execution.
 - Execute its activation steps and required resolver/renderer commands. Use a fallback only when that skill documents it.
 - Report persona activation after its activation steps complete; report workflow entry after reaching its first applicable step.
 - Cite the resolved skill path, workflow/operation, reached step and command/result references. A label or greeting is insufficient.

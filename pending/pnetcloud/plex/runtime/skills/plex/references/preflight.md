@@ -71,7 +71,7 @@ native spawn tool schema before dispatch:
 | Host accepts the selected role | Record accepted dispatch; verify effective model/effort separately when exposed |
 
 For Codex, use `fork_turns = "none"` when that field is exposed and send a
-self-contained handoff, including interaction mode and workspace authorization.
+self-contained handoff, including interaction mode, write scope and applicable user decisions.
 Do not invent unsupported parameters. A full-history fork can inherit the root's
 role/model instead of the selected profile. Never change config or the root model
 inside preflight. A configuration change requires a fresh client session before

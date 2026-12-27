@@ -21,9 +21,9 @@
 
 ## Workspace ownership
 
-- Existing uncommitted changes alone do not require confirmation. Work in the selected checkout; record its initial status and relevant pre-existing diff before assigning writes.
+- Plex adds no prompt for uncommitted changes alone. Record the initial status and relevant diff before assigning writes.
 - Assign task files and preserve all pre-existing changes, including unrelated hunks inside assigned files. File ownership does not imply ownership of their entire diff.
-- Pass this authorization, the initial state and write scope to every writer and workflow. A dirty-tree-only confirmation is already answered by this policy; it grants no other approval.
+- Pass the baseline, write scope and any explicit user decisions to each writer. Workspace policy is not consent.
 - Re-read affected files before editing. A conflicting concurrent edit or changes that cannot be separated block only the affected work; continue independent assignments.
 - Do not create worktrees, switch branches, stash, reset, clean or commit to satisfy a clean-tree check without explicit authorization for that operation.
 - Branch mismatches, production restrictions, missing task authority and required reviews remain separate checks.
@@ -38,10 +38,10 @@
    request permission solely to change methods. A host denial, changed action,
    scope or effects, boundary crossing or unclear authority goes to the actual
    authority owner.
-3. Answer from existing authority, including the workspace policy above. Cite that authority to the executor; do not ask again for an already authorized action. Never fabricate consent.
+3. Reuse an explicit decision only when it covers the same action, scope and effects. Cite its source.
 4. Relay unresolved user decisions in `interactive` or `balanced`. In `balanced`, group necessary questions into one concise request with a recommendation.
 5. Continue independent work while an answer is pending.
-6. For a required checkpoint, resume the same assignment after an actual answer or an authorized headless transition. In `auto`, block only dependent work if neither exists. Report the missing decision and preserve completed artifacts.
+6. Honor each required checkpoint. Resume only with an explicit user decision or a supported, authorized noninteractive transition for that exact gate. Otherwise in `auto`, report the missing decision and block only dependent work.
 
 Incomplete requirements are not approved implementation inputs.
 
