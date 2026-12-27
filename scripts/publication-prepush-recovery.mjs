@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
@@ -108,7 +109,69 @@ function failedReceiverEvidence({ run, jobs, log, prNumber }, tokenPin = histori
   return { job, batchId, input, lines };
 }
 
-export function verifyPrepushFailure(evidence) {
+// A failure posted by the catch block is NOT by itself evidence: a push can
+// land even if git or the subsequent ref read fails. New audited receivers
+// distinguish "never invoked push" from "no successful acknowledgement".
+export const stoppedBeforePush = 'Batch publication stopped before push';
+const legacyFailure = 'Batch publication requires inspection; no automatic replay';
+const trustedBot = s => s.creator?.id === 254047988 && s.creator.login === 'ai-skill-store[bot]';
+
+function verifyInterruptedClaim({ run, lines, input }, request) {
+  // Older audited receivers first create BOTH pending statuses for EVERY
+  // member. A complete status history ending in the failure pair but missing
+  // the correlated pending receipt proves the claim loop was interrupted.
+  // The same POST error with both pending receipts could be cleanup AFTER push.
+  const start = lines.indexOf('##[group]Run node scripts/publish-approved-batch.mjs');
+  const body = lines.indexOf('##[endgroup]', start + 1);
+  const end = lines.indexOf('Post job cleanup.', body + 1);
+  const step = lines.slice(body + 1, end);
+  const command = /^Command failed: gh api repos\/aiskillstore\/marketplace\/statuses\/([a-f0-9]{40}) --method POST --input -$/;
+  const sha = command.exec(step.at(-4))?.[1];
+  assert.ok(start >= 0 && body > start && end > body && sha
+    && lines.slice(start, body).some(line => line.trimEnd() === '  REVIEWED_PART:')
+    && step.at(-5) === 'unexpected end of JSON input' && step.at(-3) === step.at(-5)
+    && step.at(-2) === '' && step.at(-1) === '##[error]Process completed with exit code 1.'
+    && step.slice(0, -5).every(line => !/push|Command failed:|##\[error\]|unexpected end of JSON input/i.test(line)),
+    'No exact interrupted status write');
+  const owners = request(`commits/${sha}/pulls?per_page=100`);
+  assert.ok(Array.isArray(owners) && owners.length < 100, 'Incomplete failed merge inventory');
+  const matches = owners.filter(p => p.merge_commit_sha === sha && input.includes(String(p.number)));
+  assert.ok(matches.length === 1 && /^[a-f0-9]{40}$/.test(matches[0].head?.sha), 'Unbound failed merge');
+  const [pr] = matches;
+  const digest = createHash('sha256').update(`submission-pr-${pr.number}-${pr.head.sha}-${sha}`).digest('hex');
+  const statuses = request(`commits/${sha}/statuses?per_page=100`);
+  assert.ok(Array.isArray(statuses) && statuses.length < 100, 'Incomplete failed claim history');
+  const history = statuses.filter(s => s.target_url === `https://github.com/${repo}/actions/runs/${run.id}`);
+  assert.ok(history.every(trustedBot) && [2, 3].includes(history.length)
+    && history[0].context === `agentcrew/publication/${digest}`
+    && history[0].state === 'failure' && history[0].description === legacyFailure
+    && history[1].state === 'failure' && history[1].description === 'Exact publication attempt failed'
+    && new RegExp(`^agentcrew/publication-attempt/${digest}/[0-9]{13}-[1-9][0-9]*$`).test(history[1].context)
+    && (history.length === 2 || (history[2].context === history[1].context && history[2].state === 'pending'
+      && history[2].description === 'Exact publication attempt is running')), 'Unproved interrupted claim');
+  const attempt = history[1].context.split('/').at(-1);
+  const path = `tags/agentcrew-dispatch-outbox/publication/${digest}/${attempt}`;
+  const ref = request(`git/ref/${path}`);
+  assert.ok(ref.ref === `refs/${path}` && ref.object.type === 'commit' && ref.object.sha === sha, 'Unbound interrupted outbox');
+  return sha;
+}
+
+function verifyUnpublishedMain(revision, prNumber, request) {
+  const main = request('git/ref/heads/main');
+  const head = main.object?.sha;
+  assert.ok(main.ref === 'refs/heads/main' && main.object.type === 'commit' && /^[a-f0-9]{40}$/.test(head), 'Unverified main');
+  if (head === revision) return head;
+  const comparison = request(`compare/${revision}...${head}?per_page=100`);
+  const commits = comparison.commits;
+  assert.ok(comparison.status === 'ahead' && comparison.behind_by === 0 && comparison.base_commit?.sha === revision
+    && comparison.merge_base_commit?.sha === revision && Array.isArray(commits) && commits.length <= 100
+    && commits.length === comparison.total_commits && commits.length === comparison.ahead_by && commits.at(-1)?.sha === head
+    && commits.every(c => typeof c.commit?.message === 'string'
+      && !c.commit.message.includes(`AgentCrew-Publication: submission-pr-${prNumber}-`)), 'Published or incomplete main history');
+  return head;
+}
+
+export function verifyPrepushFailure(evidence, reservation, request) {
   const { run, receiverBlob, files } = evidence;
   let tokenPin = historicalTokenPin;
   if (auditedReceiverRevisions.has(run.head_sha)) {
@@ -119,7 +182,22 @@ export function verifyPrepushFailure(evidence) {
     tokenPin = tokenByWorkflow.get(files['.github/workflows/publish-approved-batch.yml']);
     assert.ok(tokenPin, 'Unaudited token step');
   }
-  const { job, batchId, lines } = failedReceiverEvidence(evidence, tokenPin);
+  const { job, batchId, lines, input } = failedReceiverEvidence(evidence, tokenPin);
+  const phased = files && auditedExecutions.some(entry => entry.prepushReceipt === true && isDeepStrictEqual(entry.files, files));
+  if (phased || (files && reservation && !lines.includes('Main advanced; re-preflight required'))) {
+    assert.ok(job.run_id === run.id && job.run_attempt === 1 && job.status === 'completed'
+      && job.head_sha === run.head_sha && job.head_branch === run.head_branch, 'Unbound receiver job');
+    const { history, context, attemptContext } = reservation;
+    const failures = history.filter(s => s.state === 'failure');
+    assert.ok(failures.length === 2 && failures[0].context === context
+      && failures[0].description === (phased ? stoppedBeforePush : legacyFailure)
+      && failures[1].context === attemptContext && failures[1].description === 'Exact publication attempt failed',
+      'No exact pre-push failure pair');
+    const interruptedMerge = phased ? undefined : verifyInterruptedClaim({ run, lines, input }, request);
+    const verifiedMain = verifyUnpublishedMain(run.head_sha, evidence.prNumber, request);
+    return { runId: run.id, jobId: job.id, batchId, verifiedMain, interruptedMerge,
+      kind: phased ? 'stopped-before-push' : 'interrupted-claim' };
+  }
   const failure = lines.indexOf('Main advanced; re-preflight required');
   assert.ok(failure >= 0 && lines.lastIndexOf('Main advanced; re-preflight required') === failure
     && lines[failure + 1] === '##[error]Process completed with exit code 1.', 'No exact terminal pre-push failure');
@@ -212,8 +290,7 @@ export function reconcilePrepushReservations({ statuses, refs, digest, merge, pr
   if (!relevant.length) return { statuses, prepushSafeRefs: [], proofs: [] };
   const runs = new Map();
   for (const status of relevant) {
-    assert.ok(['pending', 'failure'].includes(status.state) && status.creator?.id === 254047988
-      && status.creator.login === 'ai-skill-store[bot]', 'Reservation is not a trusted no-push failure');
+    assert.ok(['pending', 'failure'].includes(status.state) && trustedBot(status), 'Reservation is not a trusted no-push failure');
     const id = /^https:\/\/github\.com\/aiskillstore\/marketplace\/actions\/runs\/([1-9][0-9]*)$/.exec(status.target_url ?? '')?.[1];
     assert.ok(id, 'Unbound receiver reservation');
     if (!runs.has(id)) runs.set(id, []);
@@ -228,6 +305,7 @@ export function reconcilePrepushReservations({ statuses, refs, digest, merge, pr
     const attempt = attemptContexts[0].slice(attemptPrefix.length);
     assert.match(attempt, /^\d{13}-[1-9]\d*$/);
     const refName = `refs/tags/agentcrew-dispatch-outbox/publication/${digest}/${attempt}`;
+    assert.ok(!prepushSafeRefs.includes(refName), 'Reused receiver outbox');
     const matched = refs.filter(r => r.ref === refName);
     assert.ok(matched.length === 1 && matched[0].object.type === 'commit' && matched[0].object.sha === merge, 'Missing exact failed outbox');
     const run = request(`actions/runs/${id}`);
@@ -242,7 +320,7 @@ export function reconcilePrepushReservations({ statuses, refs, digest, merge, pr
     }
     proofs.push(run.id === mainRefRejection.runId
       ? verifyMainRefRejection(evidence, { digest, merge, refName, history, context, attemptContext: attemptContexts[0] }, request)
-      : verifyPrepushFailure(evidence));
+      : verifyPrepushFailure(evidence, { history, context, attemptContext: attemptContexts[0] }, request));
     prepushSafeRefs.push(refName);
   }
   return { statuses: statuses.filter(s => !relevant.includes(s)), prepushSafeRefs, proofs };
