@@ -22,6 +22,28 @@ test('malformed upstream frontmatter has an explicit rejected outcome while syst
   assert.equal(JSON.parse(rejected.stdout).outcome,'rejected');
   assert.notEqual(run(join(root,'does-not-exist')).status,0);
 }));
+test('submission CLI checks the original name and metadata before returning a plan', () => withDirectory(root => {
+  const skill = join(root, 'skills', 'demo');
+  mkdirSync(skill, { recursive: true });
+  function discover(content) {
+    writeFileSync(join(skill, 'SKILL.md'), content);
+    const result = spawnSync(process.execPath, [
+      'scripts/discover-submission-skills.mjs', '--source-dir', root, '--report-rejection',
+    ], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  }
+  const valid = '---\nname: text-to-voice-note\ndescription: demo\n---\n';
+  for (const content of [valid.replace('text-to-voice-note', 'text_to_voice_note'),
+    valid.replace('text-to-voice-note', 'x'.repeat(65)), '# demo', valid.replace('description: demo', '')]) {
+    const rejected = discover(content);
+    assert.equal(rejected.outcome, 'rejected');
+    assert.equal(rejected.reasonCode, 'invalid_skill_frontmatter');
+    assert.equal(rejected.skills, undefined);
+  }
+  assert.deepEqual(discover('\uFEFF' + valid).skills, [{ path: 'skills/demo', slug: 'text-to-voice-note' }]);
+}));
+
 const READY_SHA = '2'.repeat(40);
 const SLUG_ALIAS_REGISTRY = JSON.parse(readFileSync(
   new URL('../../governance/submission-slug-aliases.json', import.meta.url),
@@ -439,6 +461,7 @@ test('pure Chinese path and frontmatter use an exact repository-bound alias', ()
   };
 
   assert.deepEqual(discoverSubmissionSkills({
+    requireMarketplaceMetadata: true,
     sourceDir: root,
     skillPath: '装修方案诊断',
     explicitPath: true,
