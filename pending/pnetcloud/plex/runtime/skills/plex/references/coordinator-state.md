@@ -106,6 +106,12 @@ The checker also requires unique IDs, one valid primary reference, bounded array
 required open-item fields and a resume condition for every paused item. It rejects
 an active count above two unless the state records a sufficient user override.
 
+Keep credentials, tokens, private messages and raw logs out of state. Use references
+to protected sources. Create private directories (0700) and files (0600) or
+equivalent host protections. If access cannot be restricted, keep state in context.
+The checker rejects common credential patterns before printing or migrating state.
+It cannot detect every secret. Replace sensitive values with references before saving.
+
 Before creating the first state file, ensure its path is ignored by Git. Check that
 the session path is not already tracked, then run `git check-ignore -q --no-index`
 for `.plex/work/<session-id>.md` (or the carried legacy path). If Git does not
