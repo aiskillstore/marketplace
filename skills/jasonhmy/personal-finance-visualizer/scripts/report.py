@@ -15,6 +15,10 @@ ASSETS = Path(__file__).resolve().parents[1] / "assets"
 MAX_BYTES = 25 * 1024 * 1024
 
 
+class DuplicateCSVHeader(ValueError):
+    """A header-only error that the CLI can display without exposing row values."""
+
+
 def load_input(raw, *, currency=None, start=None, end=None, language=None):
     if len(raw) > MAX_BYTES:
         raise ValueError("Input is larger than 25 MiB. Split it into smaller reports.")
@@ -25,7 +29,12 @@ def load_input(raw, *, currency=None, start=None, end=None, language=None):
         if not all([currency, start, end]):
             raise ValueError("CSV requires --currency, --start and --end.")
         reader = csv.DictReader(io.StringIO(content))
-        if not {"id", "date", "amount", "kind"}.issubset(reader.fieldnames or []):
+        headers = set()
+        for name in reader.fieldnames or []:
+            if name in headers:
+                raise DuplicateCSVHeader(f"Duplicate CSV header: {name!r}")
+            headers.add(name)
+        if not {"id", "date", "amount", "kind"}.issubset(headers):
             raise ValueError("CSV requires id, date, amount and kind columns. See references/schema.md.")
         rows = list(reader)
         data = dict(schemaVersion=1, currency=currency, coverage=dict(start=start,end=end),
@@ -137,6 +146,9 @@ def main():
             finally:
                 server.server_close()
         return 0
+    except DuplicateCSVHeader as error:
+        print(error, file=sys.stderr)
+        return 1
     except (OSError, UnicodeError, ValueError, TypeError):
         print("Unable to prepare the report. Check input schema, UTF-8 encoding, CSV options and a new writable export path. No source data was modified.", file=sys.stderr)
         return 1
