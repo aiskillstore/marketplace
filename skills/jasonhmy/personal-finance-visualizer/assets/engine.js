@@ -51,7 +51,8 @@
       const incomeType = t.incomeType || 'other', purpose = t.purpose || 'other';
       if (!['salary','support','other'].includes(incomeType) || !['loan','reimbursement','other'].includes(purpose)) fail('Invalid income or transfer classification.');
       if (!groups.includes(group)) fail('Invalid expense group.');
-      const share = t.share == null || t.share === '' ? 1 : Number(t.share);
+      let share = t.share ?? 1;
+      if (typeof share === 'string') share = share.trim() === '' ? 1 : Number(share);
       if (!Number.isFinite(share) || share < 0 || share > 1 || Math.abs(share * 10000 - Math.round(share * 10000)) > 1e-8) fail('Share must be between zero and one with at most four decimal places.');
       if (t.kind !== 'expense' && share !== 1) fail('Personal shares apply only to expenses.');
       const bankStatus=t.bankStatus==null||t.bankStatus===''?'posted':t.bankStatus;
