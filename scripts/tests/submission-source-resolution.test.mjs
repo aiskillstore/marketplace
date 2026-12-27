@@ -41,7 +41,8 @@ test('submission CLI checks the original name and metadata before returning a pl
     assert.equal(rejected.reasonCode, 'invalid_skill_frontmatter');
     assert.equal(rejected.skills, undefined);
   }
-  assert.deepEqual(discover('\uFEFF' + valid).skills, [{ path: 'skills/demo', slug: 'text-to-voice-note' }]);
+  assert.equal(discover('\uFEFF' + valid).reasonCode, 'invalid_skill_frontmatter');
+  assert.deepEqual(discover(valid).skills, [{ path: 'skills/demo', slug: 'text-to-voice-note' }]);
 }));
 
 const READY_SHA = '2'.repeat(40);

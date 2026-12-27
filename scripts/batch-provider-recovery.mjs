@@ -54,6 +54,31 @@ export function verifyCallbacks(reports, callbacks) {
   for (const c of callbacks) assert.deepEqual([...c.skill_slugs].sort(),reports.filter(r=>r.submissionId===c.submission_id).map(r=>r.slug).sort(),'Callback scope mismatch');
 }
 
+// Only a confirmed BOM rejection in a single-skill submission can be
+// subtracted from a historical batch. Never retry a content failure as an
+// absent source-gate projection, or consume a partial submission callback.
+export function partitionBatch(log,reports,callbacks,readBytes) {
+  const errors=[...log.matchAll(/✗ Error syncing ([a-z0-9]+(?:-[a-z0-9]+)*): Invalid SKILL\.md - Missing YAML frontmatter \(must start with ---\)\r?$/gm)];
+  if (!errors.length) return {reports,callbacks,quarantine:[],outcomes:verifyOriginalOutcomes(log,reports)};
+  const synced=[...log.matchAll(/✓ Synced: ([a-z0-9]+(?:-[a-z0-9]+)*)\r?$/gm)].map(m=>m[1]);
+  const rejected=errors.map(m=>m[1]);
+  assert.ok(synced.length && (log.match(/✗ Error syncing /g)??[]).length===rejected.length,'Mixed or unknown failure');
+  const summaries=log.split(/\r?\n/).filter(line=>!line.includes('##[error]') && /Sync complete: \d+ synced, \d+ errors$/.test(line));
+  assert.ok(summaries.length===1 && summaries[0].endsWith(`Sync complete: ${synced.length} synced, ${rejected.length} errors`),'Unverified batch summary');
+  assert.deepEqual([...synced,...rejected].sort(),reports.map(r=>r.slug).sort(),'Incomplete original outcomes');
+  verifyCallbacks(reports,callbacks);
+  const quarantine=reports.filter(r=>rejected.includes(r.slug));
+  for (const r of quarantine) {
+    assert.equal(reports.filter(x=>x.submissionId===r.submissionId).length,1,'Mixed submission requires inspection');
+    const bytes=readBytes(r);
+    assert.equal(hash(bytes),r.content_hash,'Unverified original SKILL.md');
+    assert.ok(/^\uFEFF---\r?\n/.test(bytes.toString('utf8')),'No original BOM');
+  }
+  return {reports:reports.filter(r=>synced.includes(r.slug)),
+    callbacks:callbacks.filter(c=>!quarantine.some(r=>r.submissionId===c.submission_id)),
+    quarantine,outcomes:{synced,failed:[]}};
+}
+
 // This proof describes the actual atomic publisher push. A later runtime commit
 // may contain pending approvals, but may not change any published Skill tree.
 export async function loadBatch(id, currentSha=process.env.GITHUB_SHA) {
@@ -131,16 +156,33 @@ export async function loadBatch(id, currentSha=process.env.GITHUB_SHA) {
   const providerJob=originalJobs.jobs.filter(j=>j.steps?.some(s=>s.name==='Sync skills to Supabase'));
   assert.equal(providerJob.length,1);
   const raw=createGithubEvidenceReader();
-  const outcomes=verifyOriginalOutcomes(raw(`repos/${repo}/actions/jobs/${providerJob[0].id}/logs`).toString('utf8'),reports);
-  return {run,reports,callbacks,publisherId,outcomes};
+  const log=raw(`repos/${repo}/actions/jobs/${providerJob[0].id}/logs`).toString('utf8');
+  const plan=partitionBatch(log,reports,callbacks,r=>execFileSync('git',['cat-file','blob',`${run.head_sha}:${r.root}/SKILL.md`]));
+  return {run,publisherId,...plan};
 }
 async function projection(r) {
   const skills=await providerRead('skills',['slug',r.slug],skillColumns);
   const artifacts=await providerRead('skill_artifact_versions',skills[0]?.current_artifact_version_id ? ['id',skills[0].current_artifact_version_id] : ['source_path',r.root],artifactColumns);
   return {skills,artifacts};
 }
+export async function verifyQuarantine(plan,readProjection=projection,read=providerRead) {
+  for (const r of plan.quarantine) {
+    const p=await readProjection(r);
+    assert.equal(classifyProjection(r,p.skills,p.artifacts),'initial','Quarantined projection changed');
+    const rows=await read('submissions',['id',r.submissionId],'status,pr_number,workflow_run_id,published_at,published_skill_slugs');
+    assert.equal(rows.length,1);
+    const [row]=rows;
+    assert.ok(row.pr_number===r.prNumber && String(row.workflow_run_id)===String(plan.publisherId)
+      && row.status==='approved' && row.published_at===null
+      && (row.published_skill_slugs===null || (Array.isArray(row.published_skill_slugs) && !row.published_skill_slugs.length)),
+      'Unverified quarantined callback state');
+    console.log(JSON.stringify({quarantined:r.slug,reason:'SKILL.md UTF-8 BOM',contentHash:r.content_hash}));
+  }
+}
+
 export async function prepareBatch(id) {
   const plan=await loadBatch(id);
+  await verifyQuarantine(plan);
   const pending=[],reused=[];
   for(const r of plan.reports) {
     const p=await projection(r);
@@ -161,6 +203,7 @@ export async function prepareBatch(id) {
   console.log(JSON.stringify({failedRunId:plan.run.id,initial:pending.map(r=>r.slug),reused:reused.map(r=>r.slug)}));
 }
 export async function verifyBatchProviders(plan) {
+  await verifyQuarantine(plan);
   for (const r of plan.reports) {
     const p=await projection(r); assert.equal(classifyProjection(r,p.skills,p.artifacts),'reuse','Provider still absent');
   }
