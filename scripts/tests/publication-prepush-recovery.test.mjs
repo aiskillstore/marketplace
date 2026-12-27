@@ -1,5 +1,6 @@
 import { successfulPush, publicationRoot } from './fixtures/publication-baseline.mjs';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { verifyPrepushFailure, reconcilePrepushReservations } from '../publication-prepush-recovery.mjs';
 import { chooseAttempt, main, publicationIdentity } from '../continue-merged-publications.mjs';
@@ -80,6 +81,35 @@ function laterRun(files = auditedFiles) {
 test('a later commit with byte-identical audited execution files reconciles without a new registration', () => {
   const input = reservation();
   assert.deepEqual(reconcilePrepushReservations(input, laterRun()).prepushSafeRefs, input.refs.map(r => r.ref));
+});
+
+test('current workflow requires matching token run and post steps, distinct from historical pins', () => {
+  const records = JSON.parse(readFileSync(new URL('../publication-audited-executions.json', import.meta.url), 'utf8'));
+  const workflow = '.github/workflows/publish-approved-batch.yml';
+  const bytes = readFileSync(new URL('../../' + workflow, import.meta.url));
+  const blob = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  const upgraded = records.filter(({ files }) => files[workflow] === blob);
+  assert.ok(upgraded.length > 0);
+  const oldPin = beforeSteps.find(step => step.includes('create-github-app-token@')).split('@')[1];
+  const newPin = /uses: actions\/create-github-app-token@([0-9a-f]{40})\b/.exec(bytes.toString())[1];
+  assert.notEqual(oldPin, newPin);
+  for (const { files } of upgraded) {
+    const value = fixture();
+    value.run.head_sha = laterRevision;
+    value.files = files;
+    value.receiverBlob = files['scripts/publish-approved-batch.mjs'];
+    const steps = value.jobs.jobs[0].steps.filter(step => step.name.includes('create-github-app-token@'));
+    assert.equal(steps.length, 2);
+    assert.throws(() => verifyPrepushFailure(value), /Unreviewed execution steps/);
+    steps[0].name = steps[0].name.replace(oldPin, newPin);
+    assert.throws(() => verifyPrepushFailure(value), /Unreviewed execution steps/);
+    steps[1].name = steps[1].name.replace(oldPin, newPin);
+    assert.equal(verifyPrepushFailure(value).runId, 12);
+    assert.throws(() => verifyPrepushFailure({ ...value, files: auditedFiles,
+      receiverBlob: auditedFiles['scripts/publish-approved-batch.mjs'] }), /Unreviewed execution steps/);
+    assert.throws(() => verifyPrepushFailure({ ...value, log: value.log.replace('Main advanced; re-preflight required',
+      'Publication push outcome requires inspection') }), /No exact terminal/);
+  }
 });
 
 for (const file of Object.keys(auditedFiles)) {
