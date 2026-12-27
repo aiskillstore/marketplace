@@ -46,7 +46,7 @@ These fields encode the prepared report; they do not prove that a transaction is
 - Optional `purpose` is `loan`, `reimbursement` or `other` (default). Only explicit `loan` transfers contribute to confirmed loan metrics. Settlement rules still apply to all confirmed allocations.
 - Optional `merchant` groups descriptions from the same confirmed merchant; when absent, the report uses `description` for merchant rings.
 - `category`, `description`, `merchant`, `account` and `source` are plain text. Use account aliases, not account numbers. Source references should identify a private original without embedding its contents or absolute filesystem path.
-- `share` defaults to 1 and is between 0 and 1, with up to four decimal places. Apply only a user-confirmed personal share to expenses. Bank amounts remain unchanged. Calculation retains fractional cents; display rounds once.
+- `share` defaults to 1 when omitted, `null`, empty or whitespace-only. Otherwise use a number or numeric string between 0 and 1 with up to four decimal places. Both `0` and `"0"` mean zero. Apply only a user-confirmed personal share to expenses. Bank amounts remain unchanged. Calculation retains fractional cents; display rounds once.
 - Optional `bankStatus` is `posted` (default) or `pending`. Use `pending` only for an expense that the user has confirmed as a real purchase while the bank still shows it as pending. It counts toward personal spending and the daily allowance, but not toward bank-date cash movement until it posts. Keep one record per purchase: when the posted record arrives, replace the pending one only after matching them on clear evidence such as account, amount and description. Ask before applying a changed amount or treating the purchase as cancelled; a pending record that is missing from a later export is not cancelled by that alone. Leave out pending records the user has not confirmed.
 - `notes` is a list of plain-text limitations, definitions and source coverage notes.
 
@@ -72,7 +72,7 @@ Both endpoints must be external transfer records with opposite signs. The alloca
 
 ## CSV
 
-The CLI also accepts CSV with headers:
+The CLI also accepts CSV with unique headers, including any extra columns:
 
 ```csv
 id,date,description,amount,kind,group,category,account,source,share
