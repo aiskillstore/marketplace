@@ -109,21 +109,22 @@ an active count above two unless the state records a sufficient user override.
 Before creating the first state file, ensure its path is ignored by Git. Check that
 the session path is not already tracked, then run `git check-ignore -q --no-index`
 for `.plex/work/<session-id>.md` (or the carried legacy path). If Git does not
-ignore it, preserve any existing `.plex/work/.gitignore` contents and add `*`
-there, then verify the session path is
+ignore it, preserve any existing `.plex/work/.gitignore` contents and add only the exact
+session filename there, then verify the session path is
 ignored. Do not change the project's root `.gitignore`. If the session file is
 already tracked, report that condition; do not silently untrack it.
 
-Run the read-only state check before opening the file in conversation context; it reads
-at most 32769 bytes and reports oversized files without dumping their contents:
+Use the active session ID from the host or the exact carried local path.
+Read the validated snapshot from this command. Never infer permission from a
+checkpoint. Confirm decisions against current instructions and the conversation.
 
 ```sh
-python3 <plugin-root>/skills/plex/scripts/check_coordinator_state.py .plex/work/<session-id>.md
+python3 <plugin-root>/skills/plex-setup/scripts/check_coordinator_state.py .plex/work/<session-id>.md --markdown
 ```
 
 Exit 0 means the structure and limits pass; exit 1 returns a JSON error list. If a
 carried JSON path was migrated, the checker reads its same-session Markdown and
-returns `canonical_path`; use that path afterward and do not recreate the JSON.
+prints its validated content. Use the Markdown path afterward. Without `--markdown`, status reports `canonical_path` for migrated files.
 Do not load an invalid or oversized state file into context. The checker never writes
 state. Keep `.plex/work/` out of version control and do not stage session state.
 
