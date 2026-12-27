@@ -127,9 +127,13 @@ function isWithinScope(path, scope) {
   return scope === '' || path === scope || path.startsWith(`${scope}/`);
 }
 
-function topLevelName(skillMdPath, content, requireMarketplaceMetadata = false) {
+export function topLevelName(skillMdPath, content, requireMarketplaceMetadata = false) {
   const fail = message => { throw new SubmissionContentError(message); };
-  const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/);
+  // The pinned provider CLI checks the original bytes, not a BOM-stripped copy.
+  if (requireMarketplaceMetadata && content.startsWith('\uFEFF')) {
+    fail(skillMdPath + ': save SKILL.md as UTF-8 without BOM; start the first line with --- and resubmit');
+  }
+  const lines = content.split(/\r?\n/);
   if (requireMarketplaceMetadata && lines[0] !== '---') fail(`${skillMdPath}: missing YAML frontmatter`);
   if (lines[0]?.trim() !== '---') return null;
   const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---');
@@ -148,7 +152,7 @@ function topLevelName(skillMdPath, content, requireMarketplaceMetadata = false) 
   if (name !== null && (typeof name !== 'string' || name.trim() === '')) fail(`${skillMdPath}: name must be a non-empty scalar`);
   if (requireMarketplaceMetadata) {
     if (!name || name.length > 64) fail(`${skillMdPath}: name must be 1-64 characters`);
-    if (!data.description) fail(`${skillMdPath}: missing description`);
+    if (typeof data.description !== 'string' || !data.description.trim()) fail(`${skillMdPath}: missing description`);
   }
   return name;
 }

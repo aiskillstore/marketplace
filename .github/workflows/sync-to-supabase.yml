@@ -51,7 +51,7 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 240
     outputs:
-      synced_skill_count: ${{ steps.synced-plan.outputs.skill_count }}
+      synced_skill_count: ${{ steps.synced-plan.outputs.skill_count || steps.sync.outputs.synced_count }}
       skip_sync: ${{ steps.changes.outputs.skip_sync }}
     steps:
       - name: Clear inherited sync checkout
@@ -76,6 +76,11 @@ jobs:
           cat > "$PATTERNS_FILE" <<'EOF'
           /scripts/resolve-manual-skills.mjs
           /scripts/detect-changed-skills.mjs
+          /scripts/sync-content-admission.mjs
+          /scripts/discover-submission-skills.mjs
+          /scripts/submission-selection-plan.mjs
+          /package.json
+          /package-lock.json
           /scripts/materialize-changed-skills.mjs
           /scripts/validate-correlated-sync-roots.mjs
           /scripts/publication-read.sh
@@ -140,6 +145,11 @@ jobs:
           for required_path in \
             scripts/resolve-manual-skills.mjs \
             scripts/detect-changed-skills.mjs \
+            scripts/sync-content-admission.mjs \
+            scripts/discover-submission-skills.mjs \
+            scripts/submission-selection-plan.mjs \
+            package.json \
+            package-lock.json \
             scripts/materialize-changed-skills.mjs \
             scripts/validate-correlated-sync-roots.mjs \
             scripts/publication-read.sh \
@@ -707,6 +717,29 @@ jobs:
             --commit "$SYNC_COMMIT_SHA" \
             --skills "$CHANGED_SKILLS"
 
+      # Never shrink a reviewed partition or a verified recovery plan.
+      - name: Check push content before any provider write
+        id: admission
+        if: github.event_name == 'push' && steps.changes.outputs.skip_sync != 'true' && steps.publication-correlation.outputs.reviewed_part == ''
+        env:
+          CHANGED_SKILLS: ${{ steps.changes.outputs.changed_skills }}
+          SYNC_COMMIT_SHA: ${{ steps.trusted-correlation.outputs.sync_commit_sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          CORRELATION_IDS: ${{ steps.publication-correlation.outputs.correlations }}
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/sync-content-admission.mjs
+
+      - name: Preserve push quarantine manifest
+        if: steps.admission.outcome == 'success'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: sync-quarantine
+          path: sync-quarantine.json
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Sync skills to Supabase
         id: sync
         if: steps.changes.outputs.skip_sync != 'true'
@@ -726,6 +759,7 @@ jobs:
           SYNC_MODE: ${{ steps.changes.outputs.mode }}
           SECURITY_PASSPORT_MODE: ${{ vars.SECURITY_PASSPORT_MODE || 'off' }}
           SECURITY_NOTIFICATIONS_ENABLED: ${{ vars.SECURITY_NOTIFICATIONS_ENABLED || 'false' }}
+          REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part }}
           PUBLIC_SITE_URL: https://skillstore.io
           AUTOMATION_API_KEY: ${{ secrets.SECURITY_ATTESTATION_AUTOMATION_KEY }}
           SYNC_COMMIT_SHA: ${{ steps.trusted-correlation.outputs.sync_commit_sha }}
@@ -761,6 +795,14 @@ jobs:
               node scripts/batch-provider-recovery.mjs verify
               printf '%s\n' "$BATCH_REUSED_SLUGS" | tr ',' '\n' | LC_ALL=C sort > synced-slugs.txt
               echo "synced_count=$(wc -l < synced-slugs.txt | tr -d ' ')" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -z "$REVIEWED_PART" ]; then
+            read -r CHANGED_SKILLS < sync-admitted.txt || exit 1
+            if [ -z "$CHANGED_SKILLS" ]; then
+              jq -e 'length > 0' sync-quarantine.json >/dev/null
+              echo "synced_count=0" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
@@ -831,7 +873,7 @@ jobs:
                 --slugs "$paths" \
                 --concurrency "$concurrency" \
                 --marketplace-commit "$SYNC_COMMIT_SHA" "${resume_args[@]}" 2>&1 | tee "$output_file"
-            local rc=${PIPESTATUS[0]}
+            local rc=$?  # pipefail includes a lost local receipt (tee)
             # Keep errexit disabled until the caller captures rc. Returning a
             # non-zero status with errexit enabled exits before retry handling.
             return "$rc"
@@ -851,16 +893,25 @@ jobs:
           set -e
           cat "$OUTPUT_FILE" >> sync-output.log
 
+          if [ "$(grep -Ec 'Sync complete: [0-9]+ synced, [0-9]+ errors' "$OUTPUT_FILE" || true)" != 1 ] \
+            || grep -q '✗ Error syncing ' "$OUTPUT_FILE"; then
+            echo "::error::Missing or ambiguous provider summary; inspect effects before continuing"
+            exit 1
+          fi
           ERROR_COUNT=$(sync_error_count "$OUTPUT_FILE")
           ERROR_COUNT=${ERROR_COUNT:-0}
           SYNCED_COUNT=$(sync_success_count "$OUTPUT_FILE")
           SYNCED_COUNT=${SYNCED_COUNT:-0}
-          if [ "$SYNC_RC" -ne 0 ] || [ "$ERROR_COUNT" -ne 0 ] || [ "$SYNCED_COUNT" -lt "$CURRENT_COUNT" ]; then
+          if [ "$SYNC_RC" -ne 0 ] || [ "$ERROR_COUNT" -ne 0 ] || [ "$SYNCED_COUNT" -ne "$CURRENT_COUNT" ]; then
             SUMMARY=$(grep -E 'Sync complete: [0-9]+ synced, [0-9]+ errors' "$OUTPUT_FILE" | tail -1 || true)
             echo "::error::skillstore-cli sync failed in its single bounded attempt: ${SUMMARY:-exit $SYNC_RC with no summary}"
             exit 1
           fi
 
+          if [ "$(grep -c 'Synced: ' sync-output.log || true)" != "$CURRENT_COUNT" ]; then
+            echo "::error::Missing or duplicate per-skill receipts; inspect effects before continuing"
+            exit 1
+          fi
           SYNCED_SLUGS=$(grep -E 'Synced:' sync-output.log | sed -E 's/.*Synced: //' | sort -u | paste -sd, -)
           if [ -z "$SYNCED_SLUGS" ]; then
             SYNCED_SLUGS=$(tail -1 sync-output.log)
@@ -905,7 +956,7 @@ jobs:
 
       - name: Reconcile durable security change events
         id: reconcile-security-events
-        if: ${{ !cancelled() && steps.download-cli.outcome == 'success' && steps.trusted-correlation.outputs.provider_complete != 'true' }}
+        if: ${{ !cancelled() && steps.sync.outputs.synced_count != '0' && steps.download-cli.outcome == 'success' && steps.trusted-correlation.outputs.provider_complete != 'true' }}
         continue-on-error: true
         env:
           PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -1096,7 +1147,7 @@ jobs:
 
       - name: Report sync status
         run: |
-          echo "::notice::Sync completed - Mode: ${{ steps.changes.outputs.mode }}, Skills: ${{ steps.changes.outputs.changed_skills }}"
+          echo "::notice::Sync completed - Mode: ${{ steps.changes.outputs.mode }}, Synced: ${{ steps.sync.outputs.synced_count }}"
 
       - name: Refresh security research snapshot
         id: security-research-refresh
@@ -1187,6 +1238,8 @@ jobs:
           }
 
           function safeGit(args) {
+            // A lost push history is not evidence that no callback is due.
+            if (process.env.GITHUB_EVENT_NAME === 'push') return git(args);
             try {
               return git(args);
             } catch {
@@ -1234,6 +1287,11 @@ jobs:
                 .map((commit) => commit.trim())
                 .filter(Boolean);
 
+          // Published is terminal per submission. Do not consume its idempotency
+          // key for a partial set, even though healthy siblings still get scores/cache.
+          const held = new Set(process.env.GITHUB_EVENT_NAME === 'push'
+            ? JSON.parse(fs.readFileSync('sync-quarantine.json','utf8')).map(x => x.submission)
+            : []);
           const bySubmission = new Map();
 
           for (const commit of commits) {
@@ -1242,6 +1300,7 @@ jobs:
             if (!match) continue;
 
             const submissionId = match[1].toLowerCase();
+            if (held.has(submissionId)) continue;
             const changedPaths = safeGit(['diff-tree', '--no-commit-id', '--name-only', '-r', commit])
               .split('\n')
               .map((item) => item.trim())
@@ -1365,6 +1424,13 @@ jobs:
           if [ "$JOB_STATUS" = success ]; then
             STATE=success
             DESCRIPTION='Correlated provider sync completed'
+            if [ -f sync-quarantine.json ]; then
+              HELD=$(jq -r --arg id "$CORRELATION_ID" 'any(.[]; .correlation == $id)' sync-quarantine.json)
+              if [ "$HELD" = true ]; then
+                STATE=failure
+                DESCRIPTION='SKILL.md quarantined before sync; inspect sync-quarantine and resubmit corrected upstream'
+              fi
+            fi
           fi
           gh api --method POST "repos/$REPOSITORY/statuses/$MERGE_COMMIT_SHA" \
             -f state="$STATE" -f context="$CONTEXT" -f description="$DESCRIPTION" \
@@ -1598,7 +1664,7 @@ jobs:
   # ============================================================
   cache-invalidate:
     needs: [sync, calculate-scores, plan-cache-invalidation, cache-invalidate-shard]
-    if: always() && needs.sync.result == 'success' && needs.sync.outputs.skip_sync != 'true'
+    if: always() && needs.sync.result == 'success' && needs.sync.outputs.skip_sync != 'true' && needs.sync.outputs.synced_skill_count != '0'
     runs-on: self-hosted
     timeout-minutes: 5
     permissions:
