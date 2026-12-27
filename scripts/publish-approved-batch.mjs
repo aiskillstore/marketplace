@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { publicationIdentity, chooseAttempt, batchIdentity, preflightContext, maxBatchSkills, publicationFiles, pushCoversSkills } from './continue-merged-publications.mjs';
 import { resolveApprovedSubmission, PublicationValidationError } from './resolve-approved-submission.mjs';
 import { recoveredPushSync } from './recovered-push-sync.mjs';
-import { reconcilePrepushReservations, readPublicationJobLog, stoppedBeforePush } from './publication-prepush-recovery.mjs';
+import { batchEvidenceReader, reconcilePrepushReservations, readPublicationJobLog, stoppedBeforePush } from './publication-prepush-recovery.mjs';
 import { assertPublicationInScope } from './publication-scope.mjs';
 import { reviewedApproval, partNumbers, partIdentity, reviewedPartition, verifyPartTrees, verifyPartPush, verifyCompletedPart } from './reviewed-publication-parts.mjs';
 import { artifactSlugs } from './reconcile-submission-sync.mjs';
@@ -25,10 +25,64 @@ export function validateBatchPlans(rows) {
 function git(args, input) {
   return execFileSync('git', args, { encoding: 'utf8', input, maxBuffer: 32 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim();
 }
+// Accept only independent pending additions. The first-parent walk also
+// catches a protected change reverted before the last read. No script,
+// workflow, approval, published tree or distribution-policy change is safe.
+function requireIndependentAdvance(base, tip, roots) {
+  const stop = () => { throw new Error('Main advanced; re-preflight required'); };
+  if (!/^[a-f0-9]{40}$/.test(tip)) stop();
+  git(['fetch', '--no-tags', '--filter=blob:none', '--depth=65', 'origin', 'refs/heads/main']);
+  if (git(['rev-parse', 'FETCH_HEAD']) !== tip) stop();
+  const chain = git(['rev-list', '--first-parent', '--max-count=65', tip]).split('\n');
+  const steps = chain.indexOf(base);
+  if (steps < 1) stop();
+  for (let i = 0; i < steps; i++) {
+    if (/^AgentCrew-Publication:/m.test(git(['log', '-1', '--format=%B', chain[i]]))) stop();
+    const changes = git(['diff', '--raw', '--no-abbrev', '--no-renames', '-z', chain[i + 1], chain[i]]).split('\0');
+    for (let j = 0; j < changes.length - 1; j += 2) {
+      const path = changes[j + 1];
+      if (!/^:000000 100(?:644|755) [a-f0-9]{40} [a-f0-9]{40} A$/.test(changes[j])
+        || !/^pending\/[^/]+\/.+/.test(path) || path.split('/').includes('.gitattributes')
+        || roots.some(root => path === root || path.startsWith(root + '/') || root.startsWith(path + '/')
+          || (/\/(SKILL\.md|skill-report\.json)$/.test(path) && root.startsWith(dirname(path) + '/')))) stop();
+    }
+  }
+}
+
+const remoteMain = () => git(['ls-remote', 'origin', 'refs/heads/main']).split(/\s/)[0];
+
+function preparePush(base, rows, part, tip) {
+  if (tip === base) return git(['rev-parse', 'HEAD']);
+  if (part) throw new Error('Main advanced; re-preflight required');
+  requireIndependentAdvance(base, tip, rows.flatMap(row => row.roots));
+  const commits = git(['rev-list', '--reverse', base + '..HEAD']).split('\n');
+  if (commits.length !== rows.length) throw new Error('Unexpected publication history');
+  // Replay only our local commits. Require identical path, mode and blob
+  // deltas and owner messages, not just a conflict-free cherry-pick.
+  const delta = sha => git(['diff', '--raw', '--no-abbrev', '--no-renames', '-z', sha + '^', sha]);
+  const message = sha => git(['log', '-1', '--format=%B', sha]);
+  git(['checkout', '--detach', tip]);
+  let parent = tip;
+  for (const commit of commits) {
+    git(['cherry-pick', commit]);
+    const current = git(['rev-parse', 'HEAD']);
+    if (git(['rev-parse', current + '^']) !== parent || delta(commit) !== delta(current)
+      || message(commit) !== message(current)) throw new Error('Publication replay changed; re-preflight required');
+    parent = current;
+  }
+  return parent;
+}
+
 function api(path, data) {
   const args = ['api', `repos/${repository}/${path}`];
   if (data) args.push('--method', 'POST', '--input', '-');
-  const result = execFileSync('gh', args, { encoding: 'utf8', input: data ? JSON.stringify(data) : undefined, maxBuffer: 32 * 1024 * 1024 });
+  const read = () => execFileSync('gh', args, { encoding: 'utf8', input: data ? JSON.stringify(data) : undefined, maxBuffer: 32 * 1024 * 1024 });
+  let result;
+  try { result = read(); } catch (error) {
+    // One retry of the exact inventory GET only. Never retry a POST.
+    if (data || !/^pulls\/\d+\/files\?/.test(path) || !/TLS handshake timeout/.test(String(error.stderr))) throw error;
+    result = read();
+  }
   return result.trim() ? JSON.parse(result) : null;
 }
 function all(path) {
@@ -99,7 +153,9 @@ export async function main() {
   if (!pushCoversSkills(last, git(['rev-parse', `${base}:skills`]), api)) {
     throw new Error('Previous push sync does not cover the current skills tree');
   }
-  // Runtime code is already imported from the immutable workflow checkout.
+  // Imported runtime must still match the base used for validation.
+  const checkout = git(['rev-parse', 'HEAD']);
+  if (checkout !== base) requireIndependentAdvance(checkout, base, rows.flatMap(row => row.roots));
   git(['checkout', '--detach', base]);
   if (part) {
     const row = rows[0];
@@ -117,6 +173,8 @@ export async function main() {
   }
   const paths = rows.flatMap(r => r.roots.flatMap(p => [p, p.replace(/^pending\//, 'skills/')]));
   const rejected = [];
+  const preflightEvidence = batchEvidenceReader({ request: api, readJobLog: readPublicationJobLog });
+  const claimEvidence = batchEvidenceReader({ request: api, readJobLog: readPublicationJobLog });
   const rejectPreflight = (row, error) => {
     if (!(error instanceof PublicationValidationError)) throw error;
     api(`statuses/${row.pr.merge_commit_sha}`, { context: preflightContext(row.digest), state: 'failure',
@@ -138,12 +196,15 @@ export async function main() {
         ...(part ? {} : { reportOnlyBaseCommit: row.pr.base.sha, reportOnlyMergeCommit: row.pr.merge_commit_sha }) });
     } catch (error) {
       rejectPreflight(row, error);
+      // The sync owner verifies the exact submitted digest. Never silently
+      // shrink it. End before any claims; workflow_run replans without this PR.
+      if (error.message.startsWith('Source distribution verification unavailable')) break;
       continue;
     }
     const refs = api(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${row.digest}/`);
     const statuses = all(`commits/${row.pr.merge_commit_sha}/statuses?per_page=100`);
     const reconciled = reconcilePrepushReservations({ refs, statuses, digest: row.digest, merge: row.pr.merge_commit_sha, prNumber: row.pr.number },
-      { request: api, readJobLog: readPublicationJobLog });
+      preflightEvidence);
     for (const proof of reconciled.proofs) console.log(JSON.stringify({ prepushReconciliation: proof, prNumber: row.pr.number }));
     const decision = chooseAttempt({ refs, ...reconciled, digest: row.digest, merge: row.pr.merge_commit_sha, now: Date.now() });
     if (!decision.attempt) throw new Error(`#${row.pr.number}: ${decision.wait}`);
@@ -168,7 +229,7 @@ export async function main() {
       const statuses = all(`commits/${row.pr.merge_commit_sha}/statuses?per_page=100`);
       const refs = api(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${row.digest}/`);
       const reconciled = reconcilePrepushReservations({ refs, statuses, digest: row.digest, merge: row.pr.merge_commit_sha, prNumber: row.pr.number },
-        { request: api, readJobLog: readPublicationJobLog });
+        claimEvidence);
       if (refs.filter(r => r.ref === ref).length !== 1
         || refs.some(r => r.ref !== ref && !reconciled.prepushSafeRefs.includes(r.ref))) throw new Error('Concurrent publication outbox');
       if (reconciled.statuses.some(s => s.context === row.context || s.context.startsWith(`agentcrew/publication-attempt/${row.digest}/`))) throw new Error('Concurrent receiver reservation');
@@ -196,11 +257,11 @@ export async function main() {
       git(['commit', '-m', `Approve reviewed skills for PR #${row.pr.number}${part ? ` (part ${part}/${partNumbers(approval).length})` : row.submissionId ? ` [submission: ${row.submissionId}]` : ''}`,
         '-m', `AgentCrew-Publication: ${row.correlation}`]);
     }
-    const published = git(['rev-parse', 'HEAD']);
+    const tip = remoteMain();
+    const published = preparePush(base, rows, part, tip);
     if (part) verifyPartPush(approval, part, base, published);
     const providerSyncRequired = git(['diff', '--name-only', base, published, '--', 'skills/']) !== '';
-    // No rebase/force: any concurrent main change rejects the whole atomic push.
-    if (git(['ls-remote', 'origin', 'refs/heads/main']).split(/\s/)[0] !== base) throw new Error('Main advanced; re-preflight required');
+    if (remoteMain() !== tip) throw new Error('Main advanced; re-preflight required');
     // A failed push or ref read can still mean main changed. Cross this
     // boundary BEFORE invoking git, not after receiving acknowledgement.
     pushStarted = true;

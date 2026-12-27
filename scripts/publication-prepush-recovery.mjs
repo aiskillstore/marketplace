@@ -280,6 +280,28 @@ function verifyMainRefRejection(evidence, { digest, merge, refName, history, con
     merge, outboxRef: refName, statusIds, expectedMain, observedMain, verifiedMain };
 }
 
+// Per phase only. Reuse immutable inputs, never a decision or mutable ref,
+// status, run attempt count, or source-authority result. A new main SHA
+// necessarily selects a different comparison. Failed reads are not stored.
+export function batchEvidenceReader({ request, readJobLog }) {
+  const cache = new Map();
+  function once(key, read) {
+    if (!cache.has(key)) cache.set(key, read());
+    return cache.get(key);
+  }
+  return {
+    request(path) {
+      if (/^actions\/runs\/\d+\/attempts\/1\/jobs\?per_page=100$/.test(path)
+        || /^contents\/(scripts(?:\/publish-approved-batch\.mjs)?|\.github\/workflows)\?ref=[a-f0-9]{40}$/.test(path)
+        || /^compare\/[a-f0-9]{40}\.\.\.[a-f0-9]{40}\?per_page=100$/.test(path)) {
+        return once(path, () => request(path));
+      }
+      return request(path);
+    },
+    readJobLog: id => once('log:' + id, () => readJobLog(id)),
+  };
+}
+
 // Read-only reconciliation: keep the durable history, but exclude only the
 // exact reservations independently proved not to have updated main. Both
 // the planner and receiver use this function, including the post-claim check.
