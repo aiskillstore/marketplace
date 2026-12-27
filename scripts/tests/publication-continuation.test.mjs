@@ -532,3 +532,51 @@ for (const effect of ['already pushed', 'unavailable evidence', 'unknown reserva
     assert.deepEqual(writes,['1,3']);
   });
 }
+
+const tlsTimeout = 'net/http: TLS handshake timeout';
+for (const [scenario, target, message, failures, expectedCalls, resumes] of [
+  ['pending tree', '/git/trees/tree?', tlsTimeout, 1, 2, true],
+  ['closed PR page', '/pulls?', tlsTimeout, 1, 2, true],
+  ['file page', '/pulls/4977/files?', tlsTimeout, 1, 2, true],
+  ['file count', '/pulls/4977', 'dial tcp: i/o timeout', 1, 3, true], // includes identity recheck
+  ['persistent timeout', '/pulls/4977/files?', tlsTimeout, 3, 2, false],
+  ['permission failure', '/pulls?', 'HTTP 403', 1, 1, false],
+  ['ambiguous dispatch POST', '/dispatches', tlsTimeout, 1, 1, false],
+]) {
+  test('continuation inventory: ' + scenario, () => {
+    const pr = { number: 4977, created_at: '2026-12-27T10:00:00Z', merged_at: '2026-12-27T11:00:00Z',
+      base: { ref: 'main' }, user: { id: 254047988, login: 'ai-skill-store[bot]' },
+      head: { repo: { full_name: 'aiskillstore/marketplace' }, ref: 'submission/test', sha: 'a'.repeat(40) },
+      merge_commit_sha: 'c'.repeat(40) };
+    const hits = [], writes = [];
+    const failure = Object.assign(new Error(message), { stderr: Buffer.from(message) });
+    const request = (endpoint, data) => {
+      if (data) writes.push({ endpoint, data });
+      if (target.endsWith('?') ? endpoint.includes(target) : endpoint.endsWith(target)) {
+        hits.push(endpoint);
+        if (hits.length <= failures) throw failure;
+      }
+      if (data) return;
+      if (endpoint.endsWith('/git/trees/main')) return publicationRoot({ path: 'pending', sha: 'tree' });
+      if (endpoint.endsWith(successfulPush.head_sha)) return publicationRoot();
+      if (endpoint.includes('/git/trees/tree?')) return { tree: [{ path: 'owner/demo/skill-report.json', sha: 'blob' }] };
+      if (endpoint.includes('/actions/workflows/')) return { workflow_runs: endpoint.includes('sync-to-supabase') ? [successfulPush] : [] };
+      if (endpoint.includes('/pulls?')) return [pr];
+      if (endpoint.endsWith('/pulls/4977')) return { ...pr, changed_files: 1 };
+      if (endpoint.includes('/pulls/4977/files?')) return [{ filename: 'pending/owner/demo/skill-report.json', sha: 'blob' }];
+      if (endpoint.includes('/git/matching-refs/') || endpoint.includes('/statuses?')) return [];
+      throw new Error('Unexpected ' + endpoint);
+    };
+    process.argv.push('--apply');
+    try {
+      if (resumes) assert.equal(main(request).outcome, 'dispatched');
+      else assert.throws(() => main(request), error => error === failure);
+    } finally { process.argv.pop(); }
+    assert.deepEqual(hits, Array(expectedCalls).fill(hits[0]), 'only repeat the exact request');
+    assert.equal(writes.length, resumes || target === '/dispatches' ? 1 : 0);
+    if (writes.length) {
+      assert.match(writes[0].endpoint, /publish-approved-batch\.yml\/dispatches$/);
+      assert.equal(writes[0].data.inputs.pr_numbers, '4977');
+    }
+  });
+}

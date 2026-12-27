@@ -167,11 +167,18 @@ export function pushCoversSkills(push, currentSha, read) {
 
 export function main(request = api, readJobLog = readPublicationJobLog) {
   const live = process.argv.includes('--apply');
+  // Retry just the failed inventory GET once. Never replay the planner or a dispatch.
+  const readInventory = endpoint => {
+    try { return request(endpoint); } catch (error) {
+      if (!/TLS handshake timeout|dial tcp[^\n]*i\/o timeout|connect: (connection|operation) timed out/i.test(String(error.stderr))) throw error;
+      return request(endpoint);
+    }
+  };
   const tree = request(`repos/${repo}/git/trees/main`);
   if (tree.truncated !== false) return reportContinuation('blocked', 'Cannot verify an incomplete main tree');
   const skills = tree.tree.find(t => t.path === 'skills' && t.type === 'tree');
   const pending = tree.tree.find(t => t.path === 'pending');
-  const inventory = pending ? request(`repos/${repo}/git/trees/${pending.sha}?recursive=1`) : { tree: [] };
+  const inventory = pending ? readInventory(`repos/${repo}/git/trees/${pending.sha}?recursive=1`) : { tree: [] };
   if (inventory.truncated) throw new Error('Truncated pending inventory');
   const reports = new Map(inventory.tree.filter(t => t.path.endsWith('/skill-report.json'))
     .map(t => [`pending/${t.path}`, t.sha]));
@@ -214,9 +221,9 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
   // Stop when every CURRENT pending report has an exact merged owner. Scanning
   // the entire closed-PR history first always hits the 1000-item bound here.
   for (let page = 1; page <= 10 && owners.size < reports.size; page++) {
-    const batch = request(`repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
+    const batch = readInventory(`repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
     for (const pr of batch.filter(trustedMerged).sort((a, b) => b.merged_at.localeCompare(a.merged_at))) {
-      const files = publicationFiles(pr, request);
+      const files = publicationFiles(pr, readInventory);
       skillCounts.set(pr.number, files.filter(f => f.filename.endsWith('/skill-report.json')).length);
       for (const file of files) {
         if (reports.get(file.filename) === file.sha && !owners.has(file.filename)) {
@@ -249,7 +256,7 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
     const { correlation, digest } = publicationIdentity(candidate);
     let pr, refs, statuses, reconciled, choice;
     try {
-      pr = request(`repos/${repo}/pulls/${candidate.number}`);
+      pr = readInventory(`repos/${repo}/pulls/${candidate.number}`);
       if (publicationIdentity(pr).digest !== digest) throw new Error('Changed approval identity');
       refs = request(`repos/${repo}/git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${digest}/`);
       statuses = pages(`repos/${repo}/commits/${pr.merge_commit_sha}/statuses`, request);
