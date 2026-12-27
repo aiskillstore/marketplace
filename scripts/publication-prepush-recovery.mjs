@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 
 export function readPublicationJobLog(id) {
@@ -13,10 +14,35 @@ export function readPublicationJobLog(id) {
   }
 }
 
-// Pin the WHOLE audited execution revision (workflow, checkout, imports and
-// receiver), not just an error string or one script. At this revision the
-// exact terminal error below precedes the sole push/callback/provider path.
-// Other revisions/outcomes stay blocked, even with an unchanged receiver blob.
+// Pin the WHOLE audited execution (workflow, checkout, imports and receiver),
+// not just an error string or one script. In an audited execution the exact
+// terminal error below precedes the sole push/callback/provider path. Other
+// executions/outcomes stay blocked, even with an unchanged receiver blob.
+export const executionFiles = [
+  '.github/workflows/publish-approved-batch.yml',
+  ...['publish-approved-batch', 'continue-merged-publications', 'resolve-approved-submission', 'recovered-push-sync',
+    'publication-prepush-recovery', 'publication-scope', 'reviewed-publication-parts', 'reconcile-submission-sync',
+    'cache-only-reconciliation', 'ancillary-sync-reconciliation', 'publication-postpush-recovery',
+    'unstarted-provider-recovery', 'reconcile-audit-sync', 'batch-provider-recovery', 'audit-publication-admission',
+  ].map(name => `scripts/${name}.mjs`),
+];
+// Blob SHAs of every execution file, so an unrelated commit (every merged
+// submission moves main) does not turn a proved pre-push failure into a stall.
+// The list lives outside the execution files: registering never changes them.
+const auditedExecutions = JSON.parse(readFileSync(new URL('./publication-audited-executions.json', import.meta.url), 'utf8'));
+export const isAuditedExecution = files => auditedExecutions.some(entry => isDeepStrictEqual(entry.files, files));
+
+function readExecutionFiles(revision, request) {
+  assert.match(revision, /^[a-f0-9]{40}$/, 'Untrusted receiver run');
+  const listed = new Map(['scripts', '.github/workflows'].flatMap(directory => {
+    const entries = request(`contents/${directory}?ref=${revision}`);
+    assert.ok(Array.isArray(entries) && entries.length < 1000, 'Unverified execution inventory');
+    return entries.filter(entry => entry.type === 'file').map(entry => [entry.path, entry.sha]);
+  }));
+  return Object.fromEntries(executionFiles.map(file => [file, listed.get(file)]));
+}
+
+// Revisions audited before executions were pinned by file content.
 const auditedReceiverRevisions = new Map([
   ['70175e06306db8eab43d3f63538b9553d73b8caa', '409eab1ea2f03cc79bbc8a125a266a21055d6eb4'],
   // Same pinned workflow/validation dependencies; added read-only pre-push
@@ -25,6 +51,8 @@ const auditedReceiverRevisions = new Map([
   // Independently inspected 2026-11-12 execution: unchanged workflow/imports;
   // only the preceding audited revision registration and tests differ.
   ['51965b79d69e82e99d7adf2602fca28be16788d5', '99e203b5bf8a47478db755e2845f2653bdbf6805'],
+  // #4914 run 51841724360: rejected by the pre-push main check after #4916 merged.
+  ['9e230bb26f644e9a8396b92b7ccd92a8361d7923', '115d461bd87a96215cb90145fd0cf6676ee963b0'],
 ]);
 const repo = 'aiskillstore/marketplace';
 
@@ -73,9 +101,9 @@ function failedReceiverEvidence({ run, jobs, log, prNumber }) {
 }
 
 export function verifyPrepushFailure(evidence) {
-  const { run, receiverBlob } = evidence;
-  assert.ok(auditedReceiverRevisions.has(run.head_sha)
-    && auditedReceiverRevisions.get(run.head_sha) === receiverBlob, 'Unaudited execution revision');
+  const { run, receiverBlob, files } = evidence;
+  assert.ok((auditedReceiverRevisions.has(run.head_sha) && auditedReceiverRevisions.get(run.head_sha) === receiverBlob)
+    || (files?.['scripts/publish-approved-batch.mjs'] === receiverBlob && isAuditedExecution(files)), 'Unaudited execution revision');
   const { job, batchId, lines } = failedReceiverEvidence(evidence);
   const failure = lines.indexOf('Main advanced; re-preflight required');
   assert.ok(failure >= 0 && lines.lastIndexOf('Main advanced; re-preflight required') === failure
@@ -194,6 +222,9 @@ export function reconcilePrepushReservations({ statuses, refs, digest, merge, pr
     const receiver = request(`contents/scripts/publish-approved-batch.mjs?ref=${run.head_sha}`);
     const log = readJobLog(jobs.jobs[0].id);
     const evidence = { run, jobs, receiverBlob: receiver.sha, log, prNumber };
+    if (run.id !== mainRefRejection.runId && !auditedReceiverRevisions.has(run.head_sha)) {
+      evidence.files = readExecutionFiles(run.head_sha, request);
+    }
     proofs.push(run.id === mainRefRejection.runId
       ? verifyMainRefRejection(evidence, { digest, merge, refName, history, context, attemptContext: attemptContexts[0] }, request)
       : verifyPrepushFailure(evidence));

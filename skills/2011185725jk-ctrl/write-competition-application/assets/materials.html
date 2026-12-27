@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>全球竞赛素材目录 · Competition Library</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#172e35;background:#f8f9f6;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}header,main{width:min(1140px,93%);margin:auto}
+nav,.bar,.tools,.brand{display:flex;align-items:center;gap:10px;flex-wrap:wrap}nav,.bar{justify-content:space-between}
+nav{padding:23px 0;border-bottom:1px solid #d3deda}.brand{font-weight:750;letter-spacing:.08em;font-size:13px}svg{color:#087362}
+h1{font-size:clamp(29px,4vw,43px);letter-spacing:-.03em;line-height:1.2;margin:32px 0 10px}
+p{margin:0 0 22px;color:#50646a}input,select,button{font:inherit;color:inherit;background:white;border:1px solid #cbd8d5;border-radius:8px;padding:9px 14px;min-height:42px}
+select{max-width:100%}button,select{cursor:pointer}button:disabled{opacity:.55;cursor:default}button:hover:not(:disabled),button.on{border-color:#087360;background:#e2f6ed;color:#07574d}
+button.primary{background:#096657;color:white}input{flex:1;min-width:210px}button:focus-visible,input:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #db8946;outline-offset:2px}
+#filters{border-block:1px solid #d3deda;padding:17px 0}.bar{padding:18px 0;color:#50646a;font-size:14px}
+article{display:grid;grid-template-columns:125px minmax(0,1fr) 110px;gap:17px;align-items:start;padding:20px 10px;border-top:1px solid #dbe4e0}
+article:hover{background:#fff}h2{font-size:17px;line-height:1.45;margin:0 0 6px}a{color:#113947;text-decoration:none}a:hover{text-decoration:underline;color:#03755c}article button{font-size:14px;padding:6px 9px;min-height:36px}
+.kind{font-size:13px;color:#0a6558;font-weight:650}.minor{color:#54696d;font-size:13px;margin-top:4px;overflow-wrap:anywhere}h2,.desc{overflow-wrap:anywhere}.desc{font-size:14px;color:#29444a;max-height:4.8em;overflow:auto;margin:6px 0}
+#note{font-size:14px;color:#86502f}footer{text-align:center;padding:20px 0 45px}#reset{border-color:transparent;background:transparent}#empty{padding:40px 0;text-align:center}
+@media(max-width:680px){article{grid-template-columns:1fr auto;gap:8px;padding:16px 2px}.detail{grid-area:2/1/3/3}.kind{align-self:center}#filters>*{flex:1 1 135px}#query{flex-basis:100%}.tools button{font-size:13px}nav{padding:14px 0}h1{margin-top:20px}}
+</style>
+</head>
+<body>
+<header>
+<nav><div class="brand"><svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="14" cy="14" r="12"/><ellipse cx="14" cy="14" rx="6" ry="12"/><path d="M2 14H26M5 6Q14 11 23 6M5 22Q14 17 23 22"/></svg>COMPETITION LIBRARY</div><div class="tools"><button id="language">English</button><button id="download" class="primary"></button></div></nav>
+<h1 id="title"></h1><p id="intro"></p>
+</header>
+<main>
+<div class="tools" id="filters"><input type="search" id="query"><select id="family"></select><select id="kind"></select><select id="provider"></select><button id="reset"></button></div>
+<div class="bar"><span id="stats" aria-live="polite"></span><button id="favorites"></button></div>
+<div id="note"></div><section id="results"></section>
+<footer><button id="more"></button></footer>
+</main>
+<script type="application/json" id="payload">__MATERIALS__</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id), data=JSON.parse($("payload").textContent);
+let en=false,only=false,limit=30;
+const saved=new Set(),T=(zh,eng)=>en?eng:zh;
+const kinds={directory:"赛事入口",entry:"报名",rules:"规则与评审",archive:"历届与档案",data:"赛事数据",dataset:"数据集",paper:"论文",image:"图像",code:"竞赛代码",examples:"往届作品",brief:"命题与模板",page:"网页",document:"附件"};
+const families={debate:"辩论",modeling:"数学建模",programming:"编程",data:"数据科学",engineering:"工程与机器人",science:"科学研究",design:"设计",arts:"艺术与影像",writing:"写作",business:"商业与创业",civic:"公益与社会创新",sports:"体育与竞技",skills:"职业技能",general:"其他学科"};
+const regions={"China":"中国","Japan":"日本","Australia":"澳大利亚","United States":"美国","United Kingdom":"英国","Global":"全球","Brazil":"巴西","Mexico":"墨西哥","Africa":"非洲","Netherlands":"荷兰","Germany":"德国","Europe":"欧洲","United Arab Emirates":"阿联酋","France":"法国","Commonwealth":"英联邦","Spain":"西班牙"};
+const providers={directory:"赛事目录",organizer_link:"官网线索",manual:"补充来源",crossref:"Crossref",datacite:"DataCite",github:"GitHub",archive:"Internet Archive",nasa:"NASA",openverse:"Openverse",commons:"Wikimedia Commons"};
+const access={link_only:"仅提取链接",metadata:"仅元数据",directory:"目录线索",html_opened:"已读取网页",pdf_opened:"已打开 PDF",saved_html:"离线网页"};
+const show=(dict,key)=>!key?"":(!en&&Object.hasOwn(dict,key)?dict[key]:key.replaceAll("_"," "));
+function node(type,text,cls){const n=document.createElement(type);n.textContent=text;if(cls)n.className=cls;return n}
+function filters(key,label,dict){
+ const sel=$(key),old=sel.value;sel.replaceChildren(new Option(label,""));sel.setAttribute("aria-label",label);
+ const options=new Set(data.items.map(i=>i[key]).filter(Boolean));
+ for(const v of [...options].sort())sel.add(new Option(dict===providers&&providers[v]&&(/^[A-Za-z]/.test(providers[v]))?providers[v]:show(dict,v),v));
+ sel.value=old;sel.hidden=options.size<1;
+}
+function init(){
+ document.documentElement.lang=en?"en":"zh-CN";
+ $("title").textContent=data.items.some(r=>r.access==="directory")?T("全球竞赛素材目录","Competition resources"):T("竞赛素材候选清单","Research shortlist");
+ $("intro").textContent=T("按比赛、赛制或素材类型查找。点击标题回到来源页，核实届次、资格与许可。收藏仅保留在本页，关闭前请导出。","Search by event, format or source. Open the original to check eligibility, edition and rights. Export your picks before closing this page.");
+ $("query").placeholder=T("搜索赛事名、别名、地区或关键词","Find an event, alias, region or topic");
+ $("query").setAttribute("aria-label",$("query").placeholder);
+ $("language").textContent=T("English","中文");$("reset").textContent=T("重置","Reset");
+ filters("family",T("全部赛制","All families"),families);filters("kind",T("全部素材","All resources"),kinds);filters("provider",T("全部来源","All sources"),providers);
+ $("more").textContent=T("显示更多","Show more");
+ $("note").textContent=data.failures?T("有 "+data.failures+" 次检索未完成，请查阅 JSON 记录。",data.failures+" searches failed. See the JSON report."):"";
+ render()
+}
+const fold=t=>String(t).normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+function render(){
+ const terms=fold($("query").value).split(/\s+/).filter(Boolean);
+ const hits=data.items.filter(row=>{
+  if(only&&!saved.has(row.id))return false;
+  for(const field of ["family","kind","provider"])if($(field).value&&$(field).value!==row[field])return false;
+  const index=fold([...Object.values(row),families[row.family],kinds[row.kind],providers[row.provider],regions[row.region]].join(" "));
+  return terms.every(t=>index.includes(t))
+ });
+ $("stats").textContent=T("匹配 ","Matches  ")+hits.length+" / "+data.items.length+"    ·    "+T("整理于 ","Compiled ")+data.date;
+ $("download").textContent=T("导出收藏","Export picks")+" ("+saved.size+")";$("download").disabled=!saved.size;
+ $("favorites").textContent=only?T("查看全部","Show all"):T("只看收藏","Saved only");$("favorites").className=only?"on":"";
+ $("results").replaceChildren();$("more").hidden=hits.length<=limit;
+ if(!hits.length)$("results").append(node("p",T("没有匹配项。试试缩短关键词或重置筛选。","No matches. Try fewer terms or reset the filters.")));
+ for(const r of hits.slice(0,limit)){
+  const a=node("article",""),d=node("div","","detail"),h=node("h2","");h.dir="auto";
+  const link=node("a",r.title+" ↗");link.href=r.page;link.target="_blank";link.rel="noopener noreferrer";h.append(link);d.append(h);
+  const meta=[show(regions,r.region),show(families,r.family),r.aliases?.slice(0,5).join(" / "),r.year,r.width&&r.height?r.width+" × "+r.height:null,r.author?.slice(0,100),r.license?.slice(0,90)].filter(Boolean);
+  if(meta.length)d.append(node("div",meta.join("  ·  "),"minor"));
+  if(r.description)d.append(node("div",r.description,"desc"));
+  d.append(node("div",(r.access==="directory"?r.page.slice(8):new URL(r.page).hostname)+"   ·   "+show(access,r.access)+"   ·   "+T("待核验","Review required"),"minor"));
+  const btn=node("button",saved.has(r.id)?T("已收藏","Saved"):T("＋ 收藏","+ Save"),saved.has(r.id)?"on":"");btn.setAttribute("aria-pressed",saved.has(r.id));
+  btn.onclick=()=>{if(saved.has(r.id))saved.delete(r.id);else saved.add(r.id);render()};
+  a.append(node("div",show(kinds,r.kind),"kind"),d,btn);$("results").append(a)
+ }
+}
+$("language").onclick=()=>{en=!en;init()};
+$("more").onclick=()=>{limit+=30;render()};
+$("favorites").onclick=()=>{only=!only;limit=30;render()};
+$("reset").onclick=()=>{for(const key of ["query","family","kind","provider"])$(key).value="";only=false;limit=30;render()};
+for(const key of ["query","family","kind","provider"])$(key).oninput=()=>{limit=30;render()};
+$("download").onclick=()=>{
+ const picks=data.items.filter(r=>saved.has(r.id));
+ const url=URL.createObjectURL(new Blob([JSON.stringify({candidates:picks},null,2)],{type:"application/json"}));
+ const a=node("a","");a.href=url;a.download="selected-materials.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+};
+init();
+</script>
+</body>
+</html>
