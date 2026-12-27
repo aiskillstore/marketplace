@@ -632,6 +632,29 @@ def instruction_relpath(root: Path, host: str, scope: str) -> str:
     return default
 
 
+def verified_dev_source(root: Path) -> bool:
+    """Only the running checkout can supply development skills."""
+    receipt = _ensure_safe_project_path(root, ".plex/dev.json")
+    if not receipt.exists():
+        return False
+    error = "Unverified Plex development source. Check the trusted checkout and project skill links."
+    if not receipt.is_file():
+        raise ValueError(error)
+    record = json.loads(receipt.read_bytes())
+    if (not isinstance(record, dict) or set(record) != {"source", "config_block"}
+            or record["source"] != str(ROOT) or type(record["config_block"]) is not bool):
+        raise ValueError(error)
+    directory = _ensure_safe_project_path(root, ".agents/skills")
+    for name in ("plex", "plex-setup"):
+        link = directory / name
+        expected = ROOT / "skills" / name
+        if not link.is_symlink() or os.readlink(link) != str(expected):
+            raise ValueError(error)
+        if not _ensure_safe_project_path(ROOT, f"skills/{name}/SKILL.md").is_file():
+            raise ValueError(error)
+    return True
+
+
 def plan_instructions(root: Path, host: str, scope: str, record=None, dev=None) -> dict:
     relpath = instruction_relpath(root, host, scope)
     path = _ensure_safe_project_path(root, relpath)
@@ -640,7 +663,7 @@ def plan_instructions(root: Path, host: str, scope: str, record=None, dev=None) 
     span = instruction_span(data)
     current = data[slice(*span)] if span else None
     if dev is None:
-        dev = host == "codex" and scope == "project" and _ensure_safe_project_path(root, ".plex/dev.json").is_file()
+        dev = host == "codex" and scope == "project" and verified_dev_source(root)
     block = instruction_block(dev=dev)
     if record:
         if record["relpath"] != relpath:
@@ -1365,7 +1388,12 @@ def _coordinator_state_checker():
         raise ValueError("Bundled checkpoint checker unavailable; memory left unchanged")
     spec = importlib.util.spec_from_file_location("plex_coordinator_state", path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    previous = sys.dont_write_bytecode
+    try:
+        sys.dont_write_bytecode = True
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = previous
     return module
 
 
