@@ -25,7 +25,7 @@ test('batch identity and distinct Skill limits fail closed', () => {
 });
 
 for (const {duplicates, staleSync = false, rejectFirst = false, callbackFailure = false, unsafeFirst = false, recoveryState, prepushMode} of [{duplicates:[],staleSync:true}, {duplicates:[]}, {duplicates:[1]}, {duplicates:[1,2]}, {duplicates:[],rejectFirst:true}, {duplicates:[],callbackFailure:true}, {duplicates:[],rejectFirst:true,unsafeFirst:true}, {duplicates:[],recoveryState:'success'}, {duplicates:[],recoveryState:'failure'},
-  ...['prepush','race-pending','race-failure','race-success','proof-fail','main-advanced'].map(prepushMode => ({duplicates:[],prepushMode}))]) test(`batch covers squash, stale sync ${staleSync}, duplicates ${duplicates}, preflight rejection ${rejectFirst}, callback failure ${callbackFailure}, unsafe path ${unsafeFirst}, recovery ${recoveryState}, prepush ${prepushMode}`, async () => {
+  ...['prepush','race-pending','race-failure','race-success','proof-fail','main-advanced','claim-error','push-response-lost'].map(prepushMode => ({duplicates:[],prepushMode}))]) test(`batch covers squash, stale sync ${staleSync}, duplicates ${duplicates}, preflight rejection ${rejectFirst}, callback failure ${callbackFailure}, unsafe path ${unsafeFirst}, recovery ${recoveryState}, prepush ${prepushMode}`, async () => {
   const temp = mkdtempSync(join(tmpdir(), 'publish-batch-'));
   const root = join(temp, 'work'), remote = join(temp, 'remote.git'), bin = join(temp, 'bin');
   mkdirSync(root); mkdirSync(bin);
@@ -127,6 +127,9 @@ elif [ "$1" = ls-remote ] && [ "$TEST_MAIN_ADVANCED" = true ]; then
   printf '%s\\trefs/heads/main\\n' '${'f'.repeat(40)}'
   exit 0
 fi
+if [ "$1" = push ] && [ "$TEST_LOSE_PUSH" = true ]; then
+  "$TEST_REAL_GIT" "$@" && exit 1
+fi
 exec "$TEST_REAL_GIT" "$@"
 `, { mode: 0o755 });
     writeFileSync(join(bin,'gh'),`#!${process.execPath}\n`+`
@@ -136,7 +139,9 @@ if(post){const body=JSON.parse(fs.readFileSync(0,'utf8'));state.writes.push({end
  if(endpoint==='git/refs'){state.refs[body.ref]={ref:body.ref,object:{type:'commit',sha:body.sha}};out=state.refs[body.ref];
   if(state.prepushMode?.startsWith('race-')) { const digest=body.ref.split('/')[4];(state.statuses[body.sha]??=[]).unshift({context:'agentcrew/publication/'+digest,state:state.prepushMode.slice(5),target_url:'https://github.com/aiskillstore/marketplace/actions/runs/99',creator:{id:254047988,login:'ai-skill-store[bot]'}}); }
  }
- else if(endpoint.startsWith('statuses/')){(state.statuses[endpoint.slice(9)]??=[]).unshift(body);out=body;}else throw new Error(endpoint);
+ else if(endpoint.startsWith('statuses/')){
+  if (state.prepushMode === 'claim-error' && body.state === 'pending') {console.error('unexpected end of JSON input');process.exit(1);}
+  (state.statuses[endpoint.slice(9)]??=[]).unshift(body);out=body;}else throw new Error(endpoint);
 }else if(state.responses[endpoint])out=state.responses[endpoint];
 else if(endpoint.startsWith('pulls/')){const n=Number(endpoint.split('/')[1]);out=endpoint.includes('/files')?state.files[n]:state.prs.find(p=>p.number===n);}
 else if(endpoint.startsWith('actions/workflows/'))out={workflow_runs:[{head_sha:'${before}',event:'push',status:'completed',conclusion:'success',created_at:'2026-09-08T00:00:00Z'}]};
@@ -149,7 +154,7 @@ fs.writeFileSync(process.env.TEST_STATE,JSON.stringify(state));process.stdout.wr
     writeFileSync(join(bin,'curl'),`#!${process.execPath}\nprocess.stdin.resume();process.stdin.on('end',()=>process.stdout.write(JSON.stringify({allowed:true,repositoryId:7})+'\\n200'));`,{mode:0o755});
     const run = (selected=prs) => new Promise(resolveRun => {
       const child=spawn(process.execPath,[script],{cwd:root,env:{...process.env,PATH:`${bin}:${process.env.PATH}`,TEST_STATE:state,
-        TEST_REAL_GIT: realGit, TEST_NODE: process.execPath, TEST_MAIN_ADVANCED: String(prepushMode === 'main-advanced'),
+        TEST_REAL_GIT: realGit, TEST_LOSE_PUSH: String(prepushMode === 'push-response-lost'), TEST_NODE: process.execPath, TEST_MAIN_ADVANCED: String(prepushMode === 'main-advanced'),
         PR_NUMBERS:selected.map(p=>p.number).join(','),BATCH_ID:batchIdentity(selected.map(p=>publicationIdentity(p).correlation)),GITHUB_REF:'refs/heads/main',GITHUB_REPOSITORY:'aiskillstore/marketplace',GITHUB_RUN_ID:'123',SKILLSTORE_API_URL:`http://127.0.0.1:${server.address().port}`,SKILLSTORE_CALLBACK_TOKEN:'test-only',CACHE_INVALIDATE_SECRET:'local-test-only'}});
       let output='';child.stdout.on('data',s=>output+=s);child.stderr.on('data',s=>output+=s);child.on('close',code=>resolveRun({code,output}));
     });
@@ -161,6 +166,19 @@ fs.writeFileSync(process.env.TEST_STATE,JSON.stringify(state));process.stdout.wr
       assert.deepEqual(failed.writes, []);
       assert.equal(failed.pushes, 0);
       assert.deepEqual(callbacks, []);
+      return;
+    }
+    if (['claim-error','push-response-lost'].includes(prepushMode)) {
+      assert.notEqual(result.code, 0);
+      const failed = JSON.parse(readFileSync(state));
+      const started = prepushMode === 'push-response-lost';
+      assert.equal(failed.pushes, Number(started));
+      assert.equal(git(['ls-remote','origin','refs/heads/main']).split(/\s/)[0] !== before, started);
+      const failures = failed.writes.filter(w => w.body.state === 'failure' && w.body.context.startsWith('agentcrew/publication/'));
+      assert.equal(failures.length, started ? 2 : 1);
+      for (const { body } of failures) assert.equal(body.description, started
+        ? 'Batch publication requires inspection; no automatic replay' : 'Batch publication stopped before push');
+      assert.equal(callbacks.length, 0);
       return;
     }
     if(prepushMode && prepushMode!=='prepush') {

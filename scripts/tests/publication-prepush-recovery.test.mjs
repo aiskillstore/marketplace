@@ -360,3 +360,86 @@ for (const [name, change] of Object.entries({
     assert.throws(() => reconcilePrepushReservations(incident.input, incident.io));
   });
 }
+
+// A status POST is also possible AFTER push or in the failure handler. Require
+// the exact failed claim and a complete, non-divergent main readback.
+function interruptedClaim(files = auditedFiles) {
+  const input = reservation(), v = fixture();
+  const revision = 'a'.repeat(40), main = 'c'.repeat(40), failed = 'f'.repeat(40);
+  v.run.head_sha = revision;
+  Object.assign(v.jobs.jobs[0], { run_id: 12, run_attempt: 1, head_sha: revision, head_branch: 'main', status: 'completed' });
+  const lines = ['##[group]Run node scripts/publish-approved-batch.mjs', '  PR_NUMBERS: 11,13',
+    '  BATCH_ID: ' + 'b'.repeat(64), '  REVIEWED_PART: ', '##[endgroup]',
+    'HEAD is now at aaaaaaaa test', 'unexpected end of JSON input',
+    `Command failed: gh api repos/aiskillstore/marketplace/statuses/${failed} --method POST --input -`,
+    'unexpected end of JSON input', '', '##[error]Process completed with exit code 1.', 'Post job cleanup.'];
+  const descriptions = ['Batch publication requires inspection; no automatic replay', 'Correlated publication is running',
+    'Exact publication attempt failed', 'Exact publication attempt is running'];
+  input.statuses.forEach((s,i) => { s.description = descriptions[i]; });
+  const owner = { number: 13, merge_commit_sha: failed, head: { sha: '7'.repeat(40), ref:'submission/test', repo:v.run.head_repository },
+    merged_at: '2026-12-27T01:00:00Z', base: { ref:'main' }, user: input.statuses[0].creator };
+  const failedDigest = publicationIdentity(owner).digest;
+  const outbox = input.refs[0].ref.replace(digest, failedDigest);
+  const interrupted = input.statuses.filter(s => s.state === 'failure').map(s => ({ ...s, context: s.context.replace(digest, failedDigest) }));
+  const compared = { status: 'ahead', behind_by: 0, ahead_by: 1, total_commits: 1, base_commit: { sha: revision },
+    merge_base_commit: { sha: revision }, commits: [{ sha: main, commit: { message: 'unrelated merge' } }] };
+  const responses = {
+    'actions/runs/12': v.run, 'actions/runs/12/attempts/1/jobs?per_page=100': v.jobs,
+    [`contents/scripts/publish-approved-batch.mjs?ref=${revision}`]: {sha: files['scripts/publish-approved-batch.mjs']},
+    [`commits/${failed}/statuses?per_page=100`]: interrupted,
+    [`commits/${failed}/pulls?per_page=100`]: [owner],
+    [`git/ref/${outbox.slice(5)}`]: {ref:outbox,object:{type:'commit',sha:failed}},
+    'git/ref/heads/main': {ref:'refs/heads/main', object:{type:'commit',sha:main}},
+    [`compare/${revision}...${main}?per_page=100`]: compared,
+  };
+  const io = {
+    readJobLog(id) { assert.equal(id, 34); return lines.join('\n'); },
+    request(path) {
+      if (path in responses) return responses[path];
+      if (path.startsWith('contents/')) return laterRun(files).request(path);
+      throw new Error('Unexpected ' + path);
+    },
+  };
+  return { input, v, lines, interrupted, compared, io, owner, responses, revision };
+}
+
+test('exact interrupted status reservation frees an earlier claim, retaining its outbox and history', () => {
+  const { input, io } = interruptedClaim();
+  const before = structuredClone(input);
+  const result = reconcilePrepushReservations(input, io);
+  assert.deepEqual(result.prepushSafeRefs, [input.refs[0].ref]);
+  assert.deepEqual(input, before);
+  assert.equal(chooseAttempt({ ...input, ...result, now:1793986072800 }).attempt, '1793986072800-2');
+});
+
+for (const [name, change] of [
+  ['published despite a failed POST', x => { x.compared.commits[0].commit.message = 'AgentCrew-Publication: submission-pr-11-already-published'; }],
+  ['incomplete history', x => { x.compared.total_commits++; }],
+  ['different failed head', x => { x.owner.head.sha = '0'.repeat(40); }],
+  ['missing failed outbox', x => { delete x.responses[Object.keys(x.responses).find(k=>k.startsWith('git/ref/tags'))]; }],
+  ['different job', x => { x.v.jobs.jobs[0].run_id++; }],
+  ['missing claim', x => { x.interrupted.length = 0; }],
+  ['foreign claim', x => { x.interrupted[0].creator = {id:1}; }],
+  ['completed reservation', x => { x.interrupted.push({...x.interrupted[0], state:'pending'}); }],
+  ['post-push status', x => { x.input.statuses[0].description = 'Batch publication partially completed; no automatic replay'; }],
+  ['nonterminal error', x => { x.lines.splice(-2,0,'git push origin HEAD:main'); }],
+  ['unknown push', x => { x.lines.splice(6,0,'Command failed: git push origin HEAD:main'); }],
+  ['different batch member', x => { x.lines[1] = '  PR_NUMBERS: 11,14'; }],
+]) test('interrupted claim rejects ' + name, () => {
+  const x = interruptedClaim(); change(x);
+  assert.throws(() => reconcilePrepushReservations(x.input, x.io));
+});
+
+test('only a phase-aware audited receiver can certify an arbitrary pre-push failure', () => {
+  const current = JSON.parse(readFileSync(new URL('../publication-audited-executions.json', import.meta.url), 'utf8')).at(-1);
+  const x = interruptedClaim(current.files);
+  x.lines.splice(6, 4, 'network error');
+  assert.throws(() => reconcilePrepushReservations(x.input, x.io));
+  x.input.statuses[0].description = 'Batch publication stopped before push';
+  assert.equal(reconcilePrepushReservations(x.input, x.io).proofs[0].kind, 'stopped-before-push');
+  x.compared.commits[0].commit.message = 'AgentCrew-Publication: submission-pr-11-published';
+  assert.throws(() => reconcilePrepushReservations(x.input, x.io));
+  const old = interruptedClaim();
+  old.input.statuses[0].description = x.input.statuses[0].description;
+  assert.throws(() => reconcilePrepushReservations(old.input, old.io));
+});

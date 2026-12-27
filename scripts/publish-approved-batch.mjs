@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { publicationIdentity, chooseAttempt, batchIdentity, preflightContext, maxBatchSkills, publicationFiles, pushCoversSkills } from './continue-merged-publications.mjs';
 import { resolveApprovedSubmission, PublicationValidationError } from './resolve-approved-submission.mjs';
 import { recoveredPushSync } from './recovered-push-sync.mjs';
-import { reconcilePrepushReservations, readPublicationJobLog } from './publication-prepush-recovery.mjs';
+import { reconcilePrepushReservations, readPublicationJobLog, stoppedBeforePush } from './publication-prepush-recovery.mjs';
 import { assertPublicationInScope } from './publication-scope.mjs';
 import { reviewedApproval, partNumbers, partIdentity, reviewedPartition, verifyPartTrees, verifyPartPush, verifyCompletedPart } from './reviewed-publication-parts.mjs';
 import { artifactSlugs } from './reconcile-submission-sync.mjs';
@@ -156,6 +156,7 @@ export async function main() {
   if (rejected.length) throw new Error(`Preflight rejected PRs ${rejected.join(', ')}; no reservations or publication writes. Continue independent approvals in a new exact batch.`);
   validateBatchPlans(rows);
   const claimed = [];
+  let pushStarted = false;
   let pushed = false;
   const setStatus = (row, context, state, description) => api(`statuses/${row.pr.merge_commit_sha}`, { context, state, description, target_url: row.owner });
   try {
@@ -168,6 +169,8 @@ export async function main() {
       const refs = api(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${row.digest}/`);
       const reconciled = reconcilePrepushReservations({ refs, statuses, digest: row.digest, merge: row.pr.merge_commit_sha, prNumber: row.pr.number },
         { request: api, readJobLog: readPublicationJobLog });
+      if (refs.filter(r => r.ref === ref).length !== 1
+        || refs.some(r => r.ref !== ref && !reconciled.prepushSafeRefs.includes(r.ref))) throw new Error('Concurrent publication outbox');
       if (reconciled.statuses.some(s => s.context === row.context || s.context.startsWith(`agentcrew/publication-attempt/${row.digest}/`))) throw new Error('Concurrent receiver reservation');
       claimed.push(row);
       setStatus(row, row.attemptContext, 'pending', 'Exact publication attempt is running');
@@ -198,6 +201,9 @@ export async function main() {
     const providerSyncRequired = git(['diff', '--name-only', base, published, '--', 'skills/']) !== '';
     // No rebase/force: any concurrent main change rejects the whole atomic push.
     if (git(['ls-remote', 'origin', 'refs/heads/main']).split(/\s/)[0] !== base) throw new Error('Main advanced; re-preflight required');
+    // A failed push or ref read can still mean main changed. Cross this
+    // boundary BEFORE invoking git, not after receiving acknowledgement.
+    pushStarted = true;
     git(['push', 'origin', 'HEAD:main']);
     const remote = git(['ls-remote', 'origin', 'refs/heads/main']).split(/\s/)[0];
     if (remote !== published) throw new Error('Publication push outcome requires inspection');
@@ -213,7 +219,8 @@ export async function main() {
   } catch (error) {
     for (const row of claimed) {
       setStatus(row, row.attemptContext, 'failure', 'Exact publication attempt failed');
-      setStatus(row, row.context, 'failure', `Batch publication ${pushed ? 'partially completed' : 'requires inspection'}; no automatic replay`);
+      setStatus(row, row.context, 'failure', !pushStarted ? stoppedBeforePush
+        : `Batch publication ${pushed ? 'partially completed' : 'requires inspection'}; no automatic replay`);
     }
     throw error;
   }
