@@ -47,7 +47,7 @@ Use the [Markdown template](../../skills/plex/assets/assignment.md.template) as 
 
 - Outcome and Acceptance come first after identity. State the bounded result, its purpose and the checks that prove it.
 - In Inputs, give exact references, verified package path, interaction mode, authority and relevant evidence. Include nested permissions and available capacity for workflow launches.
-- Specify the checkout, baseline, writable paths and excluded changes. Pass the dirty-tree authorization. Use Dependencies for settled decisions only.
+- Specify the checkout, baseline, writable paths and excluded changes. Cite applicable user decisions. Use Dependencies for settled decisions only.
 - Reuse the executor for a continuation. Send the decision, changed evidence and remaining question. Revise the contract if scope or checks change.
 - A blocker cites evidence; a gate cites the reached step/condition, exact question, artifact paths and resume context. Progress reports material state changes.
 - One writer per file. Require readable, unminified source and repository conventions; no unrequested features, fields or branding.

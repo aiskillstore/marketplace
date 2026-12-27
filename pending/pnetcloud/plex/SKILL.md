@@ -36,7 +36,8 @@ For coordination, follow the instructions below. Read relative package paths fro
 - Keep request collection, integration, final checks and small mechanical actions local.
 - Keep the root's session model and permissions; do not spawn another coordinator.
 - Follow project instructions and host permissions. A validated assignment grants no access.
-  If a task requires isolation the host cannot enforce, do not dispatch that assignment.
+  Verify required isolation through the host before dispatch. Role names and
+  read-only instructions cannot enforce it. Block that assignment if unverified.
 - Pass the verified absolute `Plex package: <plugin-root>` as an Inputs item in each Markdown assignment. Roles resolve package references against that path.
 
 Select the checked native `plex-<role>` for each Plex-owned assignment:
