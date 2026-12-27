@@ -385,6 +385,31 @@ test('one permanently failed shard makes the aggregate fail closed', () => {
   }
 });
 
+test('script checks keep identical coverage on isolated main pushes and hosted PRs', () => {
+  const pr = parse(readFileSync(TEST_WORKFLOW, 'utf8'));
+  const main = parse(readFileSync(join(dirname(TEST_WORKFLOW), 'test-recalculate-scores-main.yml'), 'utf8'));
+  assert.deepEqual(Object.keys(pr.on).sort(), ['pull_request', 'workflow_dispatch']);
+  assert.deepEqual(main.on, { push: pr.on.pull_request });
+  assert.deepEqual(main.on.push.branches, ['main']);
+  for (const file of ['test-recalculate-scores.yml', 'test-recalculate-scores-main.yml']) {
+    assert.ok(main.on.push.paths.includes(`.github/workflows/${file}`));
+  }
+  assert.deepEqual(main.permissions, { contents: 'read' });
+  assert.deepEqual(pr.permissions, main.permissions);
+  assert.equal(pr.jobs.test['runs-on'], 'ubuntu-latest');
+  assert.equal(pr.jobs.test['timeout-minutes'], 5);
+  const [checkout, ...steps] = pr.jobs.test.steps;
+  assert.equal(checkout.with['persist-credentials'], false);
+  const { repository, ref, ...shared } = checkout.with;
+  assert.deepEqual(main.jobs, {
+    test: {
+      ...pr.jobs.test,
+      'runs-on': { group: 'ci-marketplace-main' },
+      steps: [{ ...checkout, with: { ...shared, ref: '${{ github.sha }}' } }, ...steps],
+    },
+  });
+});
+
 test('CI tracks and executes the planner, aggregate guard, and full script suite', () => {
   const workflow = readFileSync(TEST_WORKFLOW, 'utf8');
 

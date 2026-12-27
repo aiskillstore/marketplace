@@ -319,8 +319,8 @@ test('readback rejects a freshly stored cache body that disagrees with frozen DB
   assert.match(evidence.failures[0].error, /API score identity does not match frozen DB evidence/);
 });
 
-test('bounded manual workflow moves score cache closure to a fail-closed hosted job', () => {
-  assert.match(RECALCULATE, /cache-closure:[\s\S]*runs-on: ubuntu-latest/);
+test('bounded manual workflow moves score cache closure to a fail-closed isolated job', () => {
+  assert.match(RECALCULATE, /cache-closure:[\s\S]*runs-on:\n      group: ci-marketplace-main$/m);
   assert.match(RECALCULATE, /actions\/upload-artifact@[0-9a-f]{40} # v4[\s\S]*score-closure-\$\{\{ github\.run_id \}\}/);
   assert.match(RECALCULATE, /actions\/download-artifact@[0-9a-f]{40} # v5[\s\S]*score-closure-\$\{\{ github\.run_id \}\}/);
   assert.match(RECALCULATE, /Verify every production API cache readback/);
@@ -350,7 +350,7 @@ test('manual recovery is file-backed, limited to 25 slugs, and red on any remain
   assert.match(RECOVERY, /RECOVERY_CLI_VERSION: '2\.8\.1'/);
   assert.match(RECOVERY, /RECOVERY_CLI_SHA256: '0c53207352b1fe1c5bc73c9d544ee7d97067ed55ab6b72f00e5624b7ee0c7c5c'/);
   assert.match(RECOVERY, /RECOVERY_CLI_SHA256: '[0-9a-f]{64}'/);
-  assert.match(RECOVERY, /runs-on: ubuntu-latest/);
+  assert.equal((RECOVERY.match(/^    runs-on:\n      group: ci-marketplace-main$/gm) || []).length, 3);
   assert.match(RECOVERY, /group: production-skill-score-writes/);
   assert.match(RECOVERY, /--concurrency 1/);
   assert.match(RECOVERY, /--max-attempts 1/);

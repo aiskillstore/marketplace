@@ -250,7 +250,7 @@ jobs:
           set +e
           # Full recalculation launches one CLI process per slug. Do not let
           # each child invalidate cache independently; the exact success set
-          # crosses to the hosted cache-closure job as an artifact.
+          # crosses to the isolated cache-closure job as an artifact.
           CACHE_INVALIDATE_SECRET= bash scripts/recalculate-scores.sh "${WRAPPER_ARGS[@]}" 2>&1 | tee score-output.log
           EXIT_CODE=${PIPESTATUS[0]}
           set -e
@@ -389,7 +389,8 @@ jobs:
     name: score cache closure (hosted)
     needs: recalculate
     if: always() && inputs.dry_run != true
-    runs-on: ubuntu-latest
+    runs-on:
+      group: ci-marketplace-main
     timeout-minutes: 180
     steps:
       - name: Checkout cache closure runtime
@@ -400,6 +401,7 @@ jobs:
             scripts/score-cache-closure.mjs
           sparse-checkout-cone-mode: false
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Download exact score closure
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
@@ -488,5 +490,5 @@ jobs:
             echo "- Scored entries selected: ${{ steps.closure.outputs.slug_count || 'unknown' }}"
             echo "- Cache invalidation: ${{ steps.invalidate.outcome }}"
             echo "- Production readback: ${{ steps.readback.outcome }}"
-            echo "- Hosted runner: ${{ runner.name }}"
+            echo "- Isolated runner: ${{ runner.name }}"
           } >> "$GITHUB_STEP_SUMMARY"
