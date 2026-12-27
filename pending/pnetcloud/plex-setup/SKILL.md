@@ -12,6 +12,10 @@ Read applicable project instructions. Use Python 3.11+ and the resolver below,
 from this installed package. Do not merge settings or render native roles by hand.
 Do not install packages, initialize Git or change credentials and host permissions.
 
+Use the complete native plugin or portable archive from one release. A copy
+of this folder alone lacks the team catalog. Source updates run separately in
+the distribution CLI. Never infer permission grants from a saved receipt.
+
 ## 1. Identify the request
 
 Use the current host and working project unless the user specifies another target.
@@ -116,3 +120,5 @@ explicitly requested change; ordinary setup does not apply it.
 Preview `python3 <plugin-root>/skills/plex-setup/scripts/resolve_config.py uninstall <project> --host codex`.
 Select the actual host and scope. Add `--yes` only for an authorized removal.
 For checkout installations with managed skill aliases, use `plex uninstall` instead.
+
+[Project website](https://pnet.cloud/projects/plex-ai) · [GitHub](https://github.com/pnetcloud/plex-ai)

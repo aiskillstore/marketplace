@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import shlex
 import sys
 import tempfile
@@ -655,30 +654,22 @@ def plan_instructions(root: Path, host: str, scope: str, record=None, dev=None) 
             "record": {"relpath": relpath, "sha256": sha256_bytes(block)}}
 
 
-CLAUDE_PACKAGE_CHECKERS = (
-    "skills/plex/scripts/check_assignment.py",
-    "skills/plex/scripts/check_coordinator_state.py",
-    "skills/plex-setup/scripts/resolve_config.py check",
-)
-
-
 def claude_package_root() -> Path:
-    """Return the source or native package executing this resolver."""
     return ROOT
 
 
 def claude_permission_rules(package=None, process=None) -> list[str]:
-    package = Path(package or claude_package_root())
-    rules = [f"Read(/{package}/**)"]
-    for checker in CLAUDE_PACKAGE_CHECKERS:
-        script, *arguments = checker.split()
-        command = shlex.join(["python3", str(package / script), *arguments])
-        rules.append(f"Bash({command}:*)")
-    if process == "bmad":
-        # Reading official skills does not authorize arbitrary runtime commands.
-        for skills in (user_root("claude") / "skills", Path.home() / ".agents/skills"):
-            rules += [f"Read(/{skills}/bmad*/**)", f"Read(/{skills}/bmod*/**)"]
-    return rules
+    """Optional read-only access to Plex resources. Never pre-approve commands."""
+    package = Path(package or ROOT)
+    if (not package.is_absolute() or package.resolve() != package
+            or any(c in str(package) for c in "*?[](){}\\\r\n")
+            or package == package.parent):
+        raise ValueError("Invalid Claude package path")
+    for folder in ("skills/plex", "skills/plex-setup", "teams"):
+        path = package / folder
+        if not path.is_dir() or path.resolve() != path:
+            raise ValueError(f"Incomplete Claude package: {path}")
+    return [f"Read(/{package}/{folder}/**)" for folder in ("skills/plex", "skills/plex-setup", "teams")]
 
 
 def _claude_settings(root: Path, scope: str):
@@ -703,12 +694,24 @@ def _claude_settings_bytes(settings, permissions, allow) -> bytes:
     return (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def plan_claude_permissions(root, scope, record=None, remove=False, process=None, package=None):
-    """Own only package/checker access and the selected team's skill reads."""
+def plan_claude_permissions(root, scope, record=None, remove=False, process=None, package=None, allow_read=False):
+    """Change Claude access only on explicit opt-in or removal."""
     relpath, path, before, settings, permissions, allow = _claude_settings(Path(root), scope)
     owned = list(record["rules"]) if record else []
     if record and record["relpath"] != relpath:
         raise ValueError("Managed Claude permission rules moved; settings preserved")
+    if record:
+        # Never use an arbitrary receipt entry to remove personal Claude rules.
+        old = Path(record["package"])
+        known = {f"Read(/{old}/{part}**)" for part in ("", "skills/plex/", "skills/plex-setup/", "teams/")}
+        for base in (user_root("claude") / "skills", Path.home() / ".agents/skills"):
+            known.update(f"Read(/{base}/{prefix}*/**)" for prefix in ("bmad", "bmod"))
+        for script in ("skills/plex/scripts/check_assignment.py", "skills/plex/scripts/check_coordinator_state.py",
+                       "skills/plex-setup/scripts/resolve_config.py"):
+            suffix = " check" if script.endswith("resolve_config.py") else ""
+            known.add(f"Bash(python3 {shlex.quote(str(old / script))}{suffix}:*)")
+        if not set(owned) <= known:
+            raise ValueError("Unrecognized Claude permission receipt; settings preserved")
     if remove:
         after_allow = [rule for rule in allow if rule not in owned]
         after = _claude_settings_bytes(settings, permissions, after_allow) if after_allow != allow else before
@@ -717,12 +720,10 @@ def plan_claude_permissions(root, scope, record=None, remove=False, process=None
         return {"path": path, "before": before, "after": after, "record": None}
     if any(rule not in allow for rule in owned):
         raise ValueError(f"Managed Claude permission rules changed or missing in {relpath}; settings preserved")
-    if package is None:
-        # Cache-owned checkers know their own root; checkout status reuses the installed path.
-        package = ROOT if (ROOT / ".claude-plugin/plugin.json").is_file() else (record or {}).get("package", ROOT)
-    package = Path(package)
-    if not package.is_absolute():
-        raise ValueError("Claude package path must be absolute")
+    if not allow_read:
+        # A receipt is history, never authorization to grant access on refresh.
+        return {"path": path, "before": before, "after": before, "record": record}
+    package = Path(package or ROOT)
     desired = claude_permission_rules(package=package, process=process)
     kept = [rule for rule in allow if rule not in owned or rule in desired]
     added = [rule for rule in desired if rule not in kept]
@@ -1327,7 +1328,9 @@ def _inspect_host_state(
 
 
 def _coordinator_state_checker():
-    path = ROOT / "skills/plex/scripts/check_coordinator_state.py"
+    path = Path(__file__).resolve().with_name("check_coordinator_state.py")
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Bundled checkpoint checker unavailable; memory left unchanged")
     spec = importlib.util.spec_from_file_location("plex_coordinator_state", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -1368,6 +1371,9 @@ def plan_coordinator_memory(root):
                 if (not isinstance(identity, dict)
                         or not {"session_id", "primary_id", "active"} <= identity.keys()
                         or identity["session_id"] != path.stem):
+                    continue
+                if not re.fullmatch(r"[a-zA-Z0-9_.-]+", path.stem):
+                    summary["issues"].append("Unsupported checkpoint filename; memory left unchanged")
                     continue
                 kind = "markdown" if path.suffix == ".md" else "json"
                 summary[kind] += 1
@@ -1619,10 +1625,15 @@ def _create_backup_dir(project_root: Path, host: str) -> Path:
     while True:
         suffix = f"{timestamp}" if index == 0 else f"{timestamp}-{index}"
         candidate = backups_root / suffix / host
-        if not candidate.exists() and not candidate.is_symlink():
-            candidate.mkdir(parents=True, exist_ok=False)
-            return candidate
-        index += 1
+        backups_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            candidate.parent.mkdir(mode=0o700)
+        except FileExistsError:
+            index += 1
+            continue
+        candidate.mkdir(mode=0o700)
+        _atomic_write_bytes(candidate.parent / ".gitignore", b"*\n")
+        return candidate
 
 
 class _ApplyTransaction:
@@ -1653,7 +1664,9 @@ class _ApplyTransaction:
     def archive(self, path, backup):
         self.check()
         self.changed.append((path, None))
-        shutil.move(str(path), str(backup))
+        _atomic_write_bytes(backup, self.original[path])
+        self.check()
+        path.unlink()
         self.expected[path] = None
 
     def rollback(self):
@@ -1701,7 +1714,7 @@ def other_codex_agents(root, roles, scope="project"):
 
 def apply_project(project_root, host, team=None, model_profile=None, max_agents=None, reset_overrides=False,
                   host_overrides=None, scope="project", instructions=False, interaction=None, archive_agents=None,
-                  expected_routing_plan=None, replace_modified_roles=None, claude_package=None):
+                  expected_routing_plan=None, replace_modified_roles=None, claude_package=None, allow_claude_read=False):
     project_root = installation_root(Path(project_root), host, scope)
     lock = _ensure_safe_project_path(project_root, ".plex/.apply.lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -1713,7 +1726,7 @@ def apply_project(project_root, host, team=None, model_profile=None, max_agents=
     try:
         return _apply_project(project_root, host, team, model_profile, max_agents, reset_overrides, host_overrides,
                               scope, instructions, interaction, archive_agents, expected_routing_plan,
-                              replace_modified_roles, claude_package)
+                              replace_modified_roles, claude_package, allow_claude_read)
     finally:
         lock.unlink()
 
@@ -1733,6 +1746,7 @@ def _apply_project(
     expected_routing_plan: dict | None = None,
     replace_modified_roles: dict | None = None,
     claude_package: Path | None = None,
+    allow_claude_read: bool = False,
 ) -> dict:
     if host not in HOSTS:
         raise ValueError(f"Unknown host: {host!r}")
@@ -1829,7 +1843,7 @@ def _apply_project(
         ):
             raise ValueError("Codex configuration changed after preview; review the new plan and retry.")
     permission_plan = (plan_claude_permissions(project_root, scope, old_host_record.get("permissions"),
-                                               process=resolved["process"], package=claude_package)
+                                               process=resolved["process"], package=claude_package, allow_read=allow_claude_read)
                        if host == "claude" else None)
     retire_roles = sorted(set(old_files.keys()) - set(resolved["roles"]))
     _, memory_migrations = plan_coordinator_memory(project_root)
@@ -1905,18 +1919,18 @@ def _apply_project(
             if preset_path.read_bytes() != existing_preset_bytes:
                 raise ValueError("Concurrent modification detected on .plex/preset.toml")
             bdir = ensure_backup()
-            (bdir / "preset.toml").write_bytes(existing_preset_bytes)
+            _atomic_write_bytes(bdir / "preset.toml", existing_preset_bytes)
 
         if existing_resolved_bytes is not None and existing_resolved_bytes != candidate_resolved_bytes:
             if resolved_path.read_bytes() != existing_resolved_bytes:
                 raise ValueError("Concurrent modification detected on .plex/resolved.toml")
             bdir = ensure_backup()
-            (bdir / "resolved.toml").write_bytes(existing_resolved_bytes)
+            _atomic_write_bytes(bdir / "resolved.toml", existing_resolved_bytes)
 
         for relpath, digest in archive_agents.items():
             path = _ensure_safe_project_path(project_root, relpath)
             target = ensure_backup() / "other-agents" / path.name
-            target.parent.mkdir(exist_ok=True)
+            target.parent.mkdir(mode=0o700, exist_ok=True)
             transaction.archive(path, target)
             if sha256_bytes(target.read_bytes()) != digest:
                 raise ValueError(f"Archive verification failed for {relpath}")
@@ -1949,7 +1963,7 @@ def _apply_project(
                     raise ValueError(f"Concurrent modification detected on {item['relpath']}")
                 if current_bytes != target_bytes:
                     bdir = ensure_backup()
-                    (bdir / role_path.name).write_bytes(current_bytes)
+                    _atomic_write_bytes(bdir / role_path.name, current_bytes)
                     verified_hash = transaction.write(role_path, target_bytes)
                     written_roles.append(role)
                 else:
@@ -1970,19 +1984,19 @@ def _apply_project(
         if instruction_plan and instruction_plan["before"] != instruction_plan["after"]:
             if instruction_plan["before"] is not None:
                 bdir = ensure_backup()
-                (bdir / "instructions.before.md").write_bytes(instruction_plan["before"])
+                _atomic_write_bytes(bdir / "instructions.before.md", instruction_plan["before"])
             transaction.write(instruction_plan["path"], instruction_plan["after"])
 
         if routing_plan and routing_plan["before"] != routing_plan["after"]:
             if routing_plan["inherited_snapshot"]:
                 _check_capacity_input_snapshot(routing_plan["inherited_snapshot"])
             if routing_plan["before"] is not None:
-                (ensure_backup() / "config.before.toml").write_bytes(routing_plan["before"])
+                _atomic_write_bytes(ensure_backup() / "config.before.toml", routing_plan["before"])
             transaction.write(routing_plan["path"], routing_plan["after"])
 
         if permission_plan and permission_plan["before"] != permission_plan["after"]:
             if permission_plan["before"] is not None:
-                (ensure_backup() / "settings.before.json").write_bytes(permission_plan["before"])
+                _atomic_write_bytes(ensure_backup() / "settings.before.json", permission_plan["before"])
             transaction.write(permission_plan["path"], permission_plan["after"])
 
         receipt["hosts"][host] = {
@@ -2018,7 +2032,7 @@ def _apply_project(
             if target not in {applied_path, resolved_path} and transaction.original[target] != migration["after"]:
                 transaction.write(target, migration["after"])
             backup = ensure_backup() / "metadata" / source.name
-            backup.parent.mkdir(exist_ok=True)
+            backup.parent.mkdir(mode=0o700, exist_ok=True)
             transaction.archive(source, backup)
             if sha256_bytes(backup.read_bytes()) != sha256_bytes(migration["before"]):
                 raise ValueError(f"Metadata backup verification failed: {source.name}")
@@ -2028,11 +2042,14 @@ def _apply_project(
             ignore = _ensure_safe_project_path(project_root, ".plex/work/.gitignore")
             before = transaction.original[ignore]
             content = before or b""
-            if content.splitlines()[-1:] != [b"*"]:
-                after = content + (b"\n" if content and not content.endswith(b"\n") else b"") + b"*\n"
+            lines = content.splitlines()
+            patterns = [("/" + m["target"].name).encode() for m in memory_migrations]
+            missing = [line for line in patterns if line not in lines]
+            if missing and lines[-1:] != [b"*"]:
+                after = content + (b"\n" if content and not content.endswith(b"\n") else b"") + b"\n".join(missing) + b"\n"
                 if before is not None:
                     backup = ensure_backup() / "coordinator-memory"
-                    backup.mkdir(exist_ok=True)
+                    backup.mkdir(mode=0o700, exist_ok=True)
                     _atomic_write_bytes(backup / ".gitignore", before)
                 transaction.write(ignore, after)
         for migration in memory_migrations:
@@ -2040,7 +2057,7 @@ def _apply_project(
             if migration["target_before"] != migration["after"]:
                 transaction.write(target, migration["after"])
             backup = ensure_backup() / "coordinator-memory" / source.name
-            backup.parent.mkdir(exist_ok=True)
+            backup.parent.mkdir(mode=0o700, exist_ok=True)
             transaction.archive(source, backup)
             if sha256_bytes(backup.read_bytes()) != sha256_bytes(migration["before"]):
                 raise ValueError(f"Coordinator memory backup verification failed: {source.name}")
@@ -2203,17 +2220,17 @@ def uninstall_project(project_root, host, scope="project", dry_run=False):
         backup = _create_backup_dir(root, host)
         result["backup_dir"] = str(backup.relative_to(root.resolve()))
         try:
-            (backup / f"applied.before{receipt_path.suffix}").write_bytes(before_receipt)
+            _atomic_write_bytes(backup / f"applied.before{receipt_path.suffix}", before_receipt)
             if instruction_path:
-                (backup / "instructions.before.md").write_bytes(instruction_before)
+                _atomic_write_bytes(backup / "instructions.before.md", instruction_before)
                 transaction.write(instruction_path, instruction_after)
             if routing_plan:
                 if routing_plan["inherited_snapshot"]:
                     _check_capacity_input_snapshot(routing_plan["inherited_snapshot"])
-                (backup / "config.before.toml").write_bytes(routing_plan["before"])
+                _atomic_write_bytes(backup / "config.before.toml", routing_plan["before"])
                 transaction.write(routing_plan["path"], routing_plan["after"])
             if permission_plan and permission_plan["before"] != permission_plan["after"]:
-                (backup / "settings.before.json").write_bytes(permission_plan["before"])
+                _atomic_write_bytes(backup / "settings.before.json", permission_plan["before"])
                 if permission_plan["after"] is None:
                     transaction.archive(permission_plan["path"], backup / permission_plan["path"].name)
                 else:
@@ -2368,6 +2385,7 @@ def main(argv=None):
     render_parser.add_argument("--scope", choices=("project", "user"), default="project")
     check_parser.add_argument("--scope", choices=("project", "user", "auto"), default="auto")
     apply_parser.add_argument("--scope", choices=("project", "user"), default="project")
+    apply_parser.add_argument("--allow-claude-read", action="store_true", help="Grant Claude read access to Plex skills and teams only")
     apply_parser.add_argument("--instructions", action="store_true", help="Also add/update the managed Plex block in the native instruction file")
     remove = subparsers.add_parser("uninstall", help="Preview or remove managed roles for one client")
     remove.add_argument("project", type=Path)
@@ -2405,6 +2423,7 @@ def main(argv=None):
                 reset_overrides=args.reset_overrides,
                 scope=args.scope,
                 instructions=args.instructions,
+                allow_claude_read=args.allow_claude_read,
             )
         else:
             raise ValueError(f"Unknown subcommand: {args.subcommand}")

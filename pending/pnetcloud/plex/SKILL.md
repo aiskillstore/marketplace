@@ -97,3 +97,5 @@ Recover truncated sections before acting on them.
 - After an authorized source update, verify which changed instructions apply to
   existing executors. Send the relevant rule delta to reused handles; installed
   files do not replace a running agent's initial instructions. Preserve completed work.
+
+[Project website](https://pnet.cloud/projects/plex-ai) · [GitHub](https://github.com/pnetcloud/plex-ai)

@@ -251,10 +251,12 @@ def load_file(path):
     """Read no more than one byte past the limit before validating a file."""
     try:
         actual = state_path(path)
+        if actual.is_symlink() or actual.parent.is_symlink():
+            return None, ["symlinked state paths are not supported"]
         with actual.open("rb") as stream:
             value, errors = load_bytes(stream.read(MAX_BYTES + 1))
-        if actual != Path(path) and value is not None and value["session_id"] != actual.stem:
-            return None, ["migrated state session_id does not match the requested session"]
+        if value is not None and value["session_id"] != actual.stem:
+            return None, ["state session_id does not match the requested session"]
         return value, errors
     except OSError as error:
         return None, [f"cannot read state: {error}"]
