@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { publicationValidatorRevision, assertPublicationReportNotHeld } from './resolve-approved-submission.mjs';
 import { recoveredPushSync } from './recovered-push-sync.mjs';
 import { publicationInScope } from './publication-scope.mjs';
-import { reconcilePrepushReservations, readPublicationJobLog } from './publication-prepush-recovery.mjs';
+import { batchEvidenceReader, reconcilePrepushReservations, readPublicationJobLog } from './publication-prepush-recovery.mjs';
 import { reviewedApproval, partNumbers, completedPartReceipt, partIdentity } from './reviewed-publication-parts.mjs';
 
 export const preflightContext = digest => `agentcrew/publication-preflight/${createHash('sha256')
@@ -145,14 +145,16 @@ export function retryPublicationRead(push, runs, request) {
 
 // Only retry a single, explicitly pre-mutation source availability failure.
 // Run it alone so a persistent 503 never rejects the next healthy batch.
-export function retryableSourcePreflight(history, now) {
-  if (history.length !== 1) return false;
-  const [failure] = history;
+function sourceOutage(failure) {
   return failure.state === 'failure' && failure.creator?.id === 254047988
     && failure.creator.login === 'ai-skill-store[bot]'
     && /^https:\/\/github\.com\/aiskillstore\/marketplace\/actions\/runs\/[1-9][0-9]*$/.test(failure.target_url)
-    && /^No publication mutations: Source distribution verification unavailable \(HTTP (?:429|50[0234]); curl exit 22\)$/.test(failure.description)
-    && now - Date.parse(failure.created_at) >= 15 * 60_000;
+    && /^No publication mutations: Source distribution verification unavailable \(HTTP (?:429|50[0234]); curl exit 22\)$/.test(failure.description);
+}
+
+export function retryableSourcePreflight(history, now) {
+  return history.length === 1 && sourceOutage(history[0])
+    && now - Date.parse(history[0].created_at) >= 15 * 60_000;
 }
 
 // A push workflow can be missing from the Actions list. Changes outside skills/
@@ -229,7 +231,9 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
   if (unmatched.length) console.error(`::warning::Pending reports need provenance inspection: ${unmatched.join(', ')}`);
   const candidates = [...new Set(owners.values())].filter(publicationInScope).sort((a, b) => a.merged_at.localeCompare(b.merged_at));
   console.log(JSON.stringify({ pending: reports.size, candidates: candidates.map(p => p.number), unmatched }));
+  const evidence = batchEvidenceReader({ request: path => request(`repos/${repo}/${path}`), readJobLog });
   const selected = [];
+  let isolated;
   const rejected = [];
   const held = [];
   const hold = (number, reason) => {
@@ -250,7 +254,7 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
       refs = request(`repos/${repo}/git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${digest}/`);
       statuses = pages(`repos/${repo}/commits/${pr.merge_commit_sha}/statuses`, request);
       reconciled = reconcilePrepushReservations({ refs, statuses, digest, merge: pr.merge_commit_sha, prNumber: pr.number },
-        { request: path => request(`repos/${repo}/${path}`), readJobLog });
+        evidence);
       choice = chooseAttempt({ refs, ...reconciled, digest, merge: pr.merge_commit_sha, now: Date.now() });
     } catch {
       // Never include untrusted API/log output in Actions commands.
@@ -301,19 +305,27 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
     const preflights = statuses.filter(s => s.context === preflightContext(digest));
     if (preflights[0]?.state === 'failure') {
       if (!refs.length && retryableSourcePreflight(preflights, Date.now())) {
-        if (!selected.length) {
-          selected.push({ number: pr.number, correlation });
-          skillCount = count;
-        }
-        break;
+        isolated ??= { number: pr.number, correlation, count };
+        continue;
       }
       rejected.push(pr.number);
       console.warn(`::warning::#${pr.number}: frozen publication preflight rejected; inspect its status. Other independent approvals can continue.`);
       continue;
     }
+    // A validator upgrade invalidates an old rejection, not the evidence
+    // of an outage. Never put its first recheck back in a healthy batch.
+    if (!preflights.length && statuses.some(s =>
+      /^agentcrew\/publication-preflight\/[a-f0-9]{64}$/.test(s.context) && sourceOutage(s))) {
+      isolated ??= { number: pr.number, correlation, count };
+      continue;
+    }
     if (skillCount + count > maxBatchSkills || selected.length === 25) break;
     selected.push({ number: pr.number, correlation });
     skillCount += count;
+  }
+  if (!selected.length && isolated) {
+    selected.push(isolated);
+    skillCount = isolated.count;
   }
   if (selected.length) {
     const inputs = { pr_numbers: selected.map(p => p.number).join(','), batch_id: batchIdentity(selected.map(p => p.correlation)) };

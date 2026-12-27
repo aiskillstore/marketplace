@@ -268,7 +268,18 @@ test('automatic continuation dispatches at most 25 approvals and leaves reservat
     description:'No publication mutations: Source distribution verification unavailable (HTTP 503; curl exit 22)'};
   writes.length=0;process.argv.push('--apply');try{main(request);}finally{process.argv.pop();}
   assert.equal(writes.length,1);
-  assert.equal(writes[0].data.inputs.pr_numbers,'1','source recheck must run alone');
+  assert.equal(writes[0].data.inputs.pr_numbers,prs.slice(1).map(p=>p.number).join(','),
+    'a due 503 retry must not take the batch away from healthy approvals');
+  const onlyFirst = endpoint => {
+    if(endpoint.includes('/git/trees/tree?')) return {tree:[{path:'owner/s1/skill-report.json',sha:'r1'}]};
+    return request(endpoint);
+  };
+  assert.deepEqual(main(onlyFirst).prNumbers,[1],'when the healthy queue drains, retry the source alone');
+  const current = preflightStatus;
+  preflightStatus = {...current, context:'agentcrew/publication-preflight/'+'e'.repeat(64)};
+  assert.deepEqual(main(request).prNumbers,prs.slice(1).map(p=>p.number),'validator change must not re-mix a known outage');
+  assert.deepEqual(main(onlyFirst).prNumbers,[1]);
+  preflightStatus=current;
   receiverStatus={context:`agentcrew/publication/${publicationIdentity(prs[0]).digest}`,state:'failure'};
   writes.length=0;process.argv.push('--apply');try{main(request);}finally{process.argv.pop();}
   assert.deepEqual(writes.map(w => w.data.inputs.pr_numbers), [prs.slice(1).map(p=>p.number).join(',')],
@@ -277,7 +288,7 @@ test('automatic continuation dispatches at most 25 approvals and leaves reservat
     receiverStatus.state = state;
     assert.deepEqual(main(request).prNumbers, prs.slice(1).map(p=>p.number), 'never replay a pushed or unresolved PR');
   }
-  receiverStatus=null;preflightStatus={...preflightStatus,context:preflightStatus.context.replace(/[^/]+$/, 'old-validator')};
+  receiverStatus=null;preflightStatus={...preflightStatus,description:'Unrelated validator failure',context:preflightStatus.context.replace(/[^/]+$/, 'old-validator')};
   writes.length=0;process.argv.push('--apply');try{main(request);}finally{process.argv.pop();}
   assert.match(writes[0].data.inputs.pr_numbers,/^1,/,'a new validator must recheck previous preflight failures');
 
