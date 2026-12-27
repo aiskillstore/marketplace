@@ -443,3 +443,32 @@ test('only a phase-aware audited receiver can certify an arbitrary pre-push fail
   old.input.statuses[0].description = x.input.statuses[0].description;
   assert.throws(() => reconcilePrepushReservations(old.input, old.io));
 });
+
+test('batch evidence reuse never freezes authority or transfers a PR decision', async () => {
+  const { batchEvidenceReader } = await import('../publication-prepush-recovery.mjs');
+  const value = fixture(), source = readers(value);
+  let logs = 0, calls = 0;
+  const io = batchEvidenceReader({
+    request(path) {
+      if (path.startsWith('actions/') || path.startsWith('contents/')) return source.request(path);
+      return ++calls;
+    },
+    readJobLog(id) {
+      if (++logs === 1) throw Error('read unavailable');
+      return source.readJobLog(id);
+    },
+  });
+  const row = reservation();
+  assert.throws(() => reconcilePrepushReservations(row, io), /unavailable/);
+  assert.equal(reconcilePrepushReservations(row, io).proofs.length, 1);
+  assert.throws(() => reconcilePrepushReservations({ ...row, prNumber: 14 }, io), /Unbound PR input/);
+  assert.equal(logs, 2);
+  value.run.run_attempt++;
+  assert.throws(() => reconcilePrepushReservations(row, io), /prior attempts/);
+  for (const path of ['git/ref/heads/main', 'git/ref/tags/x', 'commits/x/statuses?per_page=100']) {
+    assert.notEqual(io.request(path), io.request(path));
+  }
+  const compare = 'compare/' + 'a'.repeat(40) + '...' + 'b'.repeat(40) + '?per_page=100';
+  assert.equal(io.request(compare), io.request(compare));
+  assert.notEqual(io.request(compare), io.request(compare.replace(/b{40}/, 'c'.repeat(40))));
+});
