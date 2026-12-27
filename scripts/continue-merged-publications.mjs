@@ -65,8 +65,10 @@ export function chooseAttempt({ refs, statuses, digest, merge, now, prepushSafeR
   if (statuses.some(s => s.context === context || s.context.startsWith(`agentcrew/publication-attempt/${digest}/`))) {
     return { wait: 'receiver has durable evidence; reconcile before replay', outcome: 'blocked' };
   }
-  const newest = Math.max(0, ...refs.filter(r => !prepushSafeRefs.includes(r.ref)).map(r => Number(r.ref.slice(prefix.length).split('-')[0])));
+  const unresolved = refs.filter(r => !prepushSafeRefs.includes(r.ref));
+  const newest = Math.max(0, ...unresolved.map(r => Number(r.ref.slice(prefix.length).split('-')[0])));
   if (newest > now - 15 * 60_000) return { wait: 'fresh dispatch awaiting receiver', outcome: 'waiting' };
+  if (unresolved.length) return { wait: 'outbox has no verified pre-push proof', outcome: 'blocked' };
   return { attempt: `${now}-${refs.length + 1}` };
 }
 
@@ -229,48 +231,54 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
   console.log(JSON.stringify({ pending: reports.size, candidates: candidates.map(p => p.number), unmatched }));
   const selected = [];
   const rejected = [];
+  const held = [];
+  const hold = (number, reason) => {
+    held.push(number);
+    console.warn(`::warning::#${number}: ${reason}; reconcile before replay. Independent approvals can continue.`);
+  };
   let skillCount = 0;
-  for (const candidate of candidates) {
+  candidatesLoop: for (const candidate of candidates) {
     const count = skillCounts.get(candidate.number);
     if (!count) throw new Error('Submission has no publication skills');
-    const pr = request(`repos/${repo}/pulls/${candidate.number}`);
-    const { correlation, digest } = publicationIdentity(pr);
-    const refs = request(`repos/${repo}/git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${digest}/`);
-    const statuses = pages(`repos/${repo}/commits/${pr.merge_commit_sha}/statuses`, request);
-    let reconciled = { statuses, prepushSafeRefs: [], proofs: [] };
+    // Scope reservation failures to this exact PR. Shared writer, provider,
+    // ownership and inventory gates above still fail closed for the queue.
+    const { correlation, digest } = publicationIdentity(candidate);
+    let pr, refs, statuses, reconciled, choice;
     try {
+      pr = request(`repos/${repo}/pulls/${candidate.number}`);
+      if (publicationIdentity(pr).digest !== digest) throw new Error('Changed approval identity');
+      refs = request(`repos/${repo}/git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${digest}/`);
+      statuses = pages(`repos/${repo}/commits/${pr.merge_commit_sha}/statuses`, request);
       reconciled = reconcilePrepushReservations({ refs, statuses, digest, merge: pr.merge_commit_sha, prNumber: pr.number },
         { request: path => request(`repos/${repo}/${path}`), readJobLog });
-    } catch (error) {
-      // Preserve the old fail-closed disposition; failed evidence retrieval or
-      // any unproved reservation cannot authorize a dispatch.
-      return reportContinuation('blocked', `#${pr.number}: ${error.message}; reconcile before replay`, { prNumbers: [pr.number] });
+      choice = chooseAttempt({ refs, ...reconciled, digest, merge: pr.merge_commit_sha, now: Date.now() });
+    } catch {
+      // Never include untrusted API/log output in Actions commands.
+      hold(candidate.number, 'unverified receiver or reservation evidence');
+      continue;
     }
     for (const proof of reconciled.proofs) console.log(JSON.stringify({ prepushReconciliation: proof, prNumber: pr.number }));
-    const choice = chooseAttempt({ refs, ...reconciled, digest, merge: pr.merge_commit_sha, now: Date.now() });
     if (choice.wait) {
-      // Oldest-first is a safety boundary: a missing or non-terminal effect
-      // blocks later publications until its exact correlation is reconciled.
-      return reportContinuation(choice.outcome, `#${pr.number}: ${choice.wait}`, { prNumbers: [pr.number] });
+      hold(pr.number, choice.wait);
+      continue;
     }
     if (count > maxBatchSkills) {
-      // Never skip an approval with an unknown dispatch effect, including an
-      // old outbox that is no longer considered fresh by chooseAttempt.
-      if (refs.some(ref => !reconciled.prepushSafeRefs.includes(ref.ref))) {
-        return reportContinuation('blocked', `#${pr.number}: oversized submission has an unproved dispatch; reconcile before isolating`, { prNumbers: [pr.number] });
-      }
       const approval = reviewedApproval(pr.number);
       if (approval && pr.merge_commit_sha === approval.merge) {
         const read = path => request(`repos/${repo}/${path}`);
         let nextPart;
         for (const part of partNumbers(approval)) {
           const { digest: partDigest } = partIdentity(approval, part);
-          const partRefs = read(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${partDigest}/`);
-          if (partRefs.length || statuses.some(s => s.context === `agentcrew/publication/${partDigest}` || s.context.startsWith(`agentcrew/publication-attempt/${partDigest}/`))) {
-            if (nextPart) return reportContinuation('blocked', `#${pr.number}: out-of-order part receipt`, { prNumbers: [pr.number] });
-            try { completedPartReceipt(approval, part, partRefs, statuses, read); }
-            catch (error) { return reportContinuation('blocked', `#${pr.number} part ${part}: ${error.message}; inspect the original action key`, { prNumbers: [pr.number] }); }
-          } else if (!nextPart) nextPart = part;
+          try {
+            const partRefs = read(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${partDigest}/`);
+            if (partRefs.length || statuses.some(s => s.context === `agentcrew/publication/${partDigest}` || s.context.startsWith(`agentcrew/publication-attempt/${partDigest}/`))) {
+              if (nextPart) throw new Error('Out-of-order part receipt');
+              completedPartReceipt(approval, part, partRefs, statuses, read);
+            } else if (!nextPart) nextPart = part;
+          } catch {
+            hold(pr.number, `unverified part ${part} receipt`);
+            continue candidatesLoop;
+          }
         }
         // Only explicitly reviewed splits are eligible. The receiver rechecks
         // all trees, prior push artifacts and durable reservations.
@@ -289,8 +297,7 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
       console.warn(`::warning::#${pr.number}: ${count} Skills exceed the ${maxBatchSkills}-Skill atomic batch limit; needs separate review. Independent approvals can continue.`);
       continue;
     }
-    // Only validation that failed BEFORE any reservation/mutation may be
-    // isolated. Unknown publication effects above still stop the entire queue.
+    // Never retry a preflight over an unresolved reservation.
     const preflights = statuses.filter(s => s.context === preflightContext(digest));
     if (preflights[0]?.state === 'failure') {
       if (!refs.length && retryableSourcePreflight(preflights, Date.now())) {
@@ -314,7 +321,7 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
     console.log(`${live ? 'Dispatched' : 'Would dispatch'} ${skillCount} skills: ${JSON.stringify(inputs)}; receiver owns durable reservations`);
     return reportContinuation(live ? 'dispatched' : 'ready', 'Receiver owns durable reservations and final publication validation', { prNumbers: selected.map(p => p.number), skillCount });
   }
-  return reportContinuation('blocked', `Remaining pending skills require inspection; no safe fresh dispatch. ${unmatched.length} reports lack verified ownership; ${rejected.length} PRs were rejected before mutation.`, { prNumbers: rejected });
+  return reportContinuation('blocked', `Remaining pending skills require inspection; no safe fresh dispatch. ${unmatched.length} reports lack verified ownership; ${rejected.length} PRs were rejected before mutation; ${held.length} held for reconciliation.`, { prNumbers: [...held, ...rejected] });
 }
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const result = main();
