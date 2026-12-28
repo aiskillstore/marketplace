@@ -395,7 +395,7 @@ jobs:
           # One atomic batch push contains one original submission per commit.
           PUSH_MESSAGE=$(git log --format=%B "$PUSH_BEFORE..$PUSH_SHA")
           mapfile -t CORRELATIONS < <(
-            sed -nE 's/^AgentCrew-Publication: (submission-pr-[1-9][0-9]*-[0-9a-f]{40}-[0-9a-f]{40}(-part-[123])?)$/\1/p' <<< "$PUSH_MESSAGE"
+            sed -nE 's/^AgentCrew-Publication: (submission-pr-[1-9][0-9]*-[0-9a-f]{40}-[0-9a-f]{40}(-part-[1-9][0-9]*)?)$/\1/p' <<< "$PUSH_MESSAGE"
           )
           if [ "${#CORRELATIONS[@]}" -eq 0 ]; then
             exit 0
@@ -409,7 +409,7 @@ jobs:
           echo "correlations=$CORRELATIONS_JSON" >> "$GITHUB_OUTPUT"
           BATCH_DIGEST=$(jq -jr 'sort | join("\n")' <<< "$CORRELATIONS_JSON" | sha256sum | awk '{print $1}')
           for CORRELATION_ID in "${CORRELATIONS[@]}"; do
-          [[ "$CORRELATION_ID" =~ ^submission-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})(-part-([123]))?$ ]]
+          [[ "$CORRELATION_ID" =~ ^submission-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})(-part-([1-9][0-9]*))?$ ]]
           PR_NUMBER="${BASH_REMATCH[1]}"
           MERGE_COMMIT_SHA="${BASH_REMATCH[3]}"
           PART="${BASH_REMATCH[5]:-}"
@@ -720,8 +720,9 @@ jobs:
       # Never shrink a reviewed partition or a verified recovery plan.
       - name: Check push content before any provider write
         id: admission
-        if: github.event_name == 'push' && steps.changes.outputs.skip_sync != 'true' && steps.publication-correlation.outputs.reviewed_part == ''
+        if: github.event_name == 'push' && steps.changes.outputs.skip_sync != 'true'
         env:
+          REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part }}
           CHANGED_SKILLS: ${{ steps.changes.outputs.changed_skills }}
           SYNC_COMMIT_SHA: ${{ steps.trusted-correlation.outputs.sync_commit_sha }}
           PUSH_BEFORE: ${{ github.event.before }}
@@ -730,6 +731,11 @@ jobs:
           set -euo pipefail
           npm ci --ignore-scripts --no-audit --no-fund
           node scripts/sync-content-admission.mjs
+          if [ -n "$REVIEWED_PART" ]; then
+            # Exact parts must pass in full, never shrink the provider set.
+            jq -e 'length == 0' sync-quarantine.json >/dev/null
+            [ "$(cat sync-admitted.txt)" = "$CHANGED_SKILLS" ]
+          fi
 
       - name: Preserve push quarantine manifest
         if: steps.admission.outcome == 'success'
@@ -1402,7 +1408,7 @@ jobs:
           fi
           mapfile -t CORRELATIONS < <(jq -r '.[]' <<< "$CORRELATION_IDS")
           for CORRELATION_ID in "${CORRELATIONS[@]}"; do
-            [[ "$CORRELATION_ID" =~ ^submission-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})(-part-[123])?$ ]]
+            [[ "$CORRELATION_ID" =~ ^submission-pr-([1-9][0-9]*)-([0-9a-f]{40})-([0-9a-f]{40})(-part-[1-9][0-9]*)?$ ]]
           MERGE_COMMIT_SHA="${BASH_REMATCH[3]}"
           CONTEXT="agentcrew/publication/$(printf '%s' "$CORRELATION_ID" | sha256sum | awk '{print $1}')"
           STATUSES=$(publication_read "repos/$REPOSITORY/commits/$MERGE_COMMIT_SHA/statuses?per_page=100" | jq -s 'add')

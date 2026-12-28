@@ -6,7 +6,7 @@ import { publicationValidatorRevision, assertPublicationReportNotHeld } from './
 import { recoveredPushSync } from './recovered-push-sync.mjs';
 import { publicationInScope } from './publication-scope.mjs';
 import { batchEvidenceReader, reconcilePrepushReservations, readPublicationJobLog } from './publication-prepush-recovery.mjs';
-import { reviewedApproval, partNumbers, completedPartReceipt, partIdentity } from './reviewed-publication-parts.mjs';
+import { partLimit, splitApproval, verifySplitCommits, partNumbers, completedPartReceipt, partIdentity } from './reviewed-publication-parts.mjs';
 
 export const preflightContext = digest => `agentcrew/publication-preflight/${createHash('sha256')
   .update(`${digest}:${publicationValidatorRevision}`).digest('hex')}`;
@@ -31,7 +31,7 @@ export function reportContinuation(outcome, reason, { runIds = [], prNumbers = [
   }
   return result;
 }
-export const maxBatchSkills = 64;
+export const maxBatchSkills = partLimit;
 export function trustedMerged(pr) {
   return pr.merged_at && pr.base?.ref === 'main'
     && pr.user?.id === 254047988 && pr.user?.login === 'ai-skill-store[bot]'
@@ -143,7 +143,7 @@ export function retryPublicationRead(push, runs, request) {
   return true;
 }
 
-// Only retry a single, explicitly pre-mutation source availability failure.
+// Only retry explicit, pre-mutation source availability failures.
 // Run it alone so a persistent 503 never rejects the next healthy batch.
 function sourceOutage(failure) {
   return failure.state === 'failure' && failure.creator?.id === 254047988
@@ -152,9 +152,36 @@ function sourceOutage(failure) {
     && /^No publication mutations: Source distribution verification unavailable \(HTTP (?:429|50[0234]); curl exit 22\)$/.test(failure.description);
 }
 
+// The caller scopes history to one approval and validator. Require distinct
+// trusted runs throughout; a newer 503 must not mask an earlier rule failure.
+function sourceRecheckAt(history) {
+  if (!history.length) return null;
+  const runs = new Set();
+  let latest = 0;
+  for (const status of history) {
+    const time = Date.parse(status.created_at);
+    if (!sourceOutage(status) || !Number.isFinite(time) || runs.has(status.target_url)) return null;
+    runs.add(status.target_url);
+    latest = Math.max(latest, time);
+  }
+  // 15, 30, 60, 120, 240 minutes, then at most once per six hours.
+  return latest + Math.min(360, 15 * 2 ** (history.length - 1)) * 60_000;
+}
+
 export function retryableSourcePreflight(history, now) {
-  return history.length === 1 && sourceOutage(history[0])
-    && now - Date.parse(history[0].created_at) >= 15 * 60_000;
+  const due = sourceRecheckAt(history);
+  return due !== null && now >= due;
+}
+
+// Keep untrusted status text out of Actions commands.
+function preflightHint(status) {
+  if (status.description === 'No publication mutations: merged PR changed-file evidence does not match the exact first-parent pending diff') {
+    return 'Compare both rename paths with git diff --no-renames against the first parent; resubmit the current roots with exact evidence.';
+  }
+  if (status.description?.endsWith(' partial re-audit must change both SKILL.md and skill-report.json')) {
+    return 'For a partial content re-audit, submit both SKILL.md and skill-report.json from a new immutable source revision.';
+  }
+  return 'Inspect the merge commit status before resubmission.';
 }
 
 // A push workflow can be missing from the Actions list. Changes outside skills/
@@ -218,6 +245,7 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
   if (!reports.size) return reportContinuation('blocked', 'Pending contains entries without a skill report. Inspect remaining files.');
   const owners = new Map();
   const skillCounts = new Map();
+  const oversized = new Map();
   // Stop when every CURRENT pending report has an exact merged owner. Scanning
   // the entire closed-PR history first always hits the 1000-item bound here.
   for (let page = 1; page <= 10 && owners.size < reports.size; page++) {
@@ -225,6 +253,9 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
     for (const pr of batch.filter(trustedMerged).sort((a, b) => b.merged_at.localeCompare(a.merged_at))) {
       const files = publicationFiles(pr, readInventory);
       skillCounts.set(pr.number, files.filter(f => f.filename.endsWith('/skill-report.json')).length);
+      if (skillCounts.get(pr.number) > maxBatchSkills) {
+        oversized.set(pr.number, files.map(({filename, sha, status}) => ({filename, sha, status})));
+      }
       for (const file of files) {
         if (reports.get(file.filename) === file.sha && !owners.has(file.filename)) {
           owners.set(file.filename, pr);
@@ -274,14 +305,22 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
       continue;
     }
     if (count > maxBatchSkills) {
-      const approval = reviewedApproval(pr.number);
-      if (approval && pr.merge_commit_sha === approval.merge) {
-        const read = path => request(`repos/${repo}/${path}`);
+      const read = path => request(`repos/${repo}/${path}`);
+      let approval;
+      try {
+        approval = splitApproval(pr, oversized.get(pr.number));
+        if (approval.roots) verifySplitCommits(approval, read);
+      } catch {
+        hold(pr.number, 'unverified split identity or inventory');
+        continue;
+      }
+      if (!refs.length && pr.merge_commit_sha === approval.merge) {
         let nextPart;
         for (const part of partNumbers(approval)) {
           const { digest: partDigest } = partIdentity(approval, part);
           try {
             const partRefs = read(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${partDigest}/`);
+            if (statuses.some(s => s.context === preflightContext(partDigest))) throw new Error('Rejected part');
             if (partRefs.length || statuses.some(s => s.context === `agentcrew/publication/${partDigest}` || s.context.startsWith(`agentcrew/publication-attempt/${partDigest}/`))) {
               if (nextPart) throw new Error('Out-of-order part receipt');
               completedPartReceipt(approval, part, partRefs, statuses, read);
@@ -291,11 +330,18 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
             continue candidatesLoop;
           }
         }
-        // Only explicitly reviewed splits are eligible. The receiver rechecks
-        // all trees, prior push artifacts and durable reservations.
+        // Bind the remaining suffix to exact pending report owners. Never
+        // renumber the original inventory after one or more parts disappear.
+        if (approval.roots && !approval.roots.every((root, i) => {
+          const path = root + '/skill-report.json';
+          return nextPart && i >= (Number(nextPart) - 1) * maxBatchSkills
+            ? owners.get(path) === candidate : !reports.has(path);
+        })) {
+          hold(pr.number, 'pending split ownership changed');
+          continue;
+        }
         if (nextPart && pr.head.sha === approval.head && pr.base.sha === approval.base && count === approval.skills
-          && !statuses.some(s => s.context === preflightContext(digest)
-            || s.context === preflightContext(partIdentity(approval, nextPart).digest))) {
+          && !statuses.some(s => s.context === preflightContext(digest))) {
           if (selected.length) break;
           const inputs = { pr_numbers: String(pr.number), reviewed_part: nextPart, batch_id: partIdentity(approval, nextPart).digest };
           if (live) request(`repos/${repo}/actions/workflows/publish-approved-batch.yml/dispatches`, { ref: 'main', inputs });
@@ -305,18 +351,21 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
         }
       }
       rejected.push(pr.number);
-      console.warn(`::warning::#${pr.number}: ${count} Skills exceed the ${maxBatchSkills}-Skill atomic batch limit; needs separate review. Independent approvals can continue.`);
+      console.warn(`::warning::#${pr.number}: ${count} Skills; split identity, preflight or reservation requires inspection. Independent approvals can continue.`);
       continue;
     }
     // Never retry a preflight over an unresolved reservation.
     const preflights = statuses.filter(s => s.context === preflightContext(digest));
-    if (preflights[0]?.state === 'failure') {
+    if (preflights.length) {
       if (!refs.length && retryableSourcePreflight(preflights, Date.now())) {
         isolated ??= { number: pr.number, correlation, count };
         continue;
       }
       rejected.push(pr.number);
-      console.warn(`::warning::#${pr.number}: frozen publication preflight rejected; inspect its status. Other independent approvals can continue.`);
+      const hint = !refs.length && sourceRecheckAt(preflights) !== null
+        ? 'Source verification unavailable; waiting for automatic isolated recheck.'
+        : preflightHint(preflights[0]);
+      console.warn(`::warning::#${pr.number}: frozen publication preflight rejected. ${hint} Other independent approvals can continue.`);
       continue;
     }
     // A validator upgrade invalidates an old rejection, not the evidence
