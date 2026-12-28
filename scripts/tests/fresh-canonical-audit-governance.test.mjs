@@ -510,9 +510,20 @@ test('deferred v2 Fresh cohort is exact, immutable, and source-addressed', () =>
       { contentHash: row.canonicalArtifact.contentHash, treeHash: row.canonicalArtifact.treeHash }
     );
     assert.equal(row.legacyReference, undefined);
-    execFileSync('git', ['cat-file', '-e', `${row.marketplaceCommit}:${row.path}/SKILL.md`]);
-    execFileSync('git', ['cat-file', '-e', `${row.marketplaceCommit}:${row.path}/skill-report.json`]);
   }
+
+  const objects = cohort.rows.flatMap(({ marketplaceCommit, path }) => [
+    `${marketplaceCommit}:${path}/SKILL.md`,
+    `${marketplaceCommit}:${path}/skill-report.json`,
+  ]);
+  // Sparse Actions checkouts otherwise fetch each historical object separately.
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    const fetch = ['fetch', '--no-tags', '--no-write-fetch-head', '--depth=1', '--filter=blob:none', 'origin'];
+    execFileSync('git', [...fetch, ...new Set(cohort.rows.map(row => row.marketplaceCommit))]);
+    const ids = execFileSync('git', ['rev-parse', ...objects], { encoding: 'utf8' });
+    execFileSync('git', [...fetch, ...new Set(ids.trim().split('\n'))]);
+  }
+  for (const object of objects) execFileSync('git', ['cat-file', '-e', object]);
 });
 
 test('deferred v2 remaining cohort excludes only the three recovered rows', () => {

@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { publicationValidatorRevision, assertPublicationReportNotHeld } from './resolve-approved-submission.mjs';
 import { recoveredPushSync } from './recovered-push-sync.mjs';
 import { publicationInScope } from './publication-scope.mjs';
-import { reconcilePrepushReservations, readPublicationJobLog } from './publication-prepush-recovery.mjs';
+import { batchEvidenceReader, reconcilePrepushReservations, readPublicationJobLog } from './publication-prepush-recovery.mjs';
 import { reviewedApproval, partNumbers, completedPartReceipt, partIdentity } from './reviewed-publication-parts.mjs';
 
 export const preflightContext = digest => `agentcrew/publication-preflight/${createHash('sha256')
@@ -65,8 +65,10 @@ export function chooseAttempt({ refs, statuses, digest, merge, now, prepushSafeR
   if (statuses.some(s => s.context === context || s.context.startsWith(`agentcrew/publication-attempt/${digest}/`))) {
     return { wait: 'receiver has durable evidence; reconcile before replay', outcome: 'blocked' };
   }
-  const newest = Math.max(0, ...refs.filter(r => !prepushSafeRefs.includes(r.ref)).map(r => Number(r.ref.slice(prefix.length).split('-')[0])));
+  const unresolved = refs.filter(r => !prepushSafeRefs.includes(r.ref));
+  const newest = Math.max(0, ...unresolved.map(r => Number(r.ref.slice(prefix.length).split('-')[0])));
   if (newest > now - 15 * 60_000) return { wait: 'fresh dispatch awaiting receiver', outcome: 'waiting' };
+  if (unresolved.length) return { wait: 'outbox has no verified pre-push proof', outcome: 'blocked' };
   return { attempt: `${now}-${refs.length + 1}` };
 }
 
@@ -143,14 +145,16 @@ export function retryPublicationRead(push, runs, request) {
 
 // Only retry a single, explicitly pre-mutation source availability failure.
 // Run it alone so a persistent 503 never rejects the next healthy batch.
-export function retryableSourcePreflight(history, now) {
-  if (history.length !== 1) return false;
-  const [failure] = history;
+function sourceOutage(failure) {
   return failure.state === 'failure' && failure.creator?.id === 254047988
     && failure.creator.login === 'ai-skill-store[bot]'
     && /^https:\/\/github\.com\/aiskillstore\/marketplace\/actions\/runs\/[1-9][0-9]*$/.test(failure.target_url)
-    && /^No publication mutations: Source distribution verification unavailable \(HTTP (?:429|50[0234]); curl exit 22\)$/.test(failure.description)
-    && now - Date.parse(failure.created_at) >= 15 * 60_000;
+    && /^No publication mutations: Source distribution verification unavailable \(HTTP (?:429|50[0234]); curl exit 22\)$/.test(failure.description);
+}
+
+export function retryableSourcePreflight(history, now) {
+  return history.length === 1 && sourceOutage(history[0])
+    && now - Date.parse(history[0].created_at) >= 15 * 60_000;
 }
 
 // A push workflow can be missing from the Actions list. Changes outside skills/
@@ -163,11 +167,18 @@ export function pushCoversSkills(push, currentSha, read) {
 
 export function main(request = api, readJobLog = readPublicationJobLog) {
   const live = process.argv.includes('--apply');
+  // Retry just the failed inventory GET once. Never replay the planner or a dispatch.
+  const readInventory = endpoint => {
+    try { return request(endpoint); } catch (error) {
+      if (!/TLS handshake timeout|dial tcp[^\n]*i\/o timeout|connect: (connection|operation) timed out/i.test(String(error.stderr))) throw error;
+      return request(endpoint);
+    }
+  };
   const tree = request(`repos/${repo}/git/trees/main`);
   if (tree.truncated !== false) return reportContinuation('blocked', 'Cannot verify an incomplete main tree');
   const skills = tree.tree.find(t => t.path === 'skills' && t.type === 'tree');
   const pending = tree.tree.find(t => t.path === 'pending');
-  const inventory = pending ? request(`repos/${repo}/git/trees/${pending.sha}?recursive=1`) : { tree: [] };
+  const inventory = pending ? readInventory(`repos/${repo}/git/trees/${pending.sha}?recursive=1`) : { tree: [] };
   if (inventory.truncated) throw new Error('Truncated pending inventory');
   const reports = new Map(inventory.tree.filter(t => t.path.endsWith('/skill-report.json'))
     .map(t => [`pending/${t.path}`, t.sha]));
@@ -210,9 +221,9 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
   // Stop when every CURRENT pending report has an exact merged owner. Scanning
   // the entire closed-PR history first always hits the 1000-item bound here.
   for (let page = 1; page <= 10 && owners.size < reports.size; page++) {
-    const batch = request(`repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
+    const batch = readInventory(`repos/${repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100&page=${page}`);
     for (const pr of batch.filter(trustedMerged).sort((a, b) => b.merged_at.localeCompare(a.merged_at))) {
-      const files = publicationFiles(pr, request);
+      const files = publicationFiles(pr, readInventory);
       skillCounts.set(pr.number, files.filter(f => f.filename.endsWith('/skill-report.json')).length);
       for (const file of files) {
         if (reports.get(file.filename) === file.sha && !owners.has(file.filename)) {
@@ -227,50 +238,58 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
   if (unmatched.length) console.error(`::warning::Pending reports need provenance inspection: ${unmatched.join(', ')}`);
   const candidates = [...new Set(owners.values())].filter(publicationInScope).sort((a, b) => a.merged_at.localeCompare(b.merged_at));
   console.log(JSON.stringify({ pending: reports.size, candidates: candidates.map(p => p.number), unmatched }));
+  const evidence = batchEvidenceReader({ request: path => request(`repos/${repo}/${path}`), readJobLog });
   const selected = [];
+  let isolated;
   const rejected = [];
+  const held = [];
+  const hold = (number, reason) => {
+    held.push(number);
+    console.warn(`::warning::#${number}: ${reason}; reconcile before replay. Independent approvals can continue.`);
+  };
   let skillCount = 0;
-  for (const candidate of candidates) {
+  candidatesLoop: for (const candidate of candidates) {
     const count = skillCounts.get(candidate.number);
     if (!count) throw new Error('Submission has no publication skills');
-    const pr = request(`repos/${repo}/pulls/${candidate.number}`);
-    const { correlation, digest } = publicationIdentity(pr);
-    const refs = request(`repos/${repo}/git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${digest}/`);
-    const statuses = pages(`repos/${repo}/commits/${pr.merge_commit_sha}/statuses`, request);
-    let reconciled = { statuses, prepushSafeRefs: [], proofs: [] };
+    // Scope reservation failures to this exact PR. Shared writer, provider,
+    // ownership and inventory gates above still fail closed for the queue.
+    const { correlation, digest } = publicationIdentity(candidate);
+    let pr, refs, statuses, reconciled, choice;
     try {
+      pr = readInventory(`repos/${repo}/pulls/${candidate.number}`);
+      if (publicationIdentity(pr).digest !== digest) throw new Error('Changed approval identity');
+      refs = request(`repos/${repo}/git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${digest}/`);
+      statuses = pages(`repos/${repo}/commits/${pr.merge_commit_sha}/statuses`, request);
       reconciled = reconcilePrepushReservations({ refs, statuses, digest, merge: pr.merge_commit_sha, prNumber: pr.number },
-        { request: path => request(`repos/${repo}/${path}`), readJobLog });
-    } catch (error) {
-      // Preserve the old fail-closed disposition; failed evidence retrieval or
-      // any unproved reservation cannot authorize a dispatch.
-      return reportContinuation('blocked', `#${pr.number}: ${error.message}; reconcile before replay`, { prNumbers: [pr.number] });
+        evidence);
+      choice = chooseAttempt({ refs, ...reconciled, digest, merge: pr.merge_commit_sha, now: Date.now() });
+    } catch {
+      // Never include untrusted API/log output in Actions commands.
+      hold(candidate.number, 'unverified receiver or reservation evidence');
+      continue;
     }
     for (const proof of reconciled.proofs) console.log(JSON.stringify({ prepushReconciliation: proof, prNumber: pr.number }));
-    const choice = chooseAttempt({ refs, ...reconciled, digest, merge: pr.merge_commit_sha, now: Date.now() });
     if (choice.wait) {
-      // Oldest-first is a safety boundary: a missing or non-terminal effect
-      // blocks later publications until its exact correlation is reconciled.
-      return reportContinuation(choice.outcome, `#${pr.number}: ${choice.wait}`, { prNumbers: [pr.number] });
+      hold(pr.number, choice.wait);
+      continue;
     }
     if (count > maxBatchSkills) {
-      // Never skip an approval with an unknown dispatch effect, including an
-      // old outbox that is no longer considered fresh by chooseAttempt.
-      if (refs.some(ref => !reconciled.prepushSafeRefs.includes(ref.ref))) {
-        return reportContinuation('blocked', `#${pr.number}: oversized submission has an unproved dispatch; reconcile before isolating`, { prNumbers: [pr.number] });
-      }
       const approval = reviewedApproval(pr.number);
       if (approval && pr.merge_commit_sha === approval.merge) {
         const read = path => request(`repos/${repo}/${path}`);
         let nextPart;
         for (const part of partNumbers(approval)) {
           const { digest: partDigest } = partIdentity(approval, part);
-          const partRefs = read(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${partDigest}/`);
-          if (partRefs.length || statuses.some(s => s.context === `agentcrew/publication/${partDigest}` || s.context.startsWith(`agentcrew/publication-attempt/${partDigest}/`))) {
-            if (nextPart) return reportContinuation('blocked', `#${pr.number}: out-of-order part receipt`, { prNumbers: [pr.number] });
-            try { completedPartReceipt(approval, part, partRefs, statuses, read); }
-            catch (error) { return reportContinuation('blocked', `#${pr.number} part ${part}: ${error.message}; inspect the original action key`, { prNumbers: [pr.number] }); }
-          } else if (!nextPart) nextPart = part;
+          try {
+            const partRefs = read(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${partDigest}/`);
+            if (partRefs.length || statuses.some(s => s.context === `agentcrew/publication/${partDigest}` || s.context.startsWith(`agentcrew/publication-attempt/${partDigest}/`))) {
+              if (nextPart) throw new Error('Out-of-order part receipt');
+              completedPartReceipt(approval, part, partRefs, statuses, read);
+            } else if (!nextPart) nextPart = part;
+          } catch {
+            hold(pr.number, `unverified part ${part} receipt`);
+            continue candidatesLoop;
+          }
         }
         // Only explicitly reviewed splits are eligible. The receiver rechecks
         // all trees, prior push artifacts and durable reservations.
@@ -289,24 +308,31 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
       console.warn(`::warning::#${pr.number}: ${count} Skills exceed the ${maxBatchSkills}-Skill atomic batch limit; needs separate review. Independent approvals can continue.`);
       continue;
     }
-    // Only validation that failed BEFORE any reservation/mutation may be
-    // isolated. Unknown publication effects above still stop the entire queue.
+    // Never retry a preflight over an unresolved reservation.
     const preflights = statuses.filter(s => s.context === preflightContext(digest));
     if (preflights[0]?.state === 'failure') {
       if (!refs.length && retryableSourcePreflight(preflights, Date.now())) {
-        if (!selected.length) {
-          selected.push({ number: pr.number, correlation });
-          skillCount = count;
-        }
-        break;
+        isolated ??= { number: pr.number, correlation, count };
+        continue;
       }
       rejected.push(pr.number);
       console.warn(`::warning::#${pr.number}: frozen publication preflight rejected; inspect its status. Other independent approvals can continue.`);
       continue;
     }
+    // A validator upgrade invalidates an old rejection, not the evidence
+    // of an outage. Never put its first recheck back in a healthy batch.
+    if (!preflights.length && statuses.some(s =>
+      /^agentcrew\/publication-preflight\/[a-f0-9]{64}$/.test(s.context) && sourceOutage(s))) {
+      isolated ??= { number: pr.number, correlation, count };
+      continue;
+    }
     if (skillCount + count > maxBatchSkills || selected.length === 25) break;
     selected.push({ number: pr.number, correlation });
     skillCount += count;
+  }
+  if (!selected.length && isolated) {
+    selected.push(isolated);
+    skillCount = isolated.count;
   }
   if (selected.length) {
     const inputs = { pr_numbers: selected.map(p => p.number).join(','), batch_id: batchIdentity(selected.map(p => p.correlation)) };
@@ -314,7 +340,7 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
     console.log(`${live ? 'Dispatched' : 'Would dispatch'} ${skillCount} skills: ${JSON.stringify(inputs)}; receiver owns durable reservations`);
     return reportContinuation(live ? 'dispatched' : 'ready', 'Receiver owns durable reservations and final publication validation', { prNumbers: selected.map(p => p.number), skillCount });
   }
-  return reportContinuation('blocked', `Remaining pending skills require inspection; no safe fresh dispatch. ${unmatched.length} reports lack verified ownership; ${rejected.length} PRs were rejected before mutation.`, { prNumbers: rejected });
+  return reportContinuation('blocked', `Remaining pending skills require inspection; no safe fresh dispatch. ${unmatched.length} reports lack verified ownership; ${rejected.length} PRs were rejected before mutation; ${held.length} held for reconciliation.`, { prNumbers: [...held, ...rejected] });
 }
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const result = main();

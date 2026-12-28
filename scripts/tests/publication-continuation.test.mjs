@@ -47,13 +47,15 @@ test('61-skill approvals fit the bound; unattempted oversized approvals cannot b
     for (const state of ['pending', 'failure', 'success']) {
       writes.length = 0;
       oldestStatuses = [{ context: `agentcrew/publication/${digest}`, state }];
-      assert.equal(main(request).outcome, 'blocked');
-      assert.equal(writes.length, 0, 'unknown effects of oversized approvals still block later work');
+      assert.equal(main(request).outcome, 'dispatched');
+      assert.deepEqual(writes.map(w => w.inputs.pr_numbers), ['2,3'], 'quarantine only the oversized approval');
     }
     oldestStatuses = [];
     oldestRefs = [{ ref: `refs/tags/agentcrew-dispatch-outbox/publication/${digest}/1700000000000-1`, object: { type: 'commit', sha: prs[0].merge_commit_sha } }];
-    assert.equal(main(request).outcome, 'blocked');
-    assert.equal(writes.length, 0, 'age alone cannot prove an outbox had no effects');
+    writes.length = 0;
+    assert.deepEqual(main(request).prNumbers, [2, 3]);
+    assert.deepEqual(writes.map(w => w.inputs.pr_numbers), ['2,3'], 'age alone cannot prove an outbox had no effects');
+    writes.length = 0;
     oldestRefs = [];
     counts.splice(0, 3, 1, 1, 1);
     prs[0].created_at = '2026-11-04T14:22:00Z';
@@ -80,7 +82,7 @@ test('only authoritative merged submissions continue; unknown effects never auto
   assert.ok(chooseAttempt({ ...input, statuses: [{ context: `agentcrew/publication-attempt/${digest}/1`, state: 'pending' }] }).wait);
   const ref = { ref: `refs/tags/agentcrew-dispatch-outbox/publication/${digest}/${input.now}-1`, object: { type: 'commit', sha: input.merge } };
   assert.ok(chooseAttempt({ ...input, refs: [ref] }).wait);
-  assert.ok(chooseAttempt({ ...input, refs: [ref], now: input.now + 900001 }).attempt);
+  assert.equal(chooseAttempt({ ...input, refs: [ref], now: input.now + 900001 }).outcome, 'blocked');
   assert.throws(() => chooseAttempt({ ...input, refs: [{ ...ref, object: { type: 'commit', sha: 'c'.repeat(40) } }] }));
   assert.ok(chooseAttempt({ ...input, refs: Array(8).fill(ref) }).wait);
 });
@@ -107,7 +109,7 @@ test('sync baseline selection sorts workflow runs newest first', () => {
   assert.match(source, /sort_by\(\.created_at\) \| reverse\[\]/);
 });
 
-test('current pending inventory stops after its exact owners; fresh A prevents dispatching B', async () => {
+test('current pending inventory stops after its exact owners; fresh A holds only A', async () => {
   const { main } = await import('../continue-merged-publications.mjs');
   const makePr = (number, date, sha) => ({ number, changed_files: 1, created_at: '2026-11-05T00:00:00Z', merged_at: date, base: { ref: 'main' }, user: { id: 254047988, login: 'ai-skill-store[bot]' }, head: { repo: { full_name: 'aiskillstore/marketplace' }, ref: 'submission/test', sha: 'a'.repeat(40) }, merge_commit_sha: sha.repeat(40) });
   const a = makePr(1, '2026-09-01T00:00:00Z', 'b');
@@ -117,7 +119,7 @@ test('current pending inventory stops after its exact owners; fresh A prevents d
   let syncRuns = [successfulPush];
   const request = (endpoint, data) => {
     calls.push(endpoint);
-    assert.equal(data, undefined, 'fresh earlier outbox must prevent every write');
+    assert.equal(data, undefined, 'dry run must prevent every write');
     if (endpoint.endsWith('/git/trees/main')) return publicationRoot({ path: 'pending', sha: 'tree' });
     if (endpoint.endsWith(`git/trees/${successfulPush.head_sha}`)) return publicationRoot();
     if (endpoint.includes('/git/trees/tree?')) return { tree: [{ path: 'owner/a/skill-report.json', sha: 'ra' }, { path: 'owner/b/skill-report.json', sha: 'rb' }] };
@@ -129,12 +131,13 @@ test('current pending inventory stops after its exact owners; fresh A prevents d
     if (endpoint.includes('/pulls/2/files')) return [{ filename: 'pending/owner/b/skill-report.json', sha: 'rb' }];
     if (endpoint.includes('/actions/workflows/')) return { workflow_runs: endpoint.includes('sync-to-supabase') ? syncRuns : [] };
     if (endpoint.endsWith('/pulls/1')) return a;
+    if (endpoint.endsWith('/pulls/2')) return b;
+    if (endpoint.includes(publicationIdentity(b).digest)) return [];
     if (endpoint.includes('/git/matching-refs/')) return [{ ref: `refs/tags/agentcrew-dispatch-outbox/publication/${digest}/${Date.now()}-1`, object: { type: 'commit', sha: a.merge_commit_sha } }];
     if (endpoint.includes('/statuses?')) return [];
     throw new Error(`Unexpected request: ${endpoint}`);
   };
-  main(request);
-  assert.ok(!calls.some(p => p.endsWith('/pulls/2')));
+  assert.deepEqual(main(request).prNumbers, [2]);
   syncRuns = [{ id: 12, event: 'push', status: 'completed', conclusion: 'failure', created_at: '2026-09-08T00:00:00Z' }];
   calls.length = 0;
   assert.equal(main(request).outcome, 'blocked');
@@ -265,11 +268,27 @@ test('automatic continuation dispatches at most 25 approvals and leaves reservat
     description:'No publication mutations: Source distribution verification unavailable (HTTP 503; curl exit 22)'};
   writes.length=0;process.argv.push('--apply');try{main(request);}finally{process.argv.pop();}
   assert.equal(writes.length,1);
-  assert.equal(writes[0].data.inputs.pr_numbers,'1','source recheck must run alone');
+  assert.equal(writes[0].data.inputs.pr_numbers,prs.slice(1).map(p=>p.number).join(','),
+    'a due 503 retry must not take the batch away from healthy approvals');
+  const onlyFirst = endpoint => {
+    if(endpoint.includes('/git/trees/tree?')) return {tree:[{path:'owner/s1/skill-report.json',sha:'r1'}]};
+    return request(endpoint);
+  };
+  assert.deepEqual(main(onlyFirst).prNumbers,[1],'when the healthy queue drains, retry the source alone');
+  const current = preflightStatus;
+  preflightStatus = {...current, context:'agentcrew/publication-preflight/'+'e'.repeat(64)};
+  assert.deepEqual(main(request).prNumbers,prs.slice(1).map(p=>p.number),'validator change must not re-mix a known outage');
+  assert.deepEqual(main(onlyFirst).prNumbers,[1]);
+  preflightStatus=current;
   receiverStatus={context:`agentcrew/publication/${publicationIdentity(prs[0]).digest}`,state:'failure'};
   writes.length=0;process.argv.push('--apply');try{main(request);}finally{process.argv.pop();}
-  assert.equal(writes.length,0,'receiver evidence overrides a preflight rejection; unknown effects still block');
-  receiverStatus=null;preflightStatus={...preflightStatus,context:preflightStatus.context.replace(/[^/]+$/, 'old-validator')};
+  assert.deepEqual(writes.map(w => w.data.inputs.pr_numbers), [prs.slice(1).map(p=>p.number).join(',')],
+    'unknown effects quarantine the receiver, never retry its preflight');
+  for (const state of ['success', 'pending', 'error']) {
+    receiverStatus.state = state;
+    assert.deepEqual(main(request).prNumbers, prs.slice(1).map(p=>p.number), 'never replay a pushed or unresolved PR');
+  }
+  receiverStatus=null;preflightStatus={...preflightStatus,description:'Unrelated validator failure',context:preflightStatus.context.replace(/[^/]+$/, 'old-validator')};
   writes.length=0;process.argv.push('--apply');try{main(request);}finally{process.argv.pop();}
   assert.match(writes[0].data.inputs.pr_numbers,/^1,/,'a new validator must recheck previous preflight failures');
 
@@ -477,3 +496,87 @@ test('idle requires an empty queue and proof that the latest sync covers the pub
     ]) assert.equal(inspect(input).outcome, 'blocked', JSON.stringify(input));
   } finally { process.argv.pop(); }
 });
+
+for (const effect of ['already pushed', 'unavailable evidence', 'unknown reservation']) {
+  test(`${effect}: isolate only the affected PR between two independent approvals`, () => {
+    const prs = [1,2,3].map(number => ({
+      number, changed_files: 1, created_at: '2026-11-06T00:00:00Z', merged_at: `2026-11-07T00:00:0${number}Z`,
+      user: { id: 254047988, login: 'ai-skill-store[bot]' }, base: {ref:'main'},
+      head: {ref:'submission/test', sha:'a'.repeat(40), repo:{full_name:'aiskillstore/marketplace'}},
+      merge_commit_sha: String(number).repeat(40),
+    }));
+    const reports = prs.map(p => ({path:`owner/s${p.number}/skill-report.json`, sha:`r${p.number}`}));
+    const writes = [];
+    const read = (url, data) => {
+      if (data) { writes.push(data.inputs.pr_numbers); return; }
+      if (url.endsWith('/git/trees/main')) return publicationRoot({ path:'pending', sha:'inventory' });
+      if (url.endsWith('/git/trees/'+successfulPush.head_sha)) return publicationRoot();
+      if (url.includes('/git/trees/inventory?')) return { truncated:false, tree:reports };
+      if (url.includes('/actions/workflows/')) return { workflow_runs: url.includes('sync-to-supabase') ? [successfulPush] : [] };
+      if (url.includes('/pulls?')) return prs;
+      const n = Number(url.match(/\/pulls\/(\d+)/)?.[1]);
+      if (n && url.includes('/files?')) return [{ filename:'pending/'+reports[n-1].path, sha:reports[n-1].sha }];
+      if (n) return prs[n-1];
+      if (url.includes('/git/matching-refs/')) return [];
+      if (url.includes('/statuses?')) {
+        if (!url.includes(prs[1].merge_commit_sha)) return [];
+        if (effect === 'unavailable evidence') throw Error('503');
+        return [{context:'agentcrew/publication/'+publicationIdentity(prs[1]).digest,
+          creator:prs[1].user, state:effect === 'already pushed' ? 'success' : 'failure',
+          target_url:'https://github.com/aiskillstore/marketplace/actions/runs/99'}];
+      }
+      throw Error('Unexpected request');
+    };
+    process.argv.push('--apply');
+    try { main(read); } finally { process.argv.pop(); }
+    assert.deepEqual(writes,['1,3']);
+  });
+}
+
+const tlsTimeout = 'net/http: TLS handshake timeout';
+for (const [scenario, target, message, failures, expectedCalls, resumes] of [
+  ['pending tree', '/git/trees/tree?', tlsTimeout, 1, 2, true],
+  ['closed PR page', '/pulls?', tlsTimeout, 1, 2, true],
+  ['file page', '/pulls/4977/files?', tlsTimeout, 1, 2, true],
+  ['file count', '/pulls/4977', 'dial tcp: i/o timeout', 1, 3, true], // includes identity recheck
+  ['persistent timeout', '/pulls/4977/files?', tlsTimeout, 3, 2, false],
+  ['permission failure', '/pulls?', 'HTTP 403', 1, 1, false],
+  ['ambiguous dispatch POST', '/dispatches', tlsTimeout, 1, 1, false],
+]) {
+  test('continuation inventory: ' + scenario, () => {
+    const pr = { number: 4977, created_at: '2026-12-27T10:00:00Z', merged_at: '2026-12-27T11:00:00Z',
+      base: { ref: 'main' }, user: { id: 254047988, login: 'ai-skill-store[bot]' },
+      head: { repo: { full_name: 'aiskillstore/marketplace' }, ref: 'submission/test', sha: 'a'.repeat(40) },
+      merge_commit_sha: 'c'.repeat(40) };
+    const hits = [], writes = [];
+    const failure = Object.assign(new Error(message), { stderr: Buffer.from(message) });
+    const request = (endpoint, data) => {
+      if (data) writes.push({ endpoint, data });
+      if (target.endsWith('?') ? endpoint.includes(target) : endpoint.endsWith(target)) {
+        hits.push(endpoint);
+        if (hits.length <= failures) throw failure;
+      }
+      if (data) return;
+      if (endpoint.endsWith('/git/trees/main')) return publicationRoot({ path: 'pending', sha: 'tree' });
+      if (endpoint.endsWith(successfulPush.head_sha)) return publicationRoot();
+      if (endpoint.includes('/git/trees/tree?')) return { tree: [{ path: 'owner/demo/skill-report.json', sha: 'blob' }] };
+      if (endpoint.includes('/actions/workflows/')) return { workflow_runs: endpoint.includes('sync-to-supabase') ? [successfulPush] : [] };
+      if (endpoint.includes('/pulls?')) return [pr];
+      if (endpoint.endsWith('/pulls/4977')) return { ...pr, changed_files: 1 };
+      if (endpoint.includes('/pulls/4977/files?')) return [{ filename: 'pending/owner/demo/skill-report.json', sha: 'blob' }];
+      if (endpoint.includes('/git/matching-refs/') || endpoint.includes('/statuses?')) return [];
+      throw new Error('Unexpected ' + endpoint);
+    };
+    process.argv.push('--apply');
+    try {
+      if (resumes) assert.equal(main(request).outcome, 'dispatched');
+      else assert.throws(() => main(request), error => error === failure);
+    } finally { process.argv.pop(); }
+    assert.deepEqual(hits, Array(expectedCalls).fill(hits[0]), 'only repeat the exact request');
+    assert.equal(writes.length, resumes || target === '/dispatches' ? 1 : 0);
+    if (writes.length) {
+      assert.match(writes[0].endpoint, /publish-approved-batch\.yml\/dispatches$/);
+      assert.equal(writes[0].data.inputs.pr_numbers, '4977');
+    }
+  });
+}

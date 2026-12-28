@@ -492,7 +492,8 @@ test('malicious cli_version input cannot become shell syntax or select an unpinn
 });
 
 test('score and cache tests run when the skills.sh or warm-cache workflow changes', () => {
-	const workflow = readFileSync(TEST_WORKFLOW, 'utf8');
+	const workflow = readFileSync(TEST_WORKFLOW, 'utf8') +
+		readFileSync(join(REPO_ROOT, '.github', 'workflows', 'test-recalculate-scores-main.yml'), 'utf8');
 	assert.equal(
 		[...workflow.matchAll(/"\.github\/workflows\/scrape-skills-sh\.yml"/g)].length,
 		2,

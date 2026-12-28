@@ -89,6 +89,15 @@ test('validation treats nested SKILL.md templates as package bytes, not independ
       for (const directory of packages) {
         assert.equal(readFileSync(join(root, directory, 'templates/example/SKILL.md'), 'utf8'), template);
       }
+      const entry = join(root, packages[1], 'SKILL.md');
+      writeFileSync(entry, '\uFEFF' + valid);
+      assert.equal(run(block).status, 0);
+      assert.equal(readFileSync(entry, 'utf8'), '\uFEFF' + valid);
+      for (const invalid of ['\uFEFF# missing', '\uFEFF\uFEFF' + valid, valid.replace('name: fixture', 'name: text_to_voice_note')]) {
+        writeFileSync(entry, invalid);
+        assert.equal(run(block).status, 1);
+      }
+      writeFileSync(entry, valid);
       // A real root must still fail; a sibling without a report must not escape validation either.
       writeFileSync(join(root, packages[0], 'SKILL.md'), template);
       assert.equal(run(block).status, 1);
@@ -220,6 +229,18 @@ test('changed template metadata verifies its owning package hashes, including ta
     const tampered = run();
     assert.equal(tampered.status, 1);
     assert.match(tampered.stderr, /tree_hash does not match/);
+    // Only the changed pending root is gated. Old BOMs must not break
+    // repository-wide validation of unrelated changes.
+    const pending = 'pending/example/demo';
+    mkdirSync(join(root,pending),{recursive:true});
+    const content = '\uFEFF---\nname: demo\ndescription: demo\n---\n';
+    writeFileSync(join(root,pending,'SKILL.md'),content);
+    writeFileSync(join(root,pending,'skill-report.json'),JSON.stringify({meta:{
+      content_hash:createHash('sha256').update(content).digest('hex'),
+      tree_hash:calculateCanonicalTreeHash(root,pending),
+    }}));
+    writeFileSync(pathsFile,pending+'/skill-report.json\0');
+    assert.match(run().stderr,/UTF-8 without BOM/);
     writeFileSync(pathsFile, 'skills/missing/SKILL.md\0');
     assert.equal(run().status, 1);
   } finally {

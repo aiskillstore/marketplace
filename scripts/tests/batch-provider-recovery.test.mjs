@@ -51,3 +51,40 @@ test('reuse is grounded in original completed-item logs, not artifact existence 
  assert.throws(()=>verifyOriginalOutcomes(log+'\n✓ Synced: owner-ok',reports));
  assert.throws(()=>verifyOriginalOutcomes(log,[...reports,{slug:'foreign'}]));
 });
+
+test('inspected BOM failure: prove pinned bytes, withhold its entire callback and never retry it', async () => {
+ const {partitionBatch} = await import('../batch-provider-recovery.mjs');
+ const {createHash} = await import('node:crypto');
+ const bytes=Buffer.from('\uFEFF---\nname: old\ndescription: demo\n---\n');
+ const reports=[{slug:'owner-ok',submissionId:'first'},{slug:'owner-failed',submissionId:'last',
+   content_hash:createHash('sha256').update(bytes).digest('hex')}];
+ const callbacks=[{submission_id:'first',skill_slugs:['owner-ok']},{submission_id:'last',skill_slugs:['owner-failed']}];
+ const log='✓ Synced: owner-ok\n✗ Error syncing owner-failed: Invalid SKILL.md - Missing YAML frontmatter (must start with ---)\nSync complete: 1 synced, 1 errors';
+ const plan=partitionBatch(log,reports,callbacks,()=>bytes);
+ assert.deepEqual(plan.reports,[reports[0]]);
+ assert.deepEqual(plan.callbacks,[callbacks[0]]);
+ assert.deepEqual(plan.quarantine,[reports[1]]);
+ assert.deepEqual(plan.outcomes,{synced:['owner-ok'],failed:[]});
+ for(const invalid of [log.replace('Missing YAML','Timeout reading'),log+'\n✗ Error syncing other: unknown',
+   log.replace('1 errors','0 errors'),log+'\nSync complete: 2 synced, 0 errors']) {
+   assert.throws(()=>partitionBatch(invalid,reports,callbacks,()=>bytes));
+ }
+ assert.throws(()=>partitionBatch(log,reports,callbacks,()=>bytes.subarray(3)));
+ assert.throws(()=>partitionBatch(log,reports,callbacks,()=>Buffer.concat([bytes,Buffer.from('x')])));
+ assert.throws(()=>partitionBatch(log,[reports[0],{...reports[1],submissionId:'first'}],callbacks,()=>bytes));
+});
+
+test('historical quarantine needs absence, exact approval and no published callback at each read',async()=>{
+ const {verifyQuarantine}=await import('../batch-provider-recovery.mjs');
+ const plan={publisherId:123,quarantine:[{...expected,submissionId:'id',prNumber:33}]};
+ const approved={status:'approved',pr_number:33,workflow_run_id:123,published_at:null,published_skill_slugs:null};
+ const check=(row,skills=[],artifacts=[])=>verifyQuarantine(plan,async()=>({skills,artifacts}),async()=>[row]);
+ await check(approved);
+ await assert.rejects(check(approved,[],[{}]),/Orphan/);
+ const {skill,artifact}=projection();
+ await assert.rejects(check(approved,[skill],[artifact]),/changed/);
+ for(const patch of [{status:'published'},{pr_number:34},{workflow_run_id:456},{published_skill_slugs:['ok']},{published_at:'now'}]){
+   await assert.rejects(check({...approved,...patch}));
+ }
+ await assert.rejects(verifyQuarantine(plan,async()=>{throw new Error('timeout');}),/timeout/);
+});

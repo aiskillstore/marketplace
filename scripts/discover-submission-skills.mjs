@@ -127,9 +127,14 @@ function isWithinScope(path, scope) {
   return scope === '' || path === scope || path.startsWith(`${scope}/`);
 }
 
-function topLevelName(skillMdPath, content) {
+export function topLevelName(skillMdPath, content, requireMarketplaceMetadata = false) {
   const fail = message => { throw new SubmissionContentError(message); };
-  const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/);
+  // The pinned provider CLI checks the original bytes, not a BOM-stripped copy.
+  if (requireMarketplaceMetadata && content.startsWith('\uFEFF')) {
+    fail(skillMdPath + ': save SKILL.md as UTF-8 without BOM; start the first line with --- and resubmit');
+  }
+  const lines = content.split(/\r?\n/);
+  if (requireMarketplaceMetadata && lines[0] !== '---') fail(`${skillMdPath}: missing YAML frontmatter`);
   if (lines[0]?.trim() !== '---') return null;
   const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---');
   if (end === -1) fail(`${skillMdPath}: frontmatter is not terminated`);
@@ -145,6 +150,10 @@ function topLevelName(skillMdPath, content) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) fail(`${skillMdPath}: frontmatter must be a mapping`);
   const name = data.name ?? null;
   if (name !== null && (typeof name !== 'string' || name.trim() === '')) fail(`${skillMdPath}: name must be a non-empty scalar`);
+  if (requireMarketplaceMetadata) {
+    if (!name || name.length > 64) fail(`${skillMdPath}: name must be 1-64 characters`);
+    if (typeof data.description !== 'string' || !data.description.trim()) fail(`${skillMdPath}: missing description`);
+  }
   return name;
 }
 
@@ -335,6 +344,9 @@ export function discoverSubmissionSkills({
   skillPath = '',
   explicitPath = false,
   repository = '',
+  // Inventory callers can still inspect legacy sources; the submission CLI
+  // must not plan a Ready row from a directory fallback or normalized name.
+  requireMarketplaceMetadata = false,
   slugAliasRegistry = { schemaVersion: 1, aliases: [] },
 }) {
   const sourceRoot = realpathSync(resolve(sourceDir));
@@ -394,7 +406,7 @@ export function discoverSubmissionSkills({
     rejectVendoredDependencies(directory);
     const relativeFile = posixRelative(sourceRoot, file);
     const relativeDirectory = posixRelative(sourceRoot, directory) || '.';
-    const name = topLevelName(relativeFile, readFileSync(file, 'utf8'));
+    const name = topLevelName(relativeFile, readFileSync(file, 'utf8'), requireMarketplaceMetadata);
     if (directory === sourceRoot && name === null) {
       fail('root-level SKILL.md must define a valid name so Marketplace and CLI discovery use the same slug');
     }
@@ -406,6 +418,9 @@ export function discoverSubmissionSkills({
       if (name !== alias.expectedName) fail(`${relativeFile} name does not match its verified path alias`);
       slug = alias.baseSlug;
       consumedAliases.add(alias.path);
+    }
+    if (requireMarketplaceMetadata && !alias && !CANONICAL_SLUG.test(name)) {
+      throw new SubmissionContentError(`${relativeFile}: name must use lowercase letters, digits and single hyphens`);
     }
     const previous = seen.get(slug);
     if (previous) {
@@ -462,6 +477,7 @@ function main() {
     }
   }
   const result = discoverSubmissionSkills({
+    requireMarketplaceMetadata: true,
     sourceDir: option(args, '--source-dir'),
     skillPath: option(args, '--skill-path', { required: false, defaultValue: '' }),
     explicitPath: option(args, '--explicit-path', { required: false, defaultValue: 'false' }) === 'true',
