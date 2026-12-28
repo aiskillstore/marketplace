@@ -7,7 +7,7 @@ import { resolveApprovedSubmission, PublicationValidationError } from './resolve
 import { recoveredPushSync } from './recovered-push-sync.mjs';
 import { batchEvidenceReader, reconcilePrepushReservations, readPublicationJobLog, stoppedBeforePush } from './publication-prepush-recovery.mjs';
 import { assertPublicationInScope } from './publication-scope.mjs';
-import { reviewedApproval, partNumbers, partIdentity, reviewedPartition, verifyPartTrees, verifyPartPush, verifyCompletedPart } from './reviewed-publication-parts.mjs';
+import { splitApproval, partNumbers, partIdentity, reviewedPartition, verifyPartTrees, verifyPartPush, verifyCompletedPart } from './reviewed-publication-parts.mjs';
 import { artifactSlugs } from './reconcile-submission-sync.mjs';
 
 export { batchIdentity } from './continue-merged-publications.mjs';
@@ -123,8 +123,8 @@ async function callback(row) {
 export async function main() {
   const numbers = String(process.env.PR_NUMBERS || '').split(',').map(x => x.trim());
   const part = process.env.REVIEWED_PART || '';
-  const approval = part && numbers.length === 1 && reviewedApproval(numbers[0]);
-  if (part && (!approval || process.env.GITHUB_RUN_ATTEMPT !== '1')) throw new Error('Reviewed parts require the exact PR and a fresh run');
+  let approval;
+  if (part && (numbers.length !== 1 || process.env.GITHUB_RUN_ATTEMPT !== '1')) throw new Error('Reviewed parts require the exact PR and a fresh run');
   if (!numbers.length || numbers.length > 25 || new Set(numbers).size !== numbers.length || numbers.some(n => !/^[1-9]\d*$/.test(n))) throw new Error('Expected 1..25 unique PR numbers');
   if (process.env.GITHUB_REF !== 'refs/heads/main' || process.env.GITHUB_REPOSITORY !== repository) throw new Error('Batch publication requires trusted main');
   if (!process.env.SKILLSTORE_API_URL || !process.env.SKILLSTORE_CALLBACK_TOKEN) throw new Error('Missing callback configuration');
@@ -132,7 +132,9 @@ export async function main() {
     const pr = api(`pulls/${number}`);
     assertPublicationInScope(pr);
     const identity = publicationIdentity(pr);
-    const files = publicationFiles(pr, endpoint => api(endpoint.slice(`repos/${repository}/`.length))).map(f => f.filename);
+    const inventory = publicationFiles(pr, endpoint => api(endpoint.slice(`repos/${repository}/`.length)));
+    if (part) approval = splitApproval(pr, inventory);
+    const files = inventory.map(f => f.filename);
     const roots = [...new Set(files.filter(f => /\/(SKILL\.md|skill-report\.json)$/.test(f)).map(f => f.slice(0, f.lastIndexOf('/'))))];
     if (!roots.length || roots.some(r => !/^pending\/[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)?$/.test(r) || r.split('/').some(s => s === '.' || s === '..'))) throw new Error('Invalid batch pending roots');
     return { pr, ...identity, files, roots, submissionId: pr.body?.match(/Submission ID.*`([0-9a-f-]{36})`/)?.[1],
@@ -194,6 +196,9 @@ export async function main() {
     try {
       row.plan = resolveApprovedSubmission({ repositoryRoot: process.cwd(), changedFiles: row.files, enforceDistribution: true,
         ...(part ? {} : { reportOnlyBaseCommit: row.pr.base.sha, reportOnlyMergeCommit: row.pr.merge_commit_sha }) });
+      if (part && row.plan.skills.some(skill => skill.duplicate)) {
+        throw new PublicationValidationError('Duplicate target cannot enter an exact provider part');
+      }
     } catch (error) {
       rejectPreflight(row, error);
       // The sync owner verifies the exact submitted digest. Never silently

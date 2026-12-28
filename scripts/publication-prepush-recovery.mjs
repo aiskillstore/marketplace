@@ -78,6 +78,7 @@ const historicalTokenPin = '64ab729a6294000f5aa4a4bc0b73d1f32bc45510';
 const tokenByWorkflow = new Map([
   ['0229dab5e12d292f5ebb7fb3440c59e185c03fd3', historicalTokenPin],
   ['a234d654091c571f2a512e02781b700ba1f3b703', 'acaece7d8da19e4b5d04e168913c70a76932682e'],
+  ['2988511879ac3d5e2b8867b33895fcefde763043', 'acaece7d8da19e4b5d04e168913c70a76932682e'],
 ]);
 
 function failedReceiverEvidence({ run, jobs, log, prNumber }, tokenPin = historicalTokenPin) {

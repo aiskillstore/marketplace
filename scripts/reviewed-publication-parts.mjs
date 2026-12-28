@@ -20,12 +20,101 @@ const approvals = [
     skills: 116, files: 541, updates: false, path: /^pending\/product-metrics\/[a-z0-9-]+\/(?:SKILL\.md|skill-report\.json|references\/[a-z0-9-]+\.md)$/ },
 ];
 export const reviewedApproval = number => approvals.find(entry => String(entry.number) === String(number));
-export const partNumbers = approval => Array.from({ length: Math.ceil(approval.skills / 64) }, (_, i) => String(i + 1));
+export const partLimit = 64;
+export const partNumbers = approval => Array.from({ length: Math.ceil(approval.skills / partLimit) }, (_, i) => String(i + 1));
 const repository = 'aiskillstore/marketplace';
 const git = args => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }).trimEnd();
 const lines = text => text ? text.split('\n') : [];
 const published = path => path.replace(/^pending\//, 'skills/');
 const slug = root => root.split('/').slice(1).join('-');
+
+const submissionPattern = /\[submission: ([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})\]/g;
+function headSubmission(message) {
+  const matches = [...message.matchAll(submissionPattern)];
+  assert.equal(matches.length, 1, 'Missing or ambiguous immutable submission ID');
+  return matches[0][1];
+}
+
+// Only full, newly added pending trees can be partitioned. Re-audits and
+// partial histories need a different proof; never infer a split from a title.
+function inventoryRoots(paths) {
+  const names = new Set(paths);
+  assert.ok(names.size === paths.length && names.size <= 3000);
+  const roots = paths.filter(p => p.endsWith('/skill-report.json')).map(p => p.slice(0, -18)).sort();
+  assert.ok(roots.length > partLimit && new Set(roots.map(slug)).size === roots.length);
+  for (const root of roots) {
+    assert.match(root, /^pending\/[a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)?$/);
+    assert.ok(names.has(root + '/SKILL.md'));
+  }
+  for (const path of paths) {
+    assert.ok(!/[\x00-\x1f\x7f\\\ufffd]/.test(path) && path === path.trim()
+      && path.split('/').every(s => s && s !== '.' && s !== '..' && s.toLowerCase() !== '.git'));
+    const owners = roots.filter(root => path.startsWith(root + '/'));
+    assert.equal(owners.length, 1, 'Orphan or overlapping pending file');
+    if (/\/(SKILL\.md|skill-report\.json)$/.test(path)) assert.equal(path.slice(0, path.lastIndexOf('/')), owners[0]);
+  }
+  return roots;
+}
+
+// Called after publicationIdentity and scope validation by both consumers.
+// Never fall back to automatic rules for an existing pinned PR.
+export function splitApproval(pr, entries) {
+  const pinned = reviewedApproval(pr.number);
+  if (pinned) return pinned;
+  const base = pr.base.sha, head = pr.head.sha, merge = pr.merge_commit_sha;
+  for (const sha of [base, head, merge]) assert.match(sha, /^[a-f0-9]{40}$/);
+  const ids = [...pr.body.matchAll(/Submission ID.*?`([0-9a-f-]{36})`/g)];
+  assert.equal(ids.length, 1);
+  const submission = ids[0][1];
+  assert.ok(pr.head.ref.replace(/-review-\d+-\d+$/, '').endsWith('-' + submission));
+  assert.equal(entries.length, pr.changed_files);
+  assert.ok(entries.every(e => e.status === 'added' && /^[a-f0-9]{40}$/.test(e.sha)));
+  const roots = inventoryRoots(entries.map(e => e.filename));
+  return { number: pr.number, head, base, merge, submission, files: entries.length,
+    skills: roots.length, roots, blobs: new Map(entries.map(e => [e.filename, e.sha])) };
+}
+
+export function verifySplitCommits(approval, read) {
+  const merge = read('git/commits/' + approval.merge);
+  assert.equal(merge.sha, approval.merge);
+  assert.deepEqual(merge.parents.map(p => p.sha), [approval.base, approval.head]);
+  const head = read('git/commits/' + approval.head);
+  assert.equal(head.sha, approval.head);
+  assert.equal(headSubmission(head.message), approval.submission);
+}
+
+// Parse raw NUL-delimited Git records, including non-ASCII support files.
+// The receiver compares every blob to the API; sync derives the same inventory
+// solely from the immutable merge named in the verified push.
+function mergeFiles(base, merge, read) {
+  const fields = read(['diff', '--raw', '--no-renames', '--no-abbrev', '-z', base, merge]).split('\0');
+  assert.equal(fields.pop(), '');
+  const entries = [];
+  for (let i = 0; i < fields.length; i += 2) {
+    const match = /^:000000 100(?:644|755) 0{40} ([a-f0-9]{40}) A$/.exec(fields[i]);
+    assert.ok(match, 'Expected regular pending additions only');
+    entries.push([fields[i + 1], match[1]]);
+  }
+  return entries;
+}
+
+export function pushApproval(number, sha, read = git) {
+  const pinned = reviewedApproval(number);
+  if (pinned) return pinned;
+  assert.match(sha, /^[a-f0-9]{40}$/);
+  const trailers = lines(read(['show', '-s', '--format=%B', sha])).filter(s => s.startsWith('AgentCrew-Publication:'));
+  assert.equal(trailers.length, 1);
+  const match = /^AgentCrew-Publication: submission-pr-([1-9]\d*)-([a-f0-9]{40})-([a-f0-9]{40})-part-[1-9]\d*$/.exec(trailers[0]);
+  assert.ok(match && match[1] === String(number));
+  const [, , head, merge] = match;
+  read(['merge-base', '--is-ancestor', merge, sha]);
+  const [base, submitted, extra] = read(['show', '-s', '--format=%P', merge]).split(' ');
+  assert.ok(submitted === head && !extra);
+  const submission = headSubmission(read(['show', '-s', '--format=%B', head]));
+  const entries = mergeFiles(base, merge, read);
+  const roots = inventoryRoots(entries.map(([path]) => path));
+  return { number: Number(number), head, base, merge, submission, roots, files: entries.length, skills: roots.length };
+}
 
 export function partIdentity(approval, part) {
   assert.ok(partNumbers(approval).includes(part), 'Invalid part for the reviewed approval');
@@ -37,19 +126,28 @@ export function reviewedPartition(approval, part, files, read = git) {
   partIdentity(approval, part);
   const parents = lines(read(['cat-file', '-p', approval.merge]).split('\n\n')[0]).filter(line => line.startsWith('parent '));
   assert.deepEqual(parents, [`parent ${approval.base}`, `parent ${approval.head}`]);
-  const changes = lines(read(['diff', '--name-status', '--no-renames', approval.base, approval.merge]));
-  const paths = changes.map(change => {
-    assert.ok(change.startsWith('A\t') && approval.path.test(change.slice(2)), 'Unexpected path in reviewed merge');
-    return change.slice(2);
-  });
+  let paths;
+  if (approval.roots) {
+    const entries = mergeFiles(approval.base, approval.merge, read);
+    if (approval.blobs) assert.deepEqual(new Map(entries), approval.blobs, 'PR blobs differ from merge');
+    paths = entries.map(([path]) => path);
+    assert.deepEqual(inventoryRoots(paths), approval.roots);
+    assert.equal(headSubmission(read(['show', '-s', '--format=%B', approval.head])), approval.submission);
+  } else {
+    const changes = lines(read(['diff', '--name-status', '--no-renames', approval.base, approval.merge]));
+    paths = changes.map(change => {
+      assert.ok(change.startsWith('A\t') && approval.path.test(change.slice(2)), 'Unexpected path in reviewed merge');
+      return change.slice(2);
+    });
+  }
   assert.equal(paths.length, approval.files);
   if (files) assert.deepEqual([...files].sort(), [...paths].sort(), 'Complete PR inventory differs from its merge');
   const roots = paths.filter(path => path.endsWith('/skill-report.json')).map(path => path.slice(0, -18)).sort();
   assert.equal(new Set(roots).size, approval.skills);
   assert.ok(roots.every(root => paths.includes(`${root}/SKILL.md`)));
-  const offset = (Number(part) - 1) * 64;
-  const selected = roots.slice(offset, offset + 64);
-  return { roots, selected, prior: roots.slice(0, offset), paths: paths.filter(path => selected.includes(path.split('/').slice(0, 3).join('/'))) };
+  const offset = (Number(part) - 1) * partLimit;
+  const selected = roots.slice(offset, offset + partLimit);
+  return { roots, selected, prior: roots.slice(0, offset), paths: paths.filter(path => selected.some(root => path.startsWith(root + '/'))) };
 }
 
 function trees(ref, paths, read) {
@@ -67,8 +165,8 @@ export function verifyPartTrees(approval, plan, current, read = git) {
   assert.deepEqual(approved, submitted, 'Submitted and merged trees differ');
   assert.equal(trees(approval.base, plan.roots, read).size, 0, 'Pending roots already present at base');
   const actual = trees(current, plan.roots.flatMap(root => [root, published(root)]), read);
-  const originalTargets = approval.updates ? trees(approval.base, plan.roots.map(published), read) : new Map();
-  assert.equal(originalTargets.size, approval.updates ? approval.skills : 0, 'Incomplete original update targets');
+  const originalTargets = (approval.roots || approval.updates) ? trees(approval.base, plan.roots.map(published), read) : new Map();
+  if (!approval.roots) assert.equal(originalTargets.size, approval.updates ? approval.skills : 0, 'Incomplete original update targets');
   const expected = new Map(originalTargets);
   for (const [root, tree] of approved) expected.set(plan.prior.includes(root) ? published(root) : root, tree);
   assert.deepEqual(actual, expected, 'Reviewed pending or published tree drift');
@@ -79,24 +177,36 @@ export function verifyPartPush(approval, part, before, sha, read = git) {
   assert.equal(read(['show', '-s', '--format=%P', sha]), before, 'Expected a single publication commit');
   const plan = reviewedPartition(approval, part, null, read);
   verifyPartTrees(approval, plan, before, read);
-  const changes = lines(read(['diff', '--name-status', '--no-renames', before, sha])).sort();
-  const expected = plan.paths.map(path => `D\t${path}`);
-  if (approval.updates) {
-    // Both entire destination trees are pinned by verifyPartTrees. Derive all
-    // file mutations (including deletions) from the approved old/new Git trees.
+  if (approval.roots) {
+    // Both complete tree snapshots are checked. Only paths inside the exact
+    // selected moves may differ, even for a mixture of updates and new Skills.
+    const changed = read(['diff', '--no-renames', '--name-only', '-z', before, sha]).split('\0');
+    assert.equal(changed.pop(), '');
+    const allowed = plan.selected.flatMap(root => [root, published(root)]);
+    assert.ok(changed.every(path => allowed.some(root => path.startsWith(root + '/'))), 'Extra publication changes');
     for (const root of plan.selected) {
-      const target = published(root);
-      const delta = lines(read(['diff', '--name-status', '--no-renames', `${approval.base}:${target}`, `${approval.merge}:${root}`]));
-      for (const change of delta) {
-        const [status, name] = change.split('\t');
-        assert.match(status, /^[AMD]$/);
-        expected.push(`${status}\t${target}/${name}`);
-      }
+      assert.ok(changed.some(path => path.startsWith(published(root) + '/')), 'Missing target mutation');
     }
   } else {
-    expected.push(...plan.paths.map(path => `A\t${published(path)}`));
+    const changes = lines(read(['diff', '--name-status', '--no-renames', before, sha])).sort();
+    const expected = plan.paths.map(path => `D\t${path}`);
+    if (approval.updates) {
+      // Both entire destination trees are pinned by verifyPartTrees. Derive all
+      // file mutations (including deletions) from the approved old/new Git trees.
+      for (const root of plan.selected) {
+        const target = published(root);
+        const delta = lines(read(['diff', '--name-status', '--no-renames', `${approval.base}:${target}`, `${approval.merge}:${root}`]));
+        for (const change of delta) {
+          const [status, name] = change.split('\t');
+          assert.match(status, /^[AMD]$/);
+          expected.push(`${status}\t${target}/${name}`);
+        }
+      }
+    } else {
+      expected.push(...plan.paths.map(path => `A\t${published(path)}`));
+    }
+    assert.deepEqual(changes, expected.sort(), 'Unexpected change in publication push');
   }
-  assert.deepEqual(changes, expected.sort(), 'Unexpected change in publication push');
   verifyPartTrees(approval, { ...plan, prior: [...plan.prior, ...plan.selected] }, sha, read);
   const trailers = lines(read(['show', '-s', '--format=%B', sha])).filter(line => line.startsWith('AgentCrew-Publication:'));
   assert.deepEqual(trailers, [`AgentCrew-Publication: ${partIdentity(approval, part).correlation}`]);
@@ -164,7 +274,7 @@ export async function verifyProviderPart(approval, part, sha, readProvider, chec
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const approval = reviewedApproval(process.env.REVIEWED_PR);
+  const approval = pushApproval(process.env.REVIEWED_PR, process.env.GITHUB_SHA);
   assert.ok(approval, 'Unknown reviewed PR');
   const part = process.env.REVIEWED_PART;
   const action = process.argv[2];

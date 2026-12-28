@@ -444,7 +444,7 @@ test('only a pinned split with an unreserved next part can be dispatched', async
   } finally { process.argv.pop(); }
 });
 
-test('source rechecks are bounded to one authentic availability failure after a cooldown', async () => {
+test('source rechecks require authentic availability evidence and a cooldown', async () => {
   const { retryableSourcePreflight } = await import('../continue-merged-publications.mjs');
   const now = Date.now(), source = {
     creator: { id:254047988, login:'ai-skill-store[bot]' }, state:'failure',
@@ -460,6 +460,76 @@ test('source rechecks are bounded to one authentic availability failure after a 
     { description:'No publication mutations: Distribution suppressed or identity unavailable' }]) {
     assert.equal(retryableSourcePreflight([{...source,...change}],now),false);
   }
+});
+
+test('repeated pre-mutation outages back off from the latest run without permanently freezing', async () => {
+  const { retryableSourcePreflight } = await import('../continue-merged-publications.mjs');
+  const now = Date.now(), minute = 60_000;
+  const outage = i => ({
+    creator: { id: 254047988, login: 'ai-skill-store[bot]' }, state: 'failure',
+    target_url: 'https://github.com/aiskillstore/marketplace/actions/runs/' + (100 - i),
+    created_at: new Date(now - i * 60 * minute).toISOString(),
+    description: 'No publication mutations: Source distribution verification unavailable (HTTP 503; curl exit 22)',
+  });
+  const due = now + 30 * minute;
+  assert.equal(retryableSourcePreflight([outage(0), outage(1)], due - 1), false);
+  assert.equal(retryableSourcePreflight([outage(0), outage(1)], due), true);
+  const many = Array.from({ length: 10 }, (_, i) => outage(i));
+  assert.equal(retryableSourcePreflight(many, now + 360 * minute - 1), false);
+  assert.equal(retryableSourcePreflight(many, now + 360 * minute), true);
+  for (const change of [{ creator: {} }, { created_at: 'bad' }, { state: 'pending' },
+    { target_url: outage(0).target_url }, { description: 'No publication mutations: Distribution suppressed or identity unavailable' }]) {
+    assert.equal(retryableSourcePreflight([outage(0), { ...outage(1), ...change }], due), false);
+  }
+});
+
+test('repeat 503 gets only an isolated receiver recheck; rule failures get remediation, not replay', t => {
+  const pr = { number: 1, changed_files: 1, created_at: '2026-11-05T00:00:00Z', merged_at: '2026-11-06T00:00:00Z',
+    base: { ref: 'main' }, user: { id: 254047988, login: 'ai-skill-store[bot]' },
+    head: { repo: { full_name: 'aiskillstore/marketplace' }, ref: 'submission/test', sha: 'a'.repeat(40) },
+    merge_commit_sha: 'b'.repeat(40) };
+  const { digest } = publicationIdentity(pr);
+  const statuses = [1, 2].map(i => ({
+    context: preflightContext(digest), state: 'failure', creator: pr.user,
+    created_at: new Date(Date.now() - i * 31 * 60_000).toISOString(),
+    target_url: 'https://github.com/aiskillstore/marketplace/actions/runs/' + (10 - i),
+    description: 'No publication mutations: Source distribution verification unavailable (HTTP 503; curl exit 22)',
+  }));
+  const writes = [], warnings = [];
+  t.mock.method(console, 'warn', message => warnings.push(message));
+  const request = (endpoint, data) => {
+    if (data) return writes.push({ endpoint, data });
+    if (endpoint.endsWith('/git/trees/main')) return publicationRoot({ path: 'pending', sha: 'tree' });
+    if (endpoint.endsWith('/git/trees/' + successfulPush.head_sha)) return publicationRoot();
+    if (endpoint.includes('/git/trees/tree?')) return { tree: [{ path: 'o/s/skill-report.json', sha: 'r' }] };
+    if (endpoint.includes('/pulls?')) return [pr];
+    if (endpoint.includes('/pulls/1/files?')) return [{ filename: 'pending/o/s/skill-report.json', sha: 'r' }];
+    if (endpoint.endsWith('/pulls/1')) return pr;
+    if (endpoint.includes('/actions/workflows/')) return { workflow_runs: endpoint.includes('sync-to-supabase') ? [successfulPush] : [] };
+    if (endpoint.includes('/statuses?')) return statuses;
+    if (endpoint.includes('/git/matching-refs/')) return [];
+    throw new Error(endpoint);
+  };
+  process.argv.push('--apply');
+  try {
+    assert.equal(main(request).outcome, 'dispatched');
+    assert.equal(writes.length, 1);
+    assert.match(writes[0].endpoint, /publish-approved-batch\.yml\/dispatches$/);
+    assert.equal(writes[0].data.inputs.pr_numbers, '1');
+    statuses.push({ context: 'agentcrew/publication/' + digest, state: 'success' });
+    assert.equal(main(request).outcome, 'blocked');
+    statuses.pop();
+    for (const [reason, hint] of [
+      ['merged PR changed-file evidence does not match the exact first-parent pending diff', /rename/],
+      ['pending/o/s partial re-audit must change both SKILL.md and skill-report.json', /SKILL\.md and skill-report\.json/],
+    ]) {
+      statuses[0].description = 'No publication mutations: ' + reason;
+      warnings.length = 0;
+      assert.equal(main(request).outcome, 'blocked');
+      assert.match(warnings.join(' '), hint);
+    }
+    assert.equal(writes.length, 1);
+  } finally { process.argv.pop(); }
 });
 
 test('idle requires an empty queue and proof that the latest sync covers the published tree', () => {
