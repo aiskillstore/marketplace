@@ -4,12 +4,12 @@ import json
 import os
 import re
 import sys
-import urllib.request
+import http.client
 from pathlib import Path
 from urllib.parse import urlsplit
 
 ACTOR = "kiosklabs~google-ads-transparency-scraper"
-BASE = "https://api.apify.com/v2/"
+HOST = "api.apify.com"
 DEMO = [
     dict(advertiserId="AR1", creativeId="CR1", advertiserName="Example",
          landingPageSource="creative_preview", landingPageUrl="https://example.org/sale"),
@@ -68,12 +68,20 @@ def api(path, body=None):
     token = os.environ.get("APIFY_TOKEN")
     if not token:
         raise ValueError("Set APIFY_TOKEN in your environment for live mode.")
-    request = urllib.request.Request(BASE + path, headers={
-        "Authorization": "Bearer " + token, "Content-Type": "application/json",
-        "User-Agent": "kiosklabs-google-ads/1.0"
-    }, data=json.dumps(body).encode() if body is not None else None)
-    with urllib.request.urlopen(request, timeout=75) as response:
+    # Use one fixed HTTPS origin. Never forward credentials on a redirect.
+    conn = http.client.HTTPSConnection(HOST, timeout=75)
+    try:
+        conn.request("POST" if body is not None else "GET", "/v2/" + path,
+                     body=json.dumps(body).encode() if body is not None else None,
+                     headers={"Authorization": "Bearer " + token,
+                              "Content-Type": "application/json",
+                              "User-Agent": "kiosklabs-google-ads/1.1"})
+        response = conn.getresponse()
+        if not 200 <= response.status < 300:
+            raise ValueError(f"Apify HTTP {response.status}. Check runs before retrying.")
         return json.load(response)
+    finally:
+        conn.close()
 
 
 def fetch(payload):
@@ -127,7 +135,7 @@ def main():
 if __name__ == "__main__":
     try:
         print(json.dumps(main(), ensure_ascii=False, indent=2))
-    except (ValueError, OSError, KeyError, TypeError) as error:
+    except (ValueError, OSError, KeyError, TypeError, http.client.HTTPException) as error:
         if isinstance(error, ValueError) and not isinstance(error, json.JSONDecodeError):
             sys.exit(str(error))
         sys.exit("File or API error. For live mode check Apify runs before retrying.")
