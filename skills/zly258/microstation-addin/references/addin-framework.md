@@ -5,8 +5,9 @@ Use this reference for project setup, Addin entry classes, command key-ins, auto
 ## Project Baseline
 
 - Create a C# Class Library targeting `.NET Framework 4.6.2` for the tutorial baseline.
-- Open Visual Studio as administrator when outputting to the MicroStation installation directory.
-- Output the DLL to the MicroStation `Mdlapps` folder unless the repo already uses a different deploy path.
+- Run Visual Studio and MicroStation with ordinary user privileges for routine builds and debugging.
+- Use a user-writable output folder (typically the project's `bin` directory). Do not direct untrusted builds into protected `Mdlapps`.
+- If the release truly requires installation under `Mdlapps`, inspect the exact artifact and destination, obtain the user's separate approval, and use the organization's normal deployment procedure. Do not elevate Visual Studio or its build process to bypass a write-permission error.
 - Reference `ustation.dll` from the MicroStation installation folder for the Addin framework.
 - Add `System.Windows.Forms` when using message boxes or WinForms UI.
 - Define `MS` in the project file and reference Bentley DLLs through `$(MS)` plus relative `HintPath`; do not commit absolute DLL paths.
@@ -180,9 +181,9 @@ Before changing XML, save the Visual Studio project. Editing `.csproj` while Vis
 
 ## Auto Load
 
-For a managed Addin DLL under `Mdlapps`, use `MS_DGNAPPS`.
+For a trusted managed Addin DLL in a verified load location, use `MS_DGNAPPS` only for authorized persistent deployment. Test manual loading first in a disposable DGN; adding startup entries is separate from building or reviewing code.
 
-Create a `.cfg` file under the MicroStation `config/appl` folder:
+The following shows configuration syntax, not an instruction to write into the protected installation. Choose the approved project/workspace configuration scope and preserve existing entries. Back up the current config before an authorized change:
 
 ```text
 MS_DGNAPPS > MyApp.dll
@@ -202,11 +203,11 @@ For old MDL `.ma` or `.ma` + `.dll` packages, use the MDL loading mechanism desc
 
 For Addin debugging:
 
-1. Build the DLL into `Mdlapps`.
-2. Start MicroStation.
-3. Attach Visual Studio to the MicroStation process, or set MicroStation as the external program in project Debug settings.
-4. Load the Addin with `mdl load <assembly-name>`.
-5. Trigger the command key-in mapped in `Commands.xml`.
+1. Inspect the project's build targets, imported props/targets, dependencies and pre/post-build events. Build the trusted DLL in a user-writable folder, as a normal user.
+2. Start a normal-user MicroStation instance with a disposable copy of the intended DGN.
+3. Attach the normal-user Visual Studio to that MicroStation process, or set MicroStation as its external debug program. If access is denied, diagnose instance/user configuration, not elevation.
+4. Ensure the exact built DLL path is a load location supported by the installed SDK/project and manually load that trusted assembly using `mdl load <assembly-name>`; do not load similarly named DLLs from unknown search paths.
+5. Trigger the requested key-in and check results. Only after acceptance and separate user approval consider deployment or startup configuration.
 
 Useful debugger actions:
 
@@ -218,7 +219,7 @@ Useful debugger actions:
 
 ## Common Failure Checks
 
-- DLL did not build into `Mdlapps`: check project output path and admin rights.
+- Build output is blocked: check the project output path and move it to a user-writable folder for development. Do not run the IDE elevated. Protected deployment is a separate task.
 - `mdl load` cannot find DLL: check file name and path.
 - Key-in does nothing: verify `Commands.xml` is embedded as `CommandTable.xml`, key-in words match, and handler method is public static.
 - Yellow warning icons on references: update `<MS>` path and reload the project.

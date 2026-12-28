@@ -1,6 +1,6 @@
 ﻿<h1 align="center">microstation-addin-skill</h1>
 
-<p align="center">Reusable AI coding skill for MicroStation CONNECT Edition C# Addin development, combining on-demand Bentley .NET API references with static validation scripts.</p>
+<p align="center"><b>Guide AI coding agents to develop MicroStation CONNECT C# Add-Ins with Bentley .NET API references, engineering rules and static validation.</b></p>
 
 <p align="center">
   <a href="./README.md">English</a> | <a href="./README.zh-CN.md">简体中文</a>
@@ -24,37 +24,18 @@
 
 ## Architecture
 
-```text
-┌──────────────────────────────┐
-│       AI Coding Agent        │
-└──────────────┬───────────────┘
-               │ loads metadata & entry rules
-               ▼
-┌──────────────────────────────┐     ┌──────────────────────────────┐
-│     agents/openai.yaml       │────▶│           SKILL.md           │
-│     (Discovery Metadata)     │     │ (Core Rules & Task Routing)  │
-└──────────────────────────────┘     └──────────────┬───────────────┘
-                                                    │ reads only relevant topics
-                                                    ▼
-                                     ┌──────────────────────────────┐
-                                     │         references/          │
-                                     │  - addin-framework.md        │
-                                     │  - elements-model-selection  │
-                                     │  - interactive-tools.md      │
-                                     │  - ec-itemtype.md            │
-                                     │  - winforms-ui.md            │
-                                     │  - wpf-ui.md                 │
-                                     │  - course-code-snippets.md   │
-                                     └──────────────┬───────────────┘
-                                                    │ guides code edits
-                                                    ▼
-┌──────────────────────────────┐     ┌──────────────────────────────┐
-│    Target MicroStation       │◀────│           scripts/           │
-│    C# Addin Project          │     │  - check_microstation_       │
-│    (.csproj / .cs / .xaml)   │     │    references.py             │
-└──────────────────────────────┘     │  - check_winforms_rules.py   │
-                                     │  - check_wpf_rules.py        │
-                                     └──────────────────────────────┘
+```mermaid
+flowchart TB
+    AI["AI coding agent"]
+    Skill["SKILL.md: rules and routing"]
+    Refs["Bentley API references"]
+    Code["MicroStation C# Add-In"]
+    Check["Static validation scripts"]
+    AI --> Skill
+    Skill --> Refs
+    Refs --> Code
+    Skill --> Check
+    Check --> Code
 ```
 
 ## Quick Install
@@ -82,9 +63,11 @@ python scripts/check_winforms_rules.py <project-or-solution-dir>
 python scripts/check_wpf_rules.py <project-or-solution-dir>
 ```
 
-Each script exits with code `0` when all rules pass, `1` when violations are found (printing each file and violation), and `2` when the target path or `.csproj` files cannot be found.
+Each script exits with code `0` when all rules pass, `1` when violations are found (printing each file and violation), and `2` when the scan is incomplete (invalid scope, linked/reparse path, nonregular or over-16 MiB source, read error or missing project file). Validators read only the selected local project; they reject symlink/junction escapes and are not a build sandbox.
 
 ## Commands
+
+Run the validator regression fixtures with `python -m unittest discover -s tests -v`. They invoke the documented checker CLIs on temporary projects without running MicroStation; native C# examples still require compatible SDK and disposable DGN testing.
 
 All validation scripts live in `scripts/` and use only the Python 3 standard library. They are static development aids and do not replace compiling against the real MicroStation SDK or testing inside MicroStation.
 
@@ -98,9 +81,9 @@ All validation scripts live in `scripts/` and use only the Python 3 standard lib
 
 Recommended workflow defined in [`SKILL.md`](./SKILL.md):
 
-1. Inspect the existing Addin project first: `.csproj` target framework, Bentley DLL references, output path (`Mdlapps`), embedded `CommandTable.xml`, Addin entry class, and `Commands.xml` mappings.
+1. Inspect the existing Addin project first: `.csproj` target framework, Bentley DLL references, user-writable build output path, embedded `CommandTable.xml`, Addin entry class, and `Commands.xml` mappings.
 2. Load only the topic files in `references/` relevant to the current task instead of reading every reference upfront.
-3. Follow the tutorial baseline unless the target repository specifies otherwise: MicroStation CONNECT Edition (U16-era), `.NET Framework 4.6.2`, `$(MS)` relative `HintPath` references, manual load via `mdl load <assembly-name>`, or auto-load via `MS_DGNAPPS`.
+3. Follow the tutorial baseline unless the target repository specifies otherwise: MicroStation CONNECT Edition (U16-era), `.NET Framework 4.6.2`, `$(MS)` relative `HintPath` references, manual load of a trusted DLL via `mdl load <assembly-name>`; enable `MS_DGNAPPS` only with separate authorization.
 4. Adapt conservatively using existing project APIs (`Session.Instance.GetActiveDgnModel()`, `AddToModel()`, `ReplaceInModel(original)`, `DeleteFromModel()`, `using` around `ElementCopyContext`, and `null` checks).
 5. Run the applicable scripts in `scripts/`, then compile against the real Bentley assemblies and verify interactive behavior inside MicroStation.
 
@@ -144,3 +127,7 @@ Guidelines:
 ## Disclaimer
 
 This is an independent developer resource and is not an official Bentley Systems project. Bentley, MicroStation, and related product names are trademarks of their respective owners.
+
+## License
+
+Original repository code and documentation are licensed under [MIT](./LICENSE). Third-party material, vendor SDKs and trademarks remain subject to their respective terms.

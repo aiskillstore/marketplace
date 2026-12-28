@@ -256,19 +256,36 @@ public static void CmdElementCopy(string unparsed)
 }
 ```
 
-```csharp
-public static void CmdElementDelete(string unparsed)
-{
-    DgnModel dgnModel = Session.Instance.GetActiveDgnModel();
-    long id = 1428;
-    Element elem = dgnModel.FindElementById(new ElementId(ref id));
+Do not expose a command that deletes a hard-coded ID. In a destructive command's UI, show the full active DGN path, model identity, requested element ID and type. Check that it belongs to the active editable model, not an attachment; preview/highlight the target and request confirmation after displaying it. Re-resolve the exact target and check the context again immediately before mutation. Treat a missing target, context mismatch or cancellation as no change.
 
-    if (elem != null)
-    {
-        elem.DeleteFromModel();
-    }
+The following is a **guarded integration helper**, not a registered key-in handler. The caller must supply the current model, positive ID explicitly selected by the user, and a project-specific confirmation callback that presents the actual file/model identity and verifies it is editable. A constant-true callback is not a confirmation. Adapt reference identity checks to the installed SDK's stable file/model identity API; the conservative checks below abort if the context cannot be established.
+
+```csharp
+public static bool DeleteApprovedElement(
+    DgnModel confirmedModel, long selectedId,
+    System.Func<DgnModel, Element, bool> confirmExactTarget)
+{
+    if (confirmedModel == null || selectedId <= 0 || confirmExactTarget == null)
+        return false;
+    if (!object.ReferenceEquals(confirmedModel, Session.Instance.GetActiveDgnModel()))
+        return false;
+
+    Element elem = confirmedModel.FindElementById(new ElementId(ref selectedId));
+    if (elem == null || !confirmExactTarget(confirmedModel, elem))
+        return false;
+
+    if (!object.ReferenceEquals(confirmedModel, Session.Instance.GetActiveDgnModel()))
+        return false;
+    Element current = confirmedModel.FindElementById(new ElementId(ref selectedId));
+    if (current == null || current.ElementType != elem.ElementType)
+        return false;
+
+    current.DeleteFromModel();
+    return confirmedModel.FindElementById(new ElementId(ref selectedId)) == null;
 }
 ```
+
+Test deletion and cancellation on a disposable DGN copy; verify the target no longer exists only after an authorized delete. Do not assume that an API call returning normally proves persistence.
 
 ## Selection Set
 

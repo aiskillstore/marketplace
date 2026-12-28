@@ -32,7 +32,7 @@ When an MCP operation fails, consume the structured error payload:
 | `selector_not_found` | `inventor_feature` | Edge/face index invalid for current revision. Call `geometry` with filters (`entity`, `nearZ`, etc.) to get fresh indexes. |
 | `feature_failed` | `inventor_feature` | Ensure profile is closed, non-self-intersecting, and hole/fillet dimensions fit the solid. |
 | `document_invalid` | `inventor_session` | Solid body missing. Check `status` and construct base solid feature first. |
-| `save_failed` | `file_io` | Check destination path permissions or provide `overwrite: true`. |
+| `save_failed` | `file_io` | Check destination permissions, extension and conflicts. Never enable overwrite as automatic recovery: use a new filename, or obtain explicit approval for replacing the exact existing IPT. |
 
 ## Repair hierarchy
 
