@@ -265,6 +265,7 @@ jobs:
             scripts/tests/batch-provider-recovery.test.mjs \
             scripts/tests/provider-complete-recovery.test.mjs \
             scripts/tests/guard-provider-rerun.test.mjs \
+            scripts/tests/sync-content-isolation.test.mjs \
             scripts/tests/sync-runtime-import.test.mjs \
             scripts/tests/recovered-push-sync.test.mjs \
             scripts/tests/bookforge-readonly-diagnostic.test.mjs \
@@ -319,7 +320,8 @@ jobs:
              * Returns array of error messages, empty if valid
              */
             function validateSkillMdContent(rawContent, dirName, skillMdPath) {
-              // Match submission discovery; never rewrite the source or its hashes.
+              // Repository-wide scan includes historical BOMs; new pending entries
+              // are checked against original bytes in the changed-report gate.
               rawContent = rawContent.replace(/^\uFEFF/, '');
               const errors = [];
 
@@ -490,7 +492,8 @@ jobs:
             const { validateSkillName } = require('./scripts/validate-marketplace-skill-name.cjs');
 
             function validateSkillMdContent(rawContent, dirName, skillMdPath) {
-              // Match submission discovery; never rewrite the source or its hashes.
+              // Repository-wide scan includes historical BOMs; new pending entries
+              // are checked against original bytes in the changed-report gate.
               rawContent = rawContent.replace(/^\uFEFF/, '');
               const errors = [];
               if (rawContent.includes('\\x00')) return ['binary'];
@@ -698,6 +701,9 @@ jobs:
             const skillPath = `${skillDirectory}/SKILL.md`;
             if (!existsSync(skillPath)) throw new Error(`${skillPath} is missing for changed report`);
             const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+            if (skillPath.startsWith('pending/') && readFileSync(skillPath,'utf8').startsWith('\uFEFF')) {
+              throw new Error(skillPath + ': save upstream SKILL.md as UTF-8 without BOM; start with --- and resubmit');
+            }
             const contentHash = createHash('sha256').update(readFileSync(skillPath)).digest('hex');
             const treeHash = calculateCanonicalTreeHash(process.cwd(), skillDirectory);
             if (report?.meta?.content_hash !== contentHash) {

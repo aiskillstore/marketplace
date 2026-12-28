@@ -1,11 +1,18 @@
 ---
 name: plex
-description: Coordinate coding agents when the user invokes Plex or explicitly requests coordinated multi-agent work. Select roles, delegate bounded tasks and verify results.
+description: Configure Plex or coordinate coding agents when the user invokes Plex or explicitly requests coordinated multi-agent work. Select roles, delegate bounded tasks and verify results.
 license: MIT
 compatibility: Python 3.11+ and Codex, Claude Code or Antigravity with native agents. BMad is optional.
 ---
 
 # Plex
+
+Use the `runtime/` directory beside this file as `<plugin-root>` after resolving symlinks.
+For setup, refresh, saved defaults or status, use the bundled
+[setup guide](runtime/skills/plex-setup/setup.md) for this package.
+If the project has no team, offer a PNet preview. Do not write without authorization.
+For coordination, follow the instructions below. Read relative package paths from
+`<plugin-root>`. Do not load another installation.
 
 ## Activation
 
@@ -28,7 +35,9 @@ compatibility: Python 3.11+ and Codex, Claude Code or Antigravity with native ag
 - Use native subagent calls for substantive task work. A missing or rejected required role blocks its assignment; root must not take over its planning or implementation.
 - Keep request collection, integration, final checks and small mechanical actions local.
 - Keep the root's session model and permissions; do not spawn another coordinator.
-- Follow project instructions and host permissions.
+- Follow project instructions and host permissions. A validated assignment grants no access.
+  Verify required isolation through the host before dispatch. Role names and
+  read-only instructions cannot enforce it. Block that assignment if unverified.
 - Pass the verified absolute `Plex package: <plugin-root>` as an Inputs item in each Markdown assignment. Roles resolve package references against that path.
 
 Select the checked native `plex-<role>` for each Plex-owned assignment:
@@ -72,11 +81,11 @@ Use short Markdown updates in the user's language. Respect requested output form
 
 ## Execution
 
-1. **Check setup.** Follow [preflight](references/preflight.md) before first delegation and after setup changes. Use verified roles, models and limits. Setup changes require authorization.
-2. **Load the coordinator.** Read `teams/<team>/coordinator.md` from the verified package. Read [interaction policy](references/interaction.md); apply its effective mode.
-3. **Choose the route.** Apply [task flows](references/task-flows.md#intake-before-routing). Root owns readiness and results. Send ready work directly to its owner. Resolve only missing decisions first.
+1. **Check setup.** Follow [preflight](runtime/skills/plex/references/preflight.md) before first delegation and after setup changes. Use verified roles, models and limits. Setup changes require authorization.
+2. **Load the coordinator.** Read `teams/<team>/coordinator.md` from the verified package. Read [interaction policy](runtime/skills/plex/references/interaction.md); apply its effective mode.
+3. **Choose the route.** Apply [task flows](runtime/skills/plex/references/task-flows.md#intake-before-routing). Root owns readiness and results. Send ready work directly to its owner. Resolve only missing decisions first.
 4. **Respect the host.** Plan is read-only, including children and checkpoints. Keep an active Goal in its owning thread. Never infer native activation from a task label.
-5. **Assign.** Select normal, plan or goal and 1–5 observable checks. Validate each [Markdown assignment](references/assignments.md) before dispatch. Workflow-owned leaves use their installed contract.
+5. **Assign.** Select normal, plan or goal and 1–5 observable checks. Validate each [Markdown assignment](runtime/skills/plex/references/assignments.md) before dispatch. Workflow-owned leaves use their installed contract.
 6. **Execute and integrate.** Delegate ready assignments with explicit ownership. Native Plan/Goal is optional; keep the selected approach with available tools when unsupported. Validate Plex-owned responses against the current assignment/revision; route help to the decision owner and verify evidence before acceptance.
 
 Read each instruction document separately from other skills and configuration dumps.
@@ -86,11 +95,11 @@ Recover truncated sections before acting on them.
 
 - Use the full available session context alongside the checkpoint. Its omissions
   do not cancel accepted requirements or user corrections; follow the shared state contract.
-- In read-only modes keep state in context. Otherwise keep the [session state](references/coordinator-state.md) current at new requests, substantive transitions, compaction and re-entry: role, outcome, user overrides, write ownership, evidence and next action. Pass workers only their scoped assignment, never a queue-reading duty.
+- In read-only modes keep state in context. Otherwise keep the [session state](runtime/skills/plex/references/coordinator-state.md) current at new requests, substantive transitions, compaction and re-entry: role, outcome, user overrides, write ownership, evidence and next action. Pass workers only their scoped assignment, never a queue-reading duty.
 - Resume from `next_action` after checking `recently_completed`. Keep delivered results closed when a later phase blocks.
-- Apply [coordinator supervision](references/assignments.md#coordinator-supervision):
+- Apply [coordinator supervision](runtime/skills/plex/references/assignments.md#coordinator-supervision):
   verify advancement toward acceptance rather than relaying repeated statuses.
-- Apply [execution ownership](references/assignments.md#execution-ownership):
+- Apply [execution ownership](runtime/skills/plex/references/assignments.md#execution-ownership):
   routine technical steps belong to the assigned executor, without another PM round.
 - Reuse unchanged roles. Send only decisions, new evidence and open questions. Keep conflicting specialist conclusions visible to their decision owner.
 - After a follow-up or context compaction, resume as coordinator and delegate remaining substantive assignments.
