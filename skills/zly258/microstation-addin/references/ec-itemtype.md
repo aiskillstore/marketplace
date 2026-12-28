@@ -74,48 +74,32 @@ public static void CreateItemType(string unparsed)
 
 ## Delete ItemType or Library
 
+A library/type deletion can affect many elements and their engineering properties. The library name is user input, never a hard-coded course example. On a disposable DGN copy, identify the full DGN path and exact library/type, inspect dependent instances, preview the intended changes, display the effect, and obtain explicit confirmation. Cancel on stale identity, missing item, unverified dependencies or an uneditable file.
+
+The following integration helper deliberately requires the caller to supply the confirmed DGN, actual name and an explicit approval callback after displaying that identity and checking dependencies. It is not a key-in handler. Do not pass constant-true callbacks; use SDK-supported stable file identity if reference identity cannot be established.
+
 ```csharp
-public static void DeleteItemType(string unparsed)
+public static bool RemoveApprovedItemType(
+    DgnFile confirmedFile, string libraryName, string typeName,
+    System.Func<DgnFile, string, string, bool> confirmExactTarget)
 {
-    string itemLibName = "testLib";
-    string itemTypeName = "testItemTypeName";
-
-    DgnFile dgnFile = Session.Instance.GetActiveDgnFile();
-    ItemTypeLibrary itemTypeLibrary = ItemTypeLibrary.FindByName(itemLibName, dgnFile);
-    if (itemTypeLibrary == null)
-    {
-        MessageBox.Show("Can't find itemType library!");
-        return;
-    }
-
-    ItemType itemType = itemTypeLibrary.GetItemTypeByName(itemTypeName);
-    bool result = itemTypeLibrary.RemoveItemType(itemType);
-    if (result)
-    {
-        MessageBox.Show("Remove ItemType Success");
-    }
-
-    itemTypeLibrary.Write();
+    if (confirmedFile == null || string.IsNullOrWhiteSpace(libraryName)
+        || string.IsNullOrWhiteSpace(typeName) || confirmExactTarget == null
+        || !object.ReferenceEquals(confirmedFile, Session.Instance.GetActiveDgnFile()))
+        return false;
+    var library = ItemTypeLibrary.FindByName(libraryName, confirmedFile);
+    if (library == null || library.GetItemTypeByName(typeName) == null
+        || !confirmExactTarget(confirmedFile, libraryName, typeName))
+        return false;
+    if (!object.ReferenceEquals(confirmedFile, Session.Instance.GetActiveDgnFile()))
+        return false;
+    library = ItemTypeLibrary.FindByName(libraryName, confirmedFile);
+    var item = library == null ? null : library.GetItemTypeByName(typeName);
+    return item != null && library.RemoveItemType(item) && library.Write();
 }
 ```
 
-```csharp
-public static void DeleteItemTypeLib(string unparsed)
-{
-    string itemLibName = "testLib";
-
-    DgnFile dgnFile = Session.Instance.GetActiveDgnFile();
-    ItemTypeLibrary itemTypeLibrary = ItemTypeLibrary.FindByName(itemLibName, dgnFile);
-    if (itemTypeLibrary == null)
-    {
-        MessageBox.Show("Can't find itemType library!");
-        return;
-    }
-
-    SchemaDeleteStatus status = itemTypeLibrary.Delete();
-    MessageBox.Show("ItemTypeLib remove status:\n" + status);
-}
-```
+For whole-library deletion, the verified mutation API is `library.Delete()` returning `SchemaDeleteStatus`. Do not expose it as a generic destructive command: perform the same identity, dependency, backup and confirmation checks, re-resolve the library in the approved file, then examine the returned status and re-query the library. A failed status must not be hidden or retried automatically.
 
 ## Attach ItemType to Element
 
@@ -203,28 +187,20 @@ public static void ReadItemTypeOnElem(string unparsed)
 
 ## Detach ItemType
 
+Do not walk every graphic element to detach a sample ItemType. Restrict to the explicitly approved, identified elements and actual library/type names. After the user sees the DGN/model, element IDs and affected properties and confirms, re-resolve each selected element in the same editing context. The native per-element mutation is:
+
 ```csharp
-public static void DetachItemTypeOnElem(string unparsed)
+// confirmedElement is the verified selected target, not a model-wide loop.
+var host = new CustomItemHost(confirmedElement, true);
+IDgnECInstance item = host.GetCustomItem(approvedLibraryName, approvedTypeName);
+if (item != null)
 {
-    string itemLibName = "testLib";
-    string itemTypeName = "testItemTypeName";
-
-    DgnModel dgnModel = Session.Instance.GetActiveDgnModel();
-    foreach (Element elem in dgnModel.GetGraphicElements())
-    {
-        Element newElem = elem;
-        CustomItemHost host = new CustomItemHost(newElem, true);
-        IDgnECInstance item = host.GetCustomItem(itemLibName, itemTypeName);
-        if (item == null)
-        {
-            continue;
-        }
-
-        item.ScheduleDelete(newElem);
-        newElem.ReplaceInModel(elem);
-    }
+    item.ScheduleDelete(confirmedElement);
+    confirmedElement.ReplaceInModel(originalElement);
 }
 ```
+
+This fragment is intentionally not a stand-alone command; the project supplies the confirmed element and original element reference, names, and cancellation/transaction handling. Check each affected instance after mutation.
 
 ## Change ItemType Value
 
@@ -296,43 +272,7 @@ public static void AddItemTypeProperty(string unparsed)
 }
 ```
 
-```csharp
-public static void RemoveItemTypeProperty(string unparsed)
-{
-    string itemLibName = "testLib";
-    string itemTypeName = "testItemTypeName";
-    string propertyName = "StrProperty";
-
-    DgnFile dgnFile = Session.Instance.GetActiveDgnFile();
-    ItemTypeLibrary itemTypeLibrary = ItemTypeLibrary.FindByName(itemLibName, dgnFile);
-    if (itemTypeLibrary == null)
-    {
-        MessageBox.Show("Find item type lib failure, please check");
-        return;
-    }
-
-    ItemType itemType = itemTypeLibrary.GetItemTypeByName(itemTypeName);
-    if (itemType == null)
-    {
-        MessageBox.Show("Find item type failure, please check");
-        return;
-    }
-
-    CustomProperty property = itemType.GetPropertyByName(propertyName);
-    if (property == null)
-    {
-        MessageBox.Show("Find item type property failure, please check");
-        return;
-    }
-
-    itemType.RemoveProperty(property);
-    bool result = itemTypeLibrary.Write();
-    if (result)
-    {
-        MessageBox.Show("Remove ItemType Property Success");
-    }
-}
-```
+Removal of a property definition is a schema change, not a local value edit. Resolve the user-selected library/type/property in the confirmed DGN and inspect dependent property values first. After a preview and explicit approval, re-resolve that exact property; only then call `itemType.RemoveProperty(property)` and `library.Write()`. Check the write result and re-query. No fixed example names, bulk deletion or automatic retries.
 
 ## Selection Set to EC Instance
 

@@ -8,19 +8,13 @@ import argparse
 import re
 import sys
 from pathlib import Path
+from project_scope import project_root, iter_sources, check_source, run_cli
 
 
-EXCLUDED_DIRS = {
-    ".git",
-    ".vs",
-    "bin",
-    "obj",
-    "packages",
-    "node_modules",
-}
 
 
 def read_text(path: Path) -> str:
+    check_source(path)
     for encoding in ("utf-8-sig", "utf-8", "gb18030", "cp1252"):
         try:
             return path.read_text(encoding=encoding)
@@ -30,10 +24,7 @@ def read_text(path: Path) -> str:
 
 
 def iter_cs_files(root: Path):
-    for path in root.rglob("*.cs"):
-        if any(part in EXCLUDED_DIRS for part in path.parts):
-            continue
-        yield path
+    yield from iter_sources(root, "*.cs")
 
 
 def is_candidate(path: Path, text: str) -> bool:
@@ -82,10 +73,7 @@ def companion_files(path: Path) -> list[Path]:
 def combined_text(path: Path) -> str:
     parts = []
     for file_path in companion_files(path):
-        try:
-            parts.append(read_text(file_path))
-        except OSError:
-            pass
+        parts.append(read_text(file_path))
     return "\n".join(parts)
 
 
@@ -122,10 +110,7 @@ def main() -> int:
     parser.add_argument("path", nargs="?", default=".", help="Project or solution directory")
     args = parser.parse_args()
 
-    root = Path(args.path).resolve()
-    if not root.exists():
-        print(f"Path does not exist: {root}", file=sys.stderr)
-        return 2
+    root = project_root(args.path)
 
     violations: list[tuple[Path, str]] = []
     seen: set[Path] = set()
@@ -153,6 +138,8 @@ def main() -> int:
 
         if not resx.exists():
             violations.append((display_path, f"missing WinForms resource file: {resx.name}"))
+        else:
+            check_source(resx)
 
         if "AutoScaleMode.Dpi" not in merged:
             violations.append((display_path, "missing AutoScaleMode.Dpi"))
@@ -179,4 +166,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run_cli(main))

@@ -9,9 +9,9 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from project_scope import project_root, iter_sources, check_source, run_cli
 
 
-EXCLUDED_DIRS = {".git", ".vs", "bin", "obj", "packages", "node_modules"}
 
 BASELINE_DLLS = {
     "ustation.dll": "$(MS)ustation.dll",
@@ -61,12 +61,7 @@ def iter_projects(root: Path) -> list[Path]:
     if root.is_file() and root.suffix.lower() == ".csproj":
         return [root]
 
-    projects: list[Path] = []
-    for path in root.rglob("*.csproj"):
-        if any(part in EXCLUDED_DIRS for part in path.parts):
-            continue
-        projects.append(path)
-    return sorted(projects)
+    return sorted(iter_sources(root, "*.csproj"))
 
 
 def required_dlls(profile: str) -> dict[str, str]:
@@ -113,6 +108,7 @@ def dll_name_from_reference(reference: ET.Element, hint_path: str) -> str:
 def check_project(path: Path, profile: str) -> list[str]:
     violations: list[str] = []
     try:
+        check_source(path)
         root = ET.parse(path).getroot()
     except ET.ParseError as exc:
         return [f"invalid XML: {exc}"]
@@ -185,10 +181,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    root = Path(args.path).resolve()
-    if not root.exists():
-        print(f"Path does not exist: {root}", file=sys.stderr)
-        return 2
+    root = project_root(args.path, allow_project_file=True)
 
     projects = iter_projects(root)
     if not projects:
@@ -211,4 +204,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run_cli(main))

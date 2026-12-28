@@ -9,9 +9,9 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from project_scope import project_root, iter_sources, check_source, run_cli
 
 
-EXCLUDED_DIRS = {".git", ".vs", "bin", "obj", "packages", "node_modules"}
 
 CONTENT_CENTER_CONTROLS = {
     "Button",
@@ -34,6 +34,7 @@ TEXT_CENTER_CONTROLS = {
 
 
 def read_text(path: Path) -> str:
+    check_source(path)
     for encoding in ("utf-8-sig", "utf-8", "gb18030", "cp1252"):
         try:
             return path.read_text(encoding=encoding)
@@ -43,10 +44,7 @@ def read_text(path: Path) -> str:
 
 
 def iter_files(root: Path, pattern: str):
-    for path in root.rglob(pattern):
-        if any(part in EXCLUDED_DIRS for part in path.parts):
-            continue
-        yield path
+    yield from iter_sources(root, pattern)
 
 
 def local_name(tag: str) -> str:
@@ -217,6 +215,7 @@ def codebehind_layout_markers(text: str) -> list[str]:
 
 def parse_project(path: Path):
     try:
+        check_source(path)
         return ET.parse(path).getroot()
     except ET.ParseError:
         return None
@@ -254,10 +253,7 @@ def main() -> int:
     parser.add_argument("path", nargs="?", default=".", help="Project or solution directory")
     args = parser.parse_args()
 
-    root = Path(args.path).resolve()
-    if not root.exists():
-        print(f"Path does not exist: {root}", file=sys.stderr)
-        return 2
+    root = project_root(args.path)
 
     xaml_files = [path for path in iter_files(root, "*.xaml") if is_wpf_ui_xaml(read_text(path))]
     if not xaml_files:
@@ -348,4 +344,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run_cli(main))
