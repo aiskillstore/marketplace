@@ -2,6 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <title>AgentCall Avatar</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -136,7 +137,7 @@
 <body>
 <div class="container" id="root">
   <div class="avatar-ring">
-    <img id="avatar" class="avatar" src="" alt="Avatar">
+    <img id="avatar" class="avatar" alt="Avatar" referrerpolicy="no-referrer">
   </div>
   <div id="name" class="name"></div>
   <div id="status" class="status">listening</div>
@@ -170,10 +171,15 @@ const audioPlayer = new AgentCallAudio({
     }
   }
 });
-const avatarURL = params.get('avatar') || 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" fill="%23333"/><circle cx="50" cy="40" r="18" fill="%23666"/><ellipse cx="50" cy="75" rx="28" ry="20" fill="%23666"/></svg>';
+const defaultAvatarURL = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" fill="%23333"/><circle cx="50" cy="40" r="18" fill="%23666"/><ellipse cx="50" cy="75" rx="28" ry="20" fill="%23666"/></svg>';
+const avatarURL = params.get('avatar') || defaultAvatarURL;
 const botName = params.get('name') || 'Agent';
 
-document.getElementById('avatar').src = avatarURL;
+const avatarEl = document.getElementById('avatar');
+avatarEl.onerror = () => {
+  if (avatarEl.src !== defaultAvatarURL) avatarEl.src = defaultAvatarURL;
+};
+avatarEl.src = avatarURL;
 document.getElementById('name').textContent = botName;
 
 let currentState = 'listening';
@@ -188,7 +194,14 @@ const stateLabels = {
   contextually_aware: 'Listening for follow-up',
 };
 
+// "Interrupted" is a short signal: after 3 s the label goes back to what the bot is doing now.
+const INTERRUPTED_MS = 3000;
+let interruptedTimer = null;
 function setVoiceState(state) {
+  clearTimeout(interruptedTimer);
+  if (state === 'interrupted') {
+    interruptedTimer = setTimeout(() => setVoiceState(audioPlayer.isPlaying() ? 'speaking' : 'listening'), INTERRUPTED_MS);
+  }
   currentState = state;
   document.getElementById('root').className = 'container state-' + state;
   document.getElementById('status').textContent = stateLabels[state] || state.replace(/_/g, ' ');
@@ -200,7 +213,9 @@ setVoiceState('listening');
 if (wsURL) {
   ws = new WebSocket(wsURL);
   ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
     const eventType = msg.event || msg.type;
 
     if (eventType === 'voice.state' && msg.state) {

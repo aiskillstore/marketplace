@@ -19,9 +19,9 @@ def load_api_key() -> str:
         return key
     if CONFIG_PATH.exists():
         try:
-            cfg = json.loads(CONFIG_PATH.read_text())
+            cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
             return cfg.get("api_key", "")
-        except (json.JSONDecodeError, OSError):
+        except (ValueError, OSError):
             pass
     return ""
 
@@ -33,9 +33,9 @@ def load_api_url() -> str:
         return url
     if CONFIG_PATH.exists():
         try:
-            cfg = json.loads(CONFIG_PATH.read_text())
+            cfg = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
             return cfg.get("api_url", "")
-        except (json.JSONDecodeError, OSError):
+        except (ValueError, OSError):
             pass
     return ""
 
@@ -51,7 +51,9 @@ class AgentCallClient:
     async def _get_session(self) -> aiohttp.ClientSession:
         if self._session is None or self._session.closed:
             self._session = aiohttp.ClientSession(
-                headers={"Authorization": f"Bearer {self.api_key}"}
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                # Longer than AgentCall's own 30 s limit, so we never give up on an answer that still comes.
+                timeout=aiohttp.ClientTimeout(total=60),
             )
         return self._session
 
@@ -89,14 +91,16 @@ class AgentCallClient:
             resp.raise_for_status()
             return await resp.json()
 
-    async def get_transcript(self, call_id: str, fmt: str = "json") -> dict:
-        """Download call transcript."""
+    async def get_transcript(self, call_id: str, fmt: str = "json"):
+        """Download the call transcript: fmt "json" returns a dict, "text" a readable string."""
         session = await self._get_session()
         async with session.get(
             f"{self.base_url}/v1/calls/{call_id}/transcript",
             params={"format": fmt},
         ) as resp:
             resp.raise_for_status()
+            if resp.content_type != "application/json":
+                return await resp.text()
             return await resp.json()
 
     # --- WebSocket ---

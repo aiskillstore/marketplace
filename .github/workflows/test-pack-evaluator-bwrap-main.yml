@@ -1,0 +1,64 @@
+name: Test Pack Evaluator Bubblewrap (main)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/generate-packs.yml'
+      - '.github/workflows/test-pack-evaluator-bwrap.yml'
+      - '.github/workflows/test-pack-evaluator-bwrap-main.yml'
+      - 'scripts/configure-pack-evaluator-bwrap.sh'
+      - 'scripts/configure-pack-evaluator-egress.sh'
+      - 'scripts/pack-evaluator-bwrap.apparmor'
+      - 'scripts/pack-evaluator-preflight.sh'
+      - 'scripts/pack-evaluator-preflight-mock.mjs'
+      - 'scripts/pack-production.mjs'
+      - 'scripts/tests/generate-packs-workflow.test.mjs'
+      - 'scripts/tests/pack-evaluator-bwrap-userns.test.mjs'
+      - 'scripts/tests/pack-evaluator-egress.test.mjs'
+      - 'scripts/tests/pack-evaluator-preflight-mock.test.mjs'
+      - 'scripts/tests/pack-production.test.mjs'
+
+permissions:
+  contents: read
+
+env:
+  PACK_PRODUCTION_CLI_VERSION: '2.14.2'
+  PACK_EVALUATOR_MAX_OUTPUT_TOKENS: '16384'
+
+concurrency:
+  group: test-pack-evaluator-bwrap-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: Validate secret-free preflight contracts
+    runs-on:
+      group: ci-marketplace-main
+    timeout-minutes: 5
+    steps:
+      - name: Checkout immutable contracts
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          # Workflow fixtures and scripts include every input for the four contract suites.
+          sparse-checkout: |
+            .github
+            scripts
+          clean: true
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+
+      - name: Run bounded contract tests
+        run: |
+          CI=true node --test \
+            scripts/tests/generate-packs-workflow.test.mjs \
+            scripts/tests/pack-evaluator-bwrap-userns.test.mjs \
+            scripts/tests/pack-evaluator-preflight-mock.test.mjs \
+            scripts/tests/pack-production.test.mjs

@@ -1,12 +1,12 @@
 # BrewPage Publish Safe
 
-This standalone Skillstore edition publishes to the BrewPage REST API. It saves anonymous owner tokens and private management links automatically, then uses the saved owner for a later update in the same workspace. Command output contains the reader link and storage status.
+This standalone Skillstore edition publishes to the BrewPage REST API. It saves anonymous owner tokens and private management links automatically, then uses the saved owner for a later update in the same workspace. Command output contains the reader link, its expiry and storage status.
 
 The regular BrewDoc, standalone and OpenClaw skills can deliver owner keys and management links in a verified private receipt. The regular MCP also supports private receipts and connected account authority. Use those editions for those workflows. This edition has its own version, stored in [`VERSION`](VERSION).
 
 ## Publish and update
 
-Use Bash, Python 3.8 or newer, Node.js, curl and jq on macOS or Linux. ZIP sites also need `zip` and `unzip`. Install the tools in trusted absolute PATH locations outside the publication workspace. Start from the workspace where you want to reuse the same anonymous owner. Replace `{runner}` with the installed `scripts/brewpage-run.sh` path, quoted if needed. Pass each selected value as one argument. When filling a single-quoted slot, escape each internal `'` as `'\''`.
+Use Bash, Python 3.8 or newer, Node.js, curl and jq on macOS or Linux. ZIP sites also need `zip` and `unzip`. Install the tools in trusted absolute PATH locations outside the publication workspace. Start from the workspace where you want to reuse the same anonymous owner. Replace `{runner}` with the installed `scripts/brewpage-run.sh` path in double quotes. Pass each selected value as one argument. When filling a single-quoted slot, escape each internal `'` as `'\''`.
 
 ```bash
 bash {runner} publish html --ns '{namespace}' --password-file '' --text '{content}'
@@ -14,7 +14,7 @@ bash {runner} publish site-dir --ns '{namespace}' --password-file '' --path '{di
 bash {runner} update html --target '{exact_saved_reader_link}' --password-file '' --path '{replacement_markdown}'
 ```
 
-Use `public` as the namespace only when public listing is requested. A link-only publication is viewable by anyone with its link unless it has a password. An empty password-file value selects no password for a new publish and preserves the current password on update. For a requested password, supply an absolute path to an owner-only regular file. Use `html-file`, `json`, `file`, or `site-zip` for standalone HTML, JSON, a raw file, or a built ZIP.
+Use `public` as the namespace only when public listing is requested. A link-only publication is viewable by anyone with its link unless it has a password. An empty password-file value selects no password for a new publish and preserves the current password on update. For a requested password, supply an absolute path to an owner-only regular file. Use `html --path` for a Markdown file and `html-file`, `json`, `file`, or `site-zip` for standalone HTML, JSON, a raw file, or a built ZIP. Add `--ttl N` to a new publish for a lifetime in days, 15 without it; BrewPage can shorten it, `EXPIRES:` shows the real end.
 
 Review the exact bytes you select for publication. The runner checks for common credential formats and selected password values, excludes known private inputs, and blocks opaque nested archives. Encoded secrets and unsupported formats may require separate review. For a site, the JSON manifest shows the archived entries and the number of skipped files. When it returns `CONFIRM`, re-run with `--confirmed --review-sha256 '{digest}'` only after approving that exact ZIP. Safe accepts BrewPage reader hosts. Use a regular edition for publication management on a custom reader domain. A missing target, a read-only target, or a rejected update leaves the existing item in place.
 

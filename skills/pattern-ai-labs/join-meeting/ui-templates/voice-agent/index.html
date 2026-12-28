@@ -36,8 +36,8 @@
   }
 
   .icon { font-size: 48px; }
-  .name { color: #888; font-size: 16px; margin-bottom: 8px; }
-  .status { color: #555; font-size: 12px; text-transform: uppercase; letter-spacing: 1.5px; }
+  .name { color: #b5b5b5; font-size: 16px; margin-bottom: 8px; }
+  .status { color: #9a9a9a; font-size: 12px; text-transform: uppercase; letter-spacing: 1.5px; }
   .status.active { color: #22c55e; }
   .status.error { color: #ef4444; }
 
@@ -107,19 +107,34 @@ document.getElementById('name').textContent = botName;
 
 // --- Audio Player (for TTS playback from AgentCall) ---
 let ws = null;
+function showPlaying(playing) {
+  clearTimeout(interruptedTimer);
+  interruptedTimer = null;
+  if (playing) {
+    ringEl.className = 'ring playing';
+    statusEl.textContent = 'Speaking';
+    statusEl.className = 'status active';
+  } else if (micStream) {
+    ringEl.className = 'ring mic-active';
+    statusEl.textContent = 'Listening';
+    statusEl.className = 'status active';
+  }
+}
+// "Interrupted" is a short signal: after 3 s the label goes back to what the bot is doing now.
+const INTERRUPTED_MS = 3000;
+let interruptedTimer = null;
+function showInterrupted() {
+  showPlaying(audioPlayer.isPlaying());
+  statusEl.textContent = 'Interrupted';
+  interruptedTimer = setTimeout(() => {
+    statusEl.textContent = 'Listening';
+    showPlaying(audioPlayer.isPlaying());
+  }, INTERRUPTED_MS);
+}
 const audioPlayer = new AgentCallAudio({
-  onStateChange: (playing) => {
-    if (playing) {
-      ringEl.className = 'ring playing';
-      statusEl.textContent = 'Speaking';
-      statusEl.className = 'status active';
-    } else if (micStream) {
-      ringEl.className = 'ring mic-active';
-      statusEl.textContent = 'Listening';
-      statusEl.className = 'status active';
-    }
-  },
+  onStateChange: showPlaying,
   onInterrupted: (info) => {
+    showInterrupted();
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'tts.interrupted', ...info }));
     }
@@ -188,7 +203,9 @@ const wsURL = params.get('ws');
 if (wsURL) {
   ws = new WebSocket(wsURL);
   ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
 
     // Handle audio playback + clear.
     audioPlayer.handleEvent(msg);
@@ -198,6 +215,11 @@ if (wsURL) {
     if (eventType === 'voice.state' && msg.state) {
       // Ignore server's listening reset if audio is still playing
       if (msg.state === 'listening' && audioPlayer.isPlaying()) return;
+      // Late speaking/listening from the answer that was just cut off
+      if (interruptedTimer && (msg.state === 'speaking' || msg.state === 'listening')) return;
+      if (msg.state === 'interrupted') { showInterrupted(); return; }
+      clearTimeout(interruptedTimer);
+      interruptedTimer = null;
       statusEl.textContent = msg.state.replace(/_/g, ' ');
     }
   };

@@ -1,5 +1,19 @@
 # Crash Recovery Guide
 
+## When the Network Drops
+
+A network drop does not end the call: the bot stays in the meeting. `run.sh` (`join.py` / `join.js`) and
+the bridges come back by themselves and stop only when the call has ended. With `run.sh` you see:
+
+- `ws.closed` when the connection drops (`ws.error` if the first connection fails). Don't start a second call.
+- `command.error` with `reason: "not_connected"` for a command you send meanwhile: it was not sent.
+  `meeting.leave` is the exception: it is sent as soon as the connection is back.
+- `call.state` when the connection is back. Send `{"type": "events.replay"}` to get what you missed.
+- `call.ended` with `reason: "connection_lost"` if the call ended meanwhile.
+
+A page on your computer (`--port`) is reachable again too. If you were sharing a screen from your computer,
+start the share again.
+
 ## What Happens When Your Agent Crashes
 
 When an agent process crashes mid-call:
@@ -41,6 +55,9 @@ Agent restarts
     |
     +-- 7. Resume normal operation
 ```
+
+**With a page on your computer (`run.sh` with `--port`):** the page can't be reconnected after a restart.
+You get a `tunnel.error` event that says so: end the call with `{"type": "meeting.leave"}` and start a new one.
 
 ## Event Replay
 

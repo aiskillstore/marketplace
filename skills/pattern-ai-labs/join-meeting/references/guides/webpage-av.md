@@ -60,7 +60,7 @@ echo '{"chart": "revenue", "data": {"revenue": 2.4, "growth": 15}}' > /tmp/scree
 // Page polls state.json and renders
 let lastState = '';
 setInterval(async () => {
-  const r = await fetch('/state.json?t=' + Date.now());
+  const r = await fetch('state.json?t=' + Date.now());
   const text = await r.text();
   if (text !== lastState) {
     lastState = text;
@@ -109,7 +109,7 @@ events. The webpage does all the heavy lifting.
 
 | Event | Description |
 |---|---|
-| `voice.state` | 7 states for visual sync (collaborative only) |
+| `voice.state` | The bot's state for visual sync (all 7 in collaborative, fewer in realtime and direct) |
 | `tts.webpage_audio` | Audio chunks to play (with sentence metadata) |
 | `tts.audio_clear` | Stop audio immediately (interruption) |
 | Custom events | Whatever the agent sends via WS |
@@ -125,8 +125,10 @@ events. The webpage does all the heavy lifting.
 
 ## Built-in Templates
 
-Instead of building your own page, use `--template`:
+Instead of building your own page, use `--template` with `bridge-visual.py` / `bridge-visual.js`:
 
+- `pattern` — radial sunburst with a color per state and the task list (**default**)
+- `ring` — neon ring with the bot's name and the task list
 - `orb` — pulsing animated orb, color changes with voice state
 - `avatar` — centered image with all 7 voice states + status text
 - `dashboard` — participant list + transcript (monitor tool, not camera feed)

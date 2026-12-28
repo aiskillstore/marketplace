@@ -13,6 +13,16 @@ const { validateSkillName } = require('../validate-marketplace-skill-name.cjs');
 
 const workflow = readFileSync('.github/workflows/validate-marketplace.yml', 'utf8');
 
+test('only PR updates supersede first-attempt read-only validation for that PR', () => {
+  const { concurrency, jobs } = require('yaml').parse(workflow);
+  assert.equal(concurrency.group,
+    "validate-marketplace-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}");
+  assert.equal(concurrency['cancel-in-progress'],
+    "${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}");
+  assert.deepEqual(jobs['action-pin-policy'].permissions, { contents: 'read' });
+  assert.deepEqual(jobs.validate.permissions, { contents: 'read', 'pull-requests': 'read' });
+});
+
 function runBlock(stepName) {
   const marker = `      - name: ${stepName}\n`;
   const start = workflow.indexOf(marker);
@@ -79,6 +89,15 @@ test('validation treats nested SKILL.md templates as package bytes, not independ
       for (const directory of packages) {
         assert.equal(readFileSync(join(root, directory, 'templates/example/SKILL.md'), 'utf8'), template);
       }
+      const entry = join(root, packages[1], 'SKILL.md');
+      writeFileSync(entry, '\uFEFF' + valid);
+      assert.equal(run(block).status, 0);
+      assert.equal(readFileSync(entry, 'utf8'), '\uFEFF' + valid);
+      for (const invalid of ['\uFEFF# missing', '\uFEFF\uFEFF' + valid, valid.replace('name: fixture', 'name: text_to_voice_note')]) {
+        writeFileSync(entry, invalid);
+        assert.equal(run(block).status, 1);
+      }
+      writeFileSync(entry, valid);
       // A real root must still fail; a sibling without a report must not escape validation either.
       writeFileSync(join(root, packages[0], 'SKILL.md'), template);
       assert.equal(run(block).status, 1);
@@ -167,7 +186,10 @@ test('report auto-fix rebinds every changed report and verifies its hash contrac
 
 test('normal validation rejects changed reports that do not match packaged bytes', () => {
   assert.match(verifyChangedReportHashContract, /github event|comparison SHA|VALIDATION_BASE_SHA/);
-  assert.match(verifyChangedReportHashContract, /git fetch --no-tags --depth=1 origin/);
+  assert.ok(verifyChangedReportHashContract.includes('if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then'));
+  assert.ok(verifyChangedReportHashContract.includes('git fetch --no-tags --depth=1 origin "$VALIDATION_BASE_SHA"'));
+  assert.ok(verifyChangedReportHashContract.includes('git fetch --no-tags --depth=1 --filter=blob:none origin "$VALIDATION_BASE_SHA"'));
+  assert.ok(runBlock('Setup isolated temporary workspace').includes('fetch --no-tags --depth 1 pull-head "$HEAD_SHA"'));
   assert.match(verifyChangedReportHashContract, /git diff --no-renames --name-only -z --diff-filter=ACMRT/);
   assert.match(verifyChangedReportHashContract, /skills\/\*\*\/SKILL\.md/);
   assert.match(verifyChangedReportHashContract, /pending\/\*\*\/SKILL\.md/);
@@ -207,6 +229,18 @@ test('changed template metadata verifies its owning package hashes, including ta
     const tampered = run();
     assert.equal(tampered.status, 1);
     assert.match(tampered.stderr, /tree_hash does not match/);
+    // Only the changed pending root is gated. Old BOMs must not break
+    // repository-wide validation of unrelated changes.
+    const pending = 'pending/example/demo';
+    mkdirSync(join(root,pending),{recursive:true});
+    const content = '\uFEFF---\nname: demo\ndescription: demo\n---\n';
+    writeFileSync(join(root,pending,'SKILL.md'),content);
+    writeFileSync(join(root,pending,'skill-report.json'),JSON.stringify({meta:{
+      content_hash:createHash('sha256').update(content).digest('hex'),
+      tree_hash:calculateCanonicalTreeHash(root,pending),
+    }}));
+    writeFileSync(pathsFile,pending+'/skill-report.json\0');
+    assert.match(run().stderr,/UTF-8 without BOM/);
     writeFileSync(pathsFile, 'skills/missing/SKILL.md\0');
     assert.equal(run().status, 1);
   } finally {

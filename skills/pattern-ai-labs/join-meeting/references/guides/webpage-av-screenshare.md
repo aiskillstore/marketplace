@@ -35,13 +35,13 @@ Summary:
   --port 3000 \
   --screenshare-port 3001
 
-# Avatar public, screenshare local
+# Avatar public, screenshare local (the tunnel is only for the screenshare)
 ./scripts/run.sh https://meet.google.com/abc \
   --mode webpage-av-screenshare \
   --webpage-url https://brand.com/avatar \
   --screenshare-port 3001
 
-# Both public (no tunnels)
+# Both public (no tunnel needed)
 ./scripts/run.sh https://meet.google.com/abc \
   --mode webpage-av-screenshare \
   --webpage-url https://brand.com/avatar \
@@ -49,6 +49,9 @@ Summary:
 ```
 
 ## Controlling Screenshare
+
+With `run.sh` the screen is shared by itself as soon as the bot has joined. To share something else, send
+`{"type": "screenshare.stop"}` first: a second start gives `Share screen button not found`.
 
 ```python
 # Start sharing (via bridge-visual.py stdin)
@@ -59,7 +62,7 @@ Summary:
 
 # To change content: update state.json on your local server
 echo '{"slide": 1}' > /tmp/screenshare/state.json
-# The page polls /state.json every 2 seconds and re-renders
+# The page polls state.json every 2 seconds and re-renders
 ```
 
 ## Use Cases
@@ -118,7 +121,7 @@ const slides = [
 let current = -1;
 async function poll() {
   try {
-    const r = await fetch('/state.json?t=' + Date.now());
+    const r = await fetch('state.json?t=' + Date.now());
     const state = await r.json();
     if (state.slide !== current) {
       current = state.slide;
@@ -244,7 +247,7 @@ python -m http.server 3001 --directory /tmp/my-slides/
 
 The bridge automatically creates a tunnel from `localhost:3001` through AgentCall's
 tunnel server. FirstCall loads the page via the tunnel URL. The page polls
-`/state.json` on the same server — requests go through the tunnel back to localhost.
+`state.json` (relative path) on the same server — requests go through the tunnel back to localhost.
 When the agent updates `state.json`, the page detects the change and re-renders.
 
 ## Important Notes

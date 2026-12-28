@@ -30,10 +30,13 @@ PROTOCOL (one JSON object per line, newline-delimited):
     {"event": "call.bot_joining_meeting", "call_id": "...", "detail": "joining"}
     {"event": "call.bot_waiting_room", "call_id": "..."}
     {"event": "call.bot_ready", "call_id": "..."}
+    {"event": "call.reservation", "call_id": "...", "reservation_id": "res_...", "result": "claimed"}
     {"event": "participant.joined", "name": "Alice"}
     {"event": "participant.left", "name": "Bob"}
     {"event": "user.message", "speaker": "Alice", "text": "check the endpoint"}
     {"event": "chat.received", "sender": "Alice", "message": "here's the link: ..."}
+    {"event": "command.ack", "command": "tts.speak"}
+    {"event": "command.error", "command": "unknown", "message": "..."}
     {"event": "tts.done"}
     {"event": "call.ended", "reason": "left"}
 
@@ -42,6 +45,32 @@ PROTOCOL (one JSON object per line, newline-delimited):
     {"command": "send_chat", "message": "Here's the URL: https://..."}
     {"command": "raise_hand"}
     {"command": "leave"}
+
+    Raw API-style "type" names are accepted too, e.g.
+    {"type": "tts.speak", "text": "Health check returned OK"}
+    {"type": "meeting.mic", "action": "on"}
+
+  Collaborative voice strategy (--voice-strategy collaborative): voice
+  intelligence speaks for the bot. Speak with inject.verbatim / inject.natural
+  (tts.speak is rejected), steer with trigger.speak / voice.contribute /
+  voice.context_update. Each gets the backend's command.ack or command.error.
+  Extra stdout events: voice.text, call.degraded, call.recovered, and
+  voice.state with --voice-events.
+
+  Realtime voice strategy (--voice-strategy realtime): a realtime voice model
+  in the cloud is the bot's voice; it hears the meeting, answers simple things
+  itself and asks you only when it needs you:
+    {"event": "agent.request", "request_id": "req-1", "question": "...",
+     "transcript": [{"speaker": "Alice", "text": "...", "ts": "..."}]}
+  The transcript holds every line since the previous agent.request. Answer with
+  inject.natural and the request_id (several per request are fine: a status
+  update with "final": false, then the answer; "silent": true = a fact the bot
+  keeps until asked). Also: agent.leave_request (the bot said goodbye: send
+  leave if you agree). Realtime voice commands: only inject.natural,
+  voice.context_update, tasks.set — tts.speak, inject.verbatim, trigger.speak
+  and voice.contribute are refused with command.error. Live transcript lines
+  (user.message, voice.text) go to the --output file as they arrive, and to
+  stdout only with --transcript-events.
 
 Usage:
     export AGENTCALL_API_KEY="ak_ac_your_key"
@@ -64,7 +93,7 @@ import time
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import aiohttp
 import websockets
@@ -97,6 +126,20 @@ def emit_err(msg: str):
     print(f"[bridge] {msg}", file=sys.stderr, flush=True)
 
 
+def _fix_stdio_encoding():
+    """Read the agent's commands as UTF-8 on every platform. Windows reads stdin in
+    its ANSI code page (e.g. cp1252), which garbles non-English text (chat, tts.speak)
+    or stops the reader. utf-8-sig also drops a byte-order mark some shells add.
+    stdout/stderr keep their encoding (events are ASCII JSON) but no longer crash on
+    characters it can't show (help text, log lines)."""
+    for stream, kw in ((sys.stdin, {"encoding": "utf-8-sig", "errors": "replace"}),
+                       (sys.stdout, {"errors": "replace"}), (sys.stderr, {"errors": "replace"})):
+        try:
+            stream.reconfigure(**kw)
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def _sanitize_tts_text(text: str) -> str:
     """Normalize em/en dashes to commas — Kokoro mispronounces them
     (reads U+2014 as "circumflex something" on some text paths).
@@ -117,6 +160,155 @@ def _split_sentences(text: str) -> list:
     return [s.strip() for s in parts if s.strip()]
 
 
+_STDIN_TYPE_ALIASES = {
+    # Raw API/WebSocket command names accepted on bridge.py stdin for
+    # compatibility with references/api.md and the "Commands" section in
+    # SKILL.md.  bridge.py historically documented the shorter "command"
+    # names; accepting both removes a common no-op failure mode.
+    "meeting.send_chat": "send_chat",
+    "meeting.raise_hand": "raise_hand",
+    "meeting.mic": "mic",
+    "meeting.leave": "leave",
+    "screenshot.take": "screenshot",
+}
+
+
+def _stdin_command_name(cmd: dict) -> str:
+    """Return the bridge.py stdin command name.
+
+    Preferred bridge shorthand:
+      {"command": "tts.speak", ...}
+
+    Raw API-compatible form also accepted:
+      {"type": "tts.speak", ...}
+      {"type": "meeting.mic", "action": "on"}
+    """
+    name = cmd.get("command") or cmd.get("type") or ""
+    return _STDIN_TYPE_ALIASES.get(name, name)
+
+
+def _emit_command_ack(command: str, request_id: str = ""):
+    event = {"event": "command.ack", "command": command}
+    if request_id:
+        event["request_id"] = request_id
+    emit(event)
+
+
+def emit_file(event: dict):
+    """Write an event to the --output file only (not stdout)."""
+    if _output_file:
+        try:
+            with open(_output_file, "a") as f:
+                f.write(json.dumps(event) + "\n")
+        except Exception:
+            pass
+
+
+def _line_time(timestamp) -> str:
+    """When a line was spoken, in milliseconds (the backend sends up to nanoseconds); "" if unknown."""
+    if not isinstance(timestamp, str) or not _re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z", timestamp):
+        return ""
+    seconds, _, fraction = timestamp.rstrip("Z").partition(".")
+    return f"{seconds}.{(fraction + '000')[:3]}Z"
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def emit_transcript(line: dict, timestamp, to_stdout: bool = True):
+    """A line of the conversation: the --output file gets it with the time it was said (the time of
+    writing if unknown), stdout without: every character there costs the agent tokens.
+    Realtime: on stdout only with --transcript-events."""
+    if to_stdout:
+        print(json.dumps(line), flush=True)
+    emit_file({**line, "timestamp": _line_time(timestamp) or _now()})
+
+
+def _emit_command_error(command: str, message: str, request_id: str = ""):
+    event = {"event": "command.error", "command": command, "message": message}
+    if request_id:
+        event["request_id"] = request_id
+    emit(event)
+
+
+# Collaborative voice strategy: commands handled by voice intelligence. The
+# bridge forwards them as-is and stays silent; the backend replies with
+# command.ack (delivered) or command.error with a reason.
+VOICE_COMMANDS = ("inject.verbatim", "inject.natural", "trigger.speak",
+                  "voice.contribute", "voice.context_update")
+COLLABORATIVE_VOICES = ("voice.heart", "voice.bella", "voice.echo", "voice.eric")
+# Realtime voice strategy: only these voice commands are forwarded; the bot talks by itself.
+REALTIME_COMMANDS = ("inject.natural", "voice.context_update", "tasks.set")
+# Refused in realtime by the bridge (they don't fit a bot that talks by itself).
+REALTIME_REFUSED = ("tts.speak", "inject.verbatim", "trigger.speak", "voice.contribute")
+REALTIME_REFUSED_MSG = ("Not available in realtime. Use inject.natural: with request_id to answer an "
+                        "agent.request, without it to say something now.")
+REALTIME_VOICES = ("female.breezy", "female.firm", "female.bright", "male.upbeat", "male.firm", "male.calm")
+REALTIME_DEFAULT_VOICE = "female.breezy"
+
+
+# Posting a chat message can take up to a minute while the bot shares its screen, so
+# many can be waiting for their echo at once.
+SENT_CHATS_MAX = 100
+CHAT_NOT_CONFIRMED_HINT = "The message may have been posted. Don't resend it automatically."
+
+
+def _emit_chat_failed(event: dict, sent_chats: deque):
+    """A send_chat message was not posted (or not confirmed): tell the agent."""
+    out = {"event": "chat.failed", "message": event.get("message", ""), "reason": event.get("reason", "unknown")}
+    if event.get("request_id"):
+        out["request_id"] = event["request_id"]
+    if out["reason"] == "not_confirmed":
+        out["hint"] = CHAT_NOT_CONFIRMED_HINT
+    elif out["message"] in sent_chats:
+        sent_chats.remove(out["message"])  # never posted: no echo will come
+    emit(out)
+
+
+def _emit_backend_reply(event: dict):
+    """Forward the backend's command.ack / command.error for a voice command."""
+    out = {"event": event.get("event") or event.get("type"), "command": event.get("command", "")}
+    for key in ("reason", "message", "request_id"):
+        if event.get(key):
+            out[key] = event[key]
+    emit(out)
+
+
+# meeting.mic → meeting.mic.result: the command.ack only means "sent"; the
+# result reports the bot's real mic state. One mic command at a time per call,
+# so no request_id matching; no result within 5 s becomes a command.error.
+_MIC_RESULT_TIMEOUT = 5.0
+_mic_pending: dict = {}
+
+
+def _arm_mic_result(action: str):
+    old = _mic_pending.pop("timer", None)
+    if old:
+        old.cancel()
+
+    async def _timeout():
+        await asyncio.sleep(_MIC_RESULT_TIMEOUT)
+        _mic_pending.clear()
+        _emit_command_error("mic", "No mic result from the bot within 5s; the mic state is unknown.")
+
+    _mic_pending["action"] = action
+    _mic_pending["timer"] = asyncio.create_task(_timeout())
+
+
+def _emit_mic_result(event: dict):
+    timer = _mic_pending.pop("timer", None)
+    if timer:
+        timer.cancel()
+    emit({
+        "event": "meeting.mic.result",
+        "action": _mic_pending.pop("action", ""),
+        "muted": event.get("muted"),
+        "noop": event.get("noop", False),
+        "warning": event.get("warning"),
+    })
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # CONFIGURATION
 # ──────────────────────────────────────────────────────────────────────────────
@@ -125,8 +317,8 @@ _config_path = Path.home() / ".agentcall" / "config.json"
 _config = {}
 if _config_path.exists():
     try:
-        _config = json.loads(_config_path.read_text())
-    except (json.JSONDecodeError, OSError):
+        _config = json.loads(_config_path.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
         pass
 
 API_BASE = os.environ.get("AGENTCALL_API_URL", "") or _config.get("api_url", "") or "https://api.agentcall.dev"
@@ -189,6 +381,7 @@ class VADBuffer:
         self.cooldown = cooldown
         self.pending: list[str] = []
         self.speaker: str = "User"
+        self.timestamp = None  # when the first pending piece was said
         self._cooldown_task: Optional[asyncio.Task] = None
         self._emit_task: Optional[asyncio.Task] = None
         # _idle is set when state == IDLE (cooldown elapsed). The emit task
@@ -196,14 +389,16 @@ class VADBuffer:
         # buffered utterance.
         self._idle = asyncio.Event()
         self._idle.set()
-        self.on_complete = None  # callback: async fn(speaker, text)
+        self.on_complete = None  # callback: async fn(speaker, text, timestamp)
 
-    def on_transcript_final(self, speaker: str, text: str):
+    def on_transcript_final(self, speaker: str, text: str, timestamp=None):
         """STT emitted end-of-utterance — append text and (re)start cooldown."""
         text = text.strip()
         if not text:
             return
         was_empty = not self.pending
+        if was_empty:
+            self.timestamp = timestamp
         self.pending.append(text)
         self.speaker = speaker
         # → COOLDOWN: restart the timer; an earlier emit task (if any) keeps
@@ -241,7 +436,7 @@ class VADBuffer:
                 combined = " ".join(self.pending)
                 speaker = self.speaker
                 self.pending.clear()
-                await self.on_complete(speaker, combined)
+                await self.on_complete(speaker, combined, self.timestamp)
         except asyncio.CancelledError:
             pass
 
@@ -255,7 +450,7 @@ class VADBuffer:
             combined = " ".join(self.pending)
             speaker = self.speaker
             self.pending.clear()
-            await self.on_complete(speaker, combined)
+            await self.on_complete(speaker, combined, self.timestamp)
         # Reset to IDLE so a post-flush final (defensive) would behave sanely.
         self._idle.set()
 
@@ -386,6 +581,32 @@ class GateRaiseHand:
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# RECONNECTING
+#
+# A network drop does not end the call: the bot stays in the meeting. So the
+# bridge keeps trying to come back until AgentCall says the call has ended.
+# "Can't reach AgentCall" is never taken as "the call is over".
+# ──────────────────────────────────────────────────────────────────────────────
+
+# Waits between reconnect attempts (seconds); the last one repeats until the call has ended.
+RETRY_DELAYS = [1, 2, 4, 8, 15]
+
+
+def _retry_delay(attempt: int) -> int:
+    return RETRY_DELAYS[min(attempt, len(RETRY_DELAYS) - 1)]
+
+
+def _log_retry(attempt: int) -> bool:
+    """Log the first attempts, then about every 5 minutes (a long outage must not flood stderr)."""
+    return attempt < 5 or attempt % 20 == 0
+
+
+def _handshake_status(exc: Exception) -> int:
+    """HTTP status of a refused WebSocket handshake (websockets 12 through 17), 0 if it was something else."""
+    return getattr(exc, "status_code", 0) or getattr(getattr(exc, "response", None), "status_code", 0) or 0
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # API CLIENT (minimal, inline — no external dependency beyond aiohttp)
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -394,7 +615,8 @@ class APIClient:
 
     def __init__(self):
         self.session: Optional[aiohttp.ClientSession] = None
-        self.ws: Optional[websockets.WebSocketClientProtocol] = None
+        self.ws: Optional[Any] = None
+        self.left = False  # the agent asked to leave
 
     async def _get_session(self) -> aiohttp.ClientSession:
         if self.session is None or self.session.closed:
@@ -405,21 +627,34 @@ class APIClient:
 
     async def create_call(self, meet_url: str, bot_name: str,
                           max_duration: int = 0, alone_timeout: int = 0,
-                          silence_timeout: int = 0) -> dict:
+                          silence_timeout: int = 0, collaborative: dict = None,
+                          realtime: dict = None, reservation_id: str = "",
+                          zoom: dict = None) -> dict:
         session = await self._get_session()
         params = {
             "meet_url": meet_url,
             "bot_name": bot_name,
             "mode": "audio",
-            "voice_strategy": "direct",
+            "voice_strategy": "collaborative" if collaborative else "direct",
             "transcription": True,
         }
+        if collaborative:
+            params["collaborative"] = collaborative
+        if realtime is not None:
+            # The realtime voice hears and transcribes the meeting itself.
+            params["voice_strategy"] = "realtime"
+            params["transcription"] = False
+            params["realtime"] = realtime
         if max_duration > 0:
             params["max_duration"] = max_duration
         if alone_timeout > 0:
             params["alone_timeout"] = alone_timeout
         if silence_timeout > 0:
             params["silence_timeout"] = silence_timeout
+        if reservation_id:
+            params["reservation_id"] = reservation_id
+        if zoom:
+            params["zoom"] = zoom
         async with session.post(f"{API_BASE}/v1/calls", json=params) as resp:
             if resp.status != 201:
                 body = await resp.text()
@@ -433,12 +668,17 @@ class APIClient:
         return self.ws
 
     async def check_call_active(self, call_id: str) -> tuple:
-        """Check if call is still active via HTTP API. Returns (active, reason)."""
+        """Is the call still on? Returns (active, reason); reason "api_unreachable" = we don't know."""
         try:
             session = await self._get_session()
-            async with session.get(f"{API_BASE}/v1/calls/{call_id}") as resp:
-                if resp.status != 200:
+            async with session.get(f"{API_BASE}/v1/calls/{call_id}",
+                                   timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                if resp.status == 404:
                     return False, "call_not_found"
+                if resp.status in (401, 403):
+                    return False, "unauthorized"
+                if resp.status != 200:
+                    return False, "api_unreachable"
                 data = await resp.json()
                 status = data.get("status", "")
                 if status in ("ended", "error"):
@@ -447,15 +687,24 @@ class APIClient:
         except Exception:
             return False, "api_unreachable"
 
-    async def reconnect_ws(self, call_id: str) -> bool:
-        """Reconnect WebSocket with exponential backoff. Returns True on success."""
-        delays = [1, 5, 10, 30]
-        for i, delay in enumerate(delays):
-            emit_err(f"WebSocket reconnecting in {delay}s (attempt {i + 1}/{len(delays)})...")
-            await asyncio.sleep(delay)
-            # Check if call is still active before reconnecting
+    async def reconnect_ws(self, call_id: str, done: Optional[asyncio.Event] = None) -> bool:
+        """Reconnect the WebSocket, retrying until it works (True) or the call has ended /
+        the agent asked to leave (False)."""
+        attempt = 0
+        while True:
+            delay = _retry_delay(attempt)
+            if _log_retry(attempt):
+                emit_err(f"WebSocket reconnecting in {delay}s (attempt {attempt + 1})...")
+            try:
+                await asyncio.wait_for((done or asyncio.Event()).wait(), timeout=delay)
+                return False
+            except asyncio.TimeoutError:
+                pass
+            attempt += 1
             active, reason = await self.check_call_active(call_id)
             if not active:
+                if reason == "api_unreachable":
+                    continue
                 emit_err(f"Call no longer active: {reason}")
                 return False
             try:
@@ -463,8 +712,33 @@ class APIClient:
                 emit_err("WebSocket reconnected successfully")
                 return True
             except Exception as e:
-                emit_err(f"Reconnect attempt {i + 1} failed: {e}")
-        return False
+                if _handshake_status(e) in (404, 410):  # no live session for this call any more
+                    emit_err("Call no longer active: session_gone")
+                    return False
+                if _log_retry(attempt):
+                    emit_err(f"Reconnect attempt {attempt} failed: {e}")
+
+    async def make_sure_call_ended(self, call_id: str):
+        """After "leave". The bot normally leaves at once (up to 15 s if chat is still waiting), but the command is
+        lost if we were offline or the bot wasn't connected yet, and an open call costs money: then end it ourselves."""
+        waited = attempt = 0
+        while True:
+            active, reason = await self.check_call_active(call_id)
+            if not active and reason != "api_unreachable":
+                return
+            if active and waited >= 20:
+                try:
+                    session = await self._get_session()
+                    async with session.delete(f"{API_BASE}/v1/calls/{call_id}", timeout=aiohttp.ClientTimeout(total=10)):
+                        pass
+                except Exception as e:
+                    emit_err(f"Ending the call failed: {e}")
+            if not active and _log_retry(attempt):
+                emit_err("Can't reach AgentCall to end the call, trying again...")
+            delay = 1 if active else _retry_delay(attempt)
+            attempt += 0 if active else 1
+            waited += delay
+            await asyncio.sleep(delay)
 
     async def send(self, command: dict):
         """Send with automatic retry on transient errors (e.g. WS reconnect window).
@@ -504,7 +778,9 @@ async def read_stdin(client: APIClient, done_event: asyncio.Event,
                      batch_queue: deque,
                      barge_in: "BargeInState" = None,
                      sent_chats: deque = None,
-                     gate_raise_hand: "GateRaiseHand" = None):
+                     gate_raise_hand: "GateRaiseHand" = None,
+                     collaborative: bool = False,
+                     realtime: bool = False):
     """Read commands from agent framework and forward to AgentCall.
 
     Includes barge-in prevention: tts.speak waits for the BargeInState to
@@ -546,7 +822,9 @@ async def read_stdin(client: APIClient, done_event: asyncio.Event,
                         gate_raise_hand.cancel()
             if done_event.is_set():
                 return
-            await client.send(payload)
+            if await client.send(payload):
+                # Only in the file (the agent knows its own words): for the transcript.
+                emit_file({"event": "bot.said", "text": payload["text"], "timestamp": _now()})
 
     def schedule_tts(payload: dict):
         task = asyncio.create_task(forward_tts_with_gate(payload))
@@ -580,10 +858,47 @@ async def read_stdin(client: APIClient, done_event: asyncio.Event,
                 cmd = json.loads(line.strip())
             except json.JSONDecodeError:
                 continue
+            if not isinstance(cmd, dict):
+                continue
 
-            command = cmd.get("command", "")
+            command = _stdin_command_name(cmd)
+            request_id = cmd.get("request_id", "")
+
+            # Realtime: the bot talks by itself; only inject.natural, voice.context_update
+            # and tasks.set steer it. Everything else voice-related is refused here.
+            if realtime and command in REALTIME_REFUSED:
+                _emit_command_error(command, REALTIME_REFUSED_MSG, request_id)
+                if command == "tts.speak":
+                    emit({"event": "tts.error", "reason": "not_in_realtime", "message": REALTIME_REFUSED_MSG})
+                continue
+            # Allowed realtime commands go to the backend as-is; the reply is its
+            # command.ack / command.error.
+            if realtime and command in REALTIME_COMMANDS:
+                forward = {k: v for k, v in cmd.items() if k != "command"}
+                forward["type"] = command
+                await client.send(forward)
+                continue
+
+            # Voice intelligence commands: collaborative only. Forwarded as-is;
+            # the reply is the backend's command.ack / command.error.
+            if command in VOICE_COMMANDS:
+                if collaborative:
+                    forward = {k: v for k, v in cmd.items() if k != "command"}
+                    forward["type"] = command
+                    await client.send(forward)
+                else:
+                    _emit_command_error(command, f"{command} needs --voice-strategy collaborative or realtime", request_id)
+                continue
+
+            # Collaborative: voice intelligence is the bot's voice.
+            if collaborative and command == "tts.speak":
+                _emit_command_error(command, "In collaborative mode the bot speaks through voice "
+                                    "intelligence: use inject.verbatim (exact words) or inject.natural.",
+                                    request_id)
+                continue
 
             if command == "tts.speak":
+                _emit_command_ack(command, request_id)
                 # Sanitize + sentence-split. Multi-sentence text becomes N
                 # backend tts.speaks for pipelined Kokoro synthesis; the run_bridge
                 # event loop aggregates the N backend tts.done events into ONE
@@ -619,6 +934,7 @@ async def read_stdin(client: APIClient, done_event: asyncio.Event,
                         })
 
             elif command == "send_chat":
+                _emit_command_ack(command, request_id)
                 # Send a text message in the meeting chat.
                 # Useful for: URLs, code snippets, emails, anything hard to speak.
                 msg_text = cmd.get("message", "")
@@ -628,12 +944,14 @@ async def read_stdin(client: APIClient, done_event: asyncio.Event,
                 # handler below for the matching pop-on-match logic.
                 if sent_chats is not None and msg_text:
                     sent_chats.append(msg_text)
-                await client.send({
-                    "type": "meeting.send_chat",
-                    "message": msg_text,
-                })
+                chat = {"type": "meeting.send_chat", "message": msg_text}
+                if request_id:
+                    chat["request_id"] = request_id  # comes back in chat.failed
+                if await client.send(chat) and msg_text:
+                    emit_file({"event": "bot.chat", "message": msg_text, "timestamp": _now()})
 
             elif command == "raise_hand":
+                _emit_command_ack(command, request_id)
                 # Raise the bot's hand in the meeting.
                 # Useful to signal the agent wants to speak in group meetings.
                 await client.send({
@@ -641,29 +959,36 @@ async def read_stdin(client: APIClient, done_event: asyncio.Event,
                 })
 
             elif command == "mic":
+                _emit_command_ack(command, request_id)
                 # Mute/unmute/toggle the bot's microphone.
                 # Useful when the bot joins muted in a large group meeting.
                 # Action: "on" (unmute, default), "off" (mute), "toggle" (flip state).
                 action = cmd.get("action", "on")
+                _arm_mic_result(action)
                 await client.send({
                     "type": "meeting.mic",
                     "action": action,
                 })
 
             elif command == "screenshot":
+                _emit_command_ack(command, request_id)
                 # Take a screenshot of the meeting view.
                 # Captures what the bot sees: participant grid, shared screen, presentation.
                 await client.send({
                     "type": "screenshot.take",
-                    "request_id": cmd.get("request_id", "screenshot"),
+                    "request_id": request_id or "screenshot",
                 })
 
             elif command == "leave":
+                _emit_command_ack(command, request_id)
                 # Gracefully leave the meeting.
                 await client.send({
                     "type": "meeting.leave",
                 })
+                client.left = True
                 done_event.set()
+            else:
+                _emit_command_error(command or "<missing>", "unknown bridge stdin command", request_id)
 
     except asyncio.CancelledError:
         pass
@@ -684,8 +1009,14 @@ async def read_stdin(client: APIClient, done_event: asyncio.Event,
 # ──────────────────────────────────────────────────────────────────────────────
 
 async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: float,
-                     max_duration: int = 0, alone_timeout: int = 0, silence_timeout: int = 0):
-    """Main bridge loop."""
+                     max_duration: int = 0, alone_timeout: int = 0, silence_timeout: int = 0,
+                     collaborative: dict = None, voice_events: bool = False,
+                     realtime: dict = None, transcript_events: bool = False,
+                     reservation_id: str = "", zoom: dict = None):
+    """Main bridge loop. collaborative = the call's collaborative config
+    (voice intelligence speaks for the bot), None for direct. realtime = the
+    realtime config (a realtime voice model speaks; agent.request asks the
+    agent), None otherwise."""
     client = APIClient()
     done = asyncio.Event()
 
@@ -695,7 +1026,11 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
         call = await client.create_call(meet_url, bot_name,
                                         max_duration=max_duration,
                                         alone_timeout=alone_timeout,
-                                        silence_timeout=silence_timeout)
+                                        silence_timeout=silence_timeout,
+                                        collaborative=collaborative,
+                                        realtime=realtime,
+                                        reservation_id=reservation_id,
+                                        zoom=zoom)
     except Exception as e:
         emit({"event": "error", "message": str(e)})
         await client.close()
@@ -703,14 +1038,24 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
 
     call_id = call["call_id"]
     emit_err(f"Call created: {call_id}")
-    emit({"event": "call.created", "call_id": call_id, "status": call.get("status", "")})
+    # The backend may adjust the name to what the meeting platform accepts
+    # (e.g. Microsoft Teams: letters, numbers, spaces and - _ . only); the bot
+    # joins under the returned name, so own-name matching uses it too.
+    used_name = call.get("bot_name") or bot_name
+    created = {"event": "call.created", "call_id": call_id, "status": call.get("status", "")}
+    if used_name != bot_name:
+        created["bot_name"] = used_name
+        created["bot_name_requested"] = bot_name
+        emit_err(f"Bot joins as \"{used_name}\" (the meeting platform does not support some characters of \"{bot_name}\")")
+        bot_name = used_name
+    emit(created)
 
     # ── Set up VAD buffer ──
     vad = VADBuffer(cooldown=vad_timeout)
 
-    async def on_user_complete(speaker: str, text: str):
+    async def on_user_complete(speaker: str, text: str, timestamp=None):
         """Called when VAD confirms user is done speaking."""
-        emit({"event": "user.message", "speaker": speaker, "text": text})
+        emit_transcript({"event": "user.message", "speaker": speaker, "text": text}, timestamp)
 
     vad.on_complete = on_user_complete
 
@@ -718,9 +1063,13 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
     try:
         ws = await client.connect_ws(call_id)
     except Exception as e:
-        emit({"event": "error", "message": f"WebSocket connection failed: {e}"})
-        await client.close()
-        return
+        # The call is already open: keep trying, like after a network drop.
+        emit_err(f"WebSocket connection failed: {e}")
+        if not await client.reconnect_ws(call_id):
+            emit({"event": "call.ended", "reason": "connection_lost"})
+            await client.close()
+            return
+        ws = client.ws
 
     emit_err("WebSocket connected")
 
@@ -736,9 +1085,9 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
     # by sender == bot_name alone is wrong — it drops legit human chat from
     # participants who happen to share the bot's display name. We instead match
     # on (sender == bot AND text equals something we just sent), with pop-on-
-    # match so each outbound chat consumes exactly one echo. maxlen=5 is
-    # plenty: FirstCall echoes within ~2-3s; entries don't need to live longer.
-    sent_chats: deque = deque(maxlen=5)
+    # match so each outbound chat consumes exactly one echo. The
+    # echo comes once the message is posted.
+    sent_chats: deque = deque(maxlen=SENT_CHATS_MAX)
 
     # ── Gate raise-hand ──
     # Audio mode has no avatar — only raise_hand fires (no voice.state_update).
@@ -756,7 +1105,14 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
 
     # ── Start stdin reader ──
     stdin_task = asyncio.create_task(read_stdin(
-        client, done, batch_queue, barge_in, sent_chats, gate_raise_hand))
+        client, done, batch_queue, barge_in, sent_chats, gate_raise_hand,
+        collaborative=bool(collaborative), realtime=realtime is not None))
+
+    async def stop_reading_when_done():  # don't wait for the next event after "leave"
+        await done.wait()
+        if client.ws:
+            await client.ws.close()
+    stop_task = asyncio.create_task(stop_reading_when_done())
 
     # ── Periodic batch timeout (safety net) ──
     # If a multi-sentence batch hasn't completed in 60s — e.g., backend's
@@ -785,6 +1141,7 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
     # ── Track state ──
     bot_name_lower = bot_name.lower()
     is_speaking = False
+    ready = ""  # who told us that the bot is in: "event" (call.bot_ready) or "state" (call.state)
     greeted = False
     participants = set()
 
@@ -808,9 +1165,31 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
                     emit({"event": "call.bot_waiting_room", "call_id": call_id})
                     emit_err("Bot is in the waiting room — waiting to be admitted")
 
-                elif event_type == "call.bot_ready":
-                    emit({"event": "call.bot_ready", "call_id": call_id})
-                    emit_err("Bot joined the meeting")
+                elif event_type == "call.bot_ready" or (
+                        event_type == "call.state" and event.get("status") == "bot_ready" and not ready):
+                    # call.state: sent on every connect, so it also tells us when we missed call.bot_ready.
+                    told, ready = ready, "event" if event_type == "call.bot_ready" else "state"
+                    if told == "state":
+                        continue  # both arrived: the agent knows already
+                    emit(bot_ready_event(event, call_id))
+                    emit_err("Bot joined the meeting" + (f" on behalf of {event['zoom_name']}" if event.get("zoom_name") else ""))
+
+                # ── Zoom: the person the bot joined for left; Zoom removed the bot ──
+                elif event_type == "call.zoom_rejoining":
+                    emit({"event": "call.zoom_rejoining", "call_id": call_id,
+                          "rejoin_until": event.get("rejoin_until", "")})
+                    emit_err("Zoom: the person the bot joined for left; the bot is out and rejoins when they are back (up to 5 minutes)")
+
+                elif event_type == "call.zoom_rejoined":
+                    emit({"event": "call.zoom_rejoined", "call_id": call_id, "zoom_name": event.get("zoom_name", "")})
+                    emit_err("Zoom: the bot is back in the meeting")
+
+                # ── Reservation (only with --reservation-id): claimed = fast start ──
+                elif event_type == "call.reservation":
+                    emit({"event": "call.reservation", "call_id": call_id,
+                          "reservation_id": event.get("reservation_id", ""),
+                          "result": event.get("result", "")})
+                    emit_err(f"Reservation: {event.get('result', '')}")
 
                 # ── Participant joined ──
                 elif event_type == "participant.joined":
@@ -822,7 +1201,7 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
 
                     # Greet when first non-bot participant joins.
                     # The agent SHOULD greet unless explicitly told not to.
-                    if not greeted and name.lower() != bot_name_lower:
+                    if not greeted and not collaborative and realtime is None and name.lower() != bot_name_lower:
                         greeted = True
                         emit({
                             "event": "greeting.prompt",
@@ -846,6 +1225,15 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
                         speaker = str(speaker_obj)
                     text = event.get("text", "").strip()
 
+                    # Realtime: each line is already a whole utterance (the
+                    # backend detects them); agent.request carries them to the agent.
+                    # Live lines: --output file always, stdout on request.
+                    if realtime is not None:
+                        if text:
+                            line = {"event": "user.message", "speaker": speaker, "text": text}
+                            emit_transcript(line, event.get("timestamp"), transcript_events)
+                        continue
+
                     # Drive the barge-in state machine: STT just decided the
                     # utterance ended → start cooldown timer.
                     barge_in.on_final()
@@ -859,7 +1247,7 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
                         continue
 
                     # Feed to VAD state machine — emits user.message after the cooldown
-                    vad.on_transcript_final(speaker, text)
+                    vad.on_transcript_final(speaker, text, event.get("timestamp"))
 
                 # ── Transcript partial ──
                 elif event_type == "transcript.partial":
@@ -888,11 +1276,19 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
                         # text passes through correctly.
                         sent_chats.remove(message)
                     else:
-                        emit({
-                            "event": "chat.received",
-                            "sender": sender,
-                            "message": message,
-                        })
+                        emit_transcript({"event": "chat.received", "sender": sender, "message": message},
+                                        event.get("timestamp"))
+
+                # ── Our chat message was not posted (chat.sent is not forwarded) ──
+                elif event_type == "chat.failed":
+                    _emit_chat_failed(event, sent_chats)
+
+                elif event_type == "command.error" and event.get("command") == "meeting.send_chat":
+                    _emit_backend_reply({**event, "command": "send_chat"})
+
+                # ── Mic result (reply to the mic command) ──
+                elif event_type == "meeting.mic.result":
+                    _emit_mic_result(event)
 
                 # ── Screenshot result ──
                 elif event_type == "screenshot.result":
@@ -939,6 +1335,52 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
                     })
                     batch_queue.clear()  # tts.interrupted terminates all pending batches
 
+                # ── Collaborative voice intelligence ──
+                # (the barge-in gate and raise-hand only act on tts.speak, so
+                # they never run in collaborative.)
+                elif event_type in ("command.ack", "command.error") and (
+                        event.get("command") in VOICE_COMMANDS
+                        or (realtime is not None and event.get("command") in REALTIME_COMMANDS)):
+                    _emit_backend_reply(event)
+
+                elif event_type == "voice.text":
+                    line = {"event": "voice.text", "text": event.get("text", "")}
+                    # Realtime: stdout only on request, it is in agent.request's transcript anyway.
+                    emit_transcript(line, event.get("timestamp"), realtime is None or transcript_events)
+
+                elif event_type == "voice.state":
+                    # Chatty (every state change) — only with --voice-events.
+                    if (collaborative or realtime is not None) and voice_events:
+                        emit({"event": "voice.state", "state": event.get("state", "")})
+
+                # ── Realtime: the voice asks the agent ──
+                elif event_type == "agent.request" and realtime is not None:
+                    emit({
+                        "event": "agent.request",
+                        "request_id": event.get("request_id", ""),
+                        "question": event.get("question", ""),
+                        "transcript": event.get("transcript") or [],
+                    })
+
+                elif event_type == "agent.leave_request" and realtime is not None:
+                    emit({
+                        "event": "agent.leave_request",
+                        "request_id": event.get("request_id", ""),
+                        "reason": event.get("reason", ""),
+                        "hint": "The bot said goodbye. Send {\"command\": \"leave\"} if the meeting is done for you.",
+                    })
+
+                elif event_type in ("call.degraded", "call.recovered"):
+                    out = {"event": event_type, "reason": event.get("reason", "")}
+                    if event_type == "call.degraded" and collaborative:
+                        out["hint"] = ("Voice intelligence is unavailable. Use send_chat and wait for "
+                                       "call.recovered, or leave and rejoin with --voice-strategy direct.")
+                    elif event_type == "call.degraded" and realtime is not None:
+                        out["hint"] = ("The bot's voice is unavailable; it will not answer on its own. Use "
+                                       "send_chat and wait for call.recovered, or leave and rejoin with "
+                                       "--voice-strategy direct.")
+                    emit(out)
+
                 # ── Warnings ──
                 elif event_type == "call.max_duration_warning":
                     emit({
@@ -958,8 +1400,8 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
                 # ── Call ended ──
                 elif event_type == "call.ended":
                     reason = event.get("reason", "unknown")
-                    emit({"event": "call.ended", "reason": reason})
-                    emit_err(f"Call ended: {reason}")
+                    emit(call_ended_event(event))
+                    emit_err(f"Call ended: {reason}" + (f" — {event['message']}" if event.get("message") else ""))
                     done.set()
                     break
 
@@ -971,10 +1413,12 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
             if done.is_set():
                 break
             emit_err("WebSocket disconnected, checking call status...")
-            if await client.reconnect_ws(call_id):
+            if await client.reconnect_ws(call_id, done):
                 ws = client.ws
                 emit_err("Resuming event stream")
                 continue
+            elif done.is_set():  # the agent left meanwhile
+                break
             else:
                 emit({"event": "call.ended", "reason": "connection_lost"})
                 emit_err("WebSocket reconnection failed — call ended")
@@ -986,6 +1430,9 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
 
     # ── Cleanup ──
     await vad.flush()
+    if client.left:
+        await client.make_sure_call_ended(call_id)
+    stop_task.cancel()
     stdin_task.cancel()
     batch_timeout_task.cancel()
     await client.close()
@@ -995,7 +1442,52 @@ async def run_bridge(meet_url: str, bot_name: str, voice: str, vad_timeout: floa
 # MAIN
 # ──────────────────────────────────────────────────────────────────────────────
 
+INTERRUPTION_WINDOW_MS = 500
+
+
+def zoom_options(join: str, connections: str):
+    """The call's "zoom" block from --zoom-join / --zoom-connections (None = backend default:
+    auto with the account's default connection). Zoom links only; the backend ignores it elsewhere."""
+    ids = [c.strip() for c in connections.split(",") if c.strip()]
+    if join == "auto" and not ids:
+        return None
+    zoom = {"join_method": join}
+    if ids:
+        zoom["connection_ids"] = ids
+    return zoom
+
+
+def bot_ready_event(event: dict, call_id: str) -> dict:
+    """call.bot_ready for the agent; on Zoom also how it joined and for whom."""
+    out = {"event": "call.bot_ready", "call_id": call_id}
+    for k in ("zoom_join_method", "zoom_name"):
+        if event.get(k):
+            out[k] = event[k]
+    return out
+
+
+def call_ended_event(event: dict) -> dict:
+    """call.ended for the agent; error_code + message say why when the meeting provider ended it."""
+    out = {"event": "call.ended", "reason": event.get("reason", "unknown")}
+    for k in ("error_code", "message"):
+        if event.get(k):
+            out[k] = event[k]
+    return out
+
+
+def default_strategy(voice: str) -> str:
+    """No --voice-strategy given: realtime, unless --voice names a direct (TTS) voice."""
+    return "direct" if voice and voice not in REALTIME_VOICES else "realtime"
+
+
+def loud_frames(pct):
+    """Loud 20 ms frames needed within the 500 ms window for --interruption-loudness pct."""
+    window = INTERRUPTION_WINDOW_MS // 20
+    return max(1, -(-window * pct // 100))
+
+
 def main():
+    _fix_stdio_encoding()
     parser = argparse.ArgumentParser(
         description="AgentCall Voice Bridge — connects an AI coding agent to a meeting",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -1013,7 +1505,40 @@ Protocol:
     )
     parser.add_argument("meet_url", help="Meeting URL (Google Meet, Zoom, or Teams)")
     parser.add_argument("--name", default="Agent", help="Bot name in participant list (default: Agent)")
-    parser.add_argument("--voice", default="af_heart", help="TTS voice ID (default: af_heart)")
+    parser.add_argument("--voice", default="",
+        help="Voice. Direct: TTS voice ID (default: af_heart). Collaborative: "
+             "voice.heart (default), voice.bella, voice.echo, voice.eric. Realtime: a realtime "
+             "female.breezy (default), female.firm, female.bright, male.upbeat, male.firm, male.calm.")
+    parser.add_argument("--voice-strategy", default=None, choices=["direct", "collaborative", "realtime"],
+        help="realtime (default): a realtime voice answers on its own and asks the agent (agent.request) "
+             "when needed. direct: the agent speaks with tts.speak (use it for listen-only / note-taking "
+             "calls). collaborative: voice intelligence speaks; the agent uses inject.* / trigger.speak / "
+             "voice.context_update. Without this option a direct TTS --voice (e.g. af_heart) keeps direct.")
+    parser.add_argument("--trigger-words", default="",
+        help="Collaborative / realtime: comma-separated names the bot answers to besides --name (e.g. \"juno,zuno\").")
+    parser.add_argument("--context", default="",
+        help="Collaborative / realtime: initial context for voice intelligence (collaborative: max 4000 characters; realtime: max 10,000).")
+    parser.add_argument("--audience", default="auto", choices=["auto", "one-on-one", "team"],
+        help="Realtime: one-on-one answers everything said, team answers only when addressed; "
+             "auto (default) picks by the number of people in the call.")
+    parser.add_argument("--search", default="on", choices=["on", "off"],
+        help="Realtime: let the voice look up current facts on the web (default: on).")
+    parser.add_argument("--languages", default="",
+        help="Realtime: comma-separated languages the bot may speak, the first is its default "
+             "(e.g. \"Malayalam,English\"; at most 5). It then never speaks any other language, "
+             "even when spoken to in one. Default: any language.")
+    parser.add_argument("--interruption-loudness", type=int, default=None, metavar="PCT",
+        help="Realtime: how much (0-100 %%) of the first half-second of a sound must be loud before it "
+             "counts as speech and stops the bot (default 55). Lower = stops on shorter sounds; higher = "
+             "ignores more noise (coughs, clicks, \"mm\"), but short words can be missed. Recommended 30-60.")
+    parser.add_argument("--transcript-events", action="store_true",
+        help="Realtime: also print every transcript line (user.message, voice.text) to stdout as it "
+             "arrives. Off by default: agent.request carries the lines since the previous request.")
+    parser.add_argument("--barge-in-prevention", default="on", choices=["on", "off"],
+        help="Collaborative: on (default) waits for people to stop talking before speaking; "
+             "off replies sooner but may talk over people.")
+    parser.add_argument("--voice-events", action="store_true",
+        help="Collaborative / realtime: also forward voice.state events (every state change; off by default).")
     parser.add_argument(
         "--vad-timeout", type=float, default=1.25,
         help="Cooldown seconds after the most recent transcript.final before emitting "
@@ -1033,7 +1558,65 @@ Protocol:
     parser.add_argument("--silence-timeout", type=int, default=0,
         help="Leave if silent for N seconds (default: 300). Set 0 for plan default."
     )
+    parser.add_argument("--reservation-id", default="",
+        help="Start on a reserved bot (res_..., booked with reserve.py; Pro/Enterprise) for a "
+             "fast join. Mode must match the reservation (audio). The bot always starts; "
+             "a call.reservation event says if the reserved bot was used (claimed).")
+    parser.add_argument("--zoom-join", default="auto", choices=["auto", "obf", "browser"],
+        help="Zoom only: auto (default) joins on behalf of a connected Zoom user who is in the meeting "
+             "(see zoom.py), else falls back to a browser join; browser = the user won't attend (skips "
+             "waiting for them); obf = only on behalf of a connected user.")
+    parser.add_argument("--zoom-connections", default="",
+        help="Zoom only: comma-separated connection ids (zoom.py list) of up to 3 connected people who "
+             "will attend. Default: your default connection.")
     args = parser.parse_args()
+    if args.voice_strategy is None:
+        args.voice_strategy = default_strategy(args.voice)
+        if args.voice_strategy == "direct":
+            emit_err(f"--voice {args.voice} is a direct voice: using --voice-strategy direct")
+    zoom = zoom_options(args.zoom_join, args.zoom_connections)
+
+    collaborative = None
+    realtime = None
+    if args.languages and args.voice_strategy != "realtime":
+        parser.error("--languages needs --voice-strategy realtime")
+    if args.interruption_loudness is not None:
+        if args.voice_strategy != "realtime":
+            parser.error("--interruption-loudness needs --voice-strategy realtime")
+        if not 0 <= args.interruption_loudness <= 100:
+            parser.error("--interruption-loudness must be 0-100")
+    if args.voice_strategy == "realtime":
+        voice = args.voice or REALTIME_DEFAULT_VOICE
+        if voice not in REALTIME_VOICES:
+            parser.error(f"--voice {voice} is not a realtime voice; use one of: {', '.join(REALTIME_VOICES)}")
+        realtime = {
+            "voice": voice,
+            "trigger_words": [w.strip() for w in args.trigger_words.split(",") if w.strip()],
+            "audience": args.audience,
+            "search": args.search == "on",
+        }
+        if args.context:
+            realtime["context"] = args.context
+        langs = [l.strip() for l in args.languages.split(",") if l.strip()]
+        if langs:
+            realtime["languages"] = langs
+        # Interruption: a new sound counts as speech when this share of its first 500 ms
+        # (25 frames of 20 ms) is loud; at least 1 frame (0 would mean the backend default).
+        realtime["vad_confirm_ms"] = INTERRUPTION_WINDOW_MS
+        realtime["vad_min_loud_frames"] = loud_frames(55 if args.interruption_loudness is None else args.interruption_loudness)
+    elif args.voice_strategy == "collaborative":
+        voice = args.voice or "voice.heart"
+        if voice not in COLLABORATIVE_VOICES:
+            parser.error(f"--voice {voice} is not a collaborative voice; use one of: {', '.join(COLLABORATIVE_VOICES)}")
+        collaborative = {
+            "trigger_words": [w.strip() for w in args.trigger_words.split(",") if w.strip()],
+            "barge_in_prevention": args.barge_in_prevention == "on",
+            "voice": voice,
+        }
+        if args.context:
+            collaborative["context"] = args.context
+    else:
+        voice = args.voice or "af_heart"
 
     global _output_file
     if args.output:
@@ -1041,10 +1624,16 @@ Protocol:
         emit_err(f"Events also writing to: {_output_file}")
 
     asyncio.run(run_bridge(
-        args.meet_url, args.name, args.voice, args.vad_timeout,
+        args.meet_url, args.name, voice, args.vad_timeout,
         max_duration=args.max_duration * 60000 if args.max_duration > 0 else 0,
         alone_timeout=args.alone_timeout * 1000 if args.alone_timeout > 0 else 0,
         silence_timeout=args.silence_timeout * 1000 if args.silence_timeout > 0 else 0,
+        collaborative=collaborative,
+        voice_events=args.voice_events,
+        realtime=realtime,
+        transcript_events=args.transcript_events,
+        reservation_id=args.reservation_id,
+        zoom=zoom,
     ))
 
 

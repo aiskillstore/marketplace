@@ -159,7 +159,10 @@ def decide_response(kb: dict, conversation: List[dict]) -> dict:
     #
     # client = Anthropic()
     # system_msg = messages[0]["content"]
+    # # Anthropic requires the first message to have role "user".
     # chat_msgs = messages[1:]
+    # if chat_msgs and chat_msgs[0]["role"] == "assistant":
+    #     chat_msgs = [{"role": "user", "content": "(Call started)"}] + chat_msgs
     # response = client.messages.create(
     #     model="claude-sonnet-4-20250514",
     #     max_tokens=256,
@@ -252,7 +255,7 @@ def save_call_log(call_id: str, conversation: List[dict], end_reason: str, outpu
     now = datetime.now()
     filename = output_file or f"support-log-{now.strftime('%Y-%m-%d-%H%M')}.md"
 
-    with open(filename, "w") as f:
+    with open(filename, "w", encoding="utf-8") as f:
         f.write(f"# Support Call Log — {now.strftime('%Y-%m-%d %H:%M')}\n\n")
         f.write(f"**Call ID:** {call_id}  \n")
         f.write(f"**End reason:** {end_reason}  \n")
@@ -297,6 +300,10 @@ async def run_agent(call: dict, voice: str, output_file: Optional[str]):
     ws_url = call["ws_url"]
     if ws_url.startswith("https://"):
         ws_url = ws_url.replace("https://", "wss://")
+    elif ws_url.startswith("http://"):
+        ws_url = ws_url.replace("http://", "ws://")
+    sep = "&" if "?" in ws_url else "?"
+    authed_ws_url = ws_url if "api_key=" in ws_url else f"{ws_url}{sep}api_key={API_KEY}"
 
     kb = load_knowledge()
     conversation = []
@@ -305,104 +312,113 @@ async def run_agent(call: dict, voice: str, output_file: Optional[str]):
 
     print(f"Connecting to WebSocket: {ws_url}")
 
-    async with websockets.connect(ws_url) as ws:
-        print("Connected. Waiting for bot to join...\n")
+    try:
+        async with websockets.connect(authed_ws_url) as ws:
+            print("Connected. Waiting for bot to join...\n")
 
-        async for msg in ws:
-            event = json.loads(msg)
-            event_type = event.get("event", event.get("type", ""))
+            async for msg in ws:
+                event = json.loads(msg)
+                event_type = event.get("event", event.get("type", ""))
 
-            # ── Bot joined the meeting ──
-            if event_type == "call.bot_ready":
-                print("Bot is in the meeting.\n")
+                # ── Bot joined the meeting ──
+                if event_type == "call.bot_ready":
+                    print("Bot is in the meeting.\n")
 
-                # Greet the customer
-                greeting = kb.get("greeting", "Hello! How can I help you today?")
-                print(f"  Agent: {greeting}")
-                conversation.append({"role": "agent", "text": greeting})
-                await ws.send(json.dumps({
-                    "command": "tts.speak",
-                    "text": greeting,
-                    "voice": voice,
-                }))
-
-            # ── TTS started/finished ──
-            elif event_type == "tts.started":
-                is_speaking = True
-            elif event_type == "tts.done":
-                is_speaking = False
-
-            # ── Customer spoke ──
-            elif event_type == "transcript.final":
-                speaker = event.get("speaker", "Customer")
-                text = event.get("text", "").strip()
-                if not text:
-                    continue
-
-                # Skip if it's the bot's own speech being transcribed
-                # (In direct mode, the bot's TTS audio is injected into the meeting
-                #  and may be picked up by STT. Simple heuristic: skip if we're speaking.)
-                if is_speaking:
-                    continue
-
-                print(f"  Customer ({speaker}): {text}")
-                conversation.append({"role": "customer", "text": text})
-
-                # Ask LLM what to do
-                print("  [thinking...]")
-                decision = decide_response(kb, conversation)
-                response_text = decision.get("response", "")
-                action = decision.get("action", "respond")
-
-                if action == "escalate":
-                    # Escalate to human
-                    escalation_msg = kb.get("escalation_message",
-                        "Let me connect you with a specialist who can help further.")
-                    print(f"  Agent (escalating): {escalation_msg}")
-                    conversation.append({"role": "agent", "text": escalation_msg})
+                    # Greet the customer
+                    greeting = kb.get("greeting", "Hello! How can I help you today?")
+                    print(f"  Agent: {greeting}")
+                    conversation.append({"role": "agent", "text": greeting})
                     await ws.send(json.dumps({
-                        "command": "tts.speak",
-                        "text": escalation_msg,
+                        "type": "tts.speak",
+                        "text": greeting,
                         "voice": voice,
                     }))
-                    # Wait for TTS to finish, then leave
-                    await asyncio.sleep(5)
-                    await ws.send(json.dumps({"command": "meeting.leave"}))
-                    end_reason = "escalated"
+
+                # ── TTS started/finished ──
+                elif event_type == "tts.started":
+                    is_speaking = True
+                elif event_type in ("tts.done", "tts.error", "tts.interrupted"):
+                    is_speaking = False
+
+                # ── Customer spoke ──
+                elif event_type == "transcript.final":
+                    raw_speaker = event.get("speaker")
+                    speaker = raw_speaker.get("name", "Customer") if isinstance(raw_speaker, dict) else str(raw_speaker or "Customer")
+                    text = event.get("text", "").strip()
+                    if not text:
+                        continue
+
+                    # Skip if it's the bot's own speech being transcribed
+                    # (In direct mode, the bot's TTS audio is injected into the meeting
+                    #  and may be picked up by STT. Simple heuristic: skip if we're speaking.)
+                    if is_speaking:
+                        continue
+
+                    print(f"  Customer ({speaker}): {text}")
+                    conversation.append({"role": "customer", "text": text})
+
+                    # Ask LLM what to do
+                    print("  [thinking...]")
+                    decision = decide_response(kb, conversation)
+                    response_text = decision.get("response", "")
+                    action = decision.get("action", "respond")
+
+                    if action == "escalate":
+                        # Escalate to human
+                        escalation_msg = kb.get("escalation_message",
+                            "Let me connect you with a specialist who can help further.")
+                        print(f"  Agent (escalating): {escalation_msg}")
+                        conversation.append({"role": "agent", "text": escalation_msg})
+                        await ws.send(json.dumps({
+                            "type": "tts.speak",
+                            "text": escalation_msg,
+                            "voice": voice,
+                        }))
+                        # Wait for TTS to finish, then leave
+                        await asyncio.sleep(5)
+                        await ws.send(json.dumps({"type": "meeting.leave"}))
+                        end_reason = "escalated"
+                        break
+
+                    elif action == "end":
+                        # Wrap up the call
+                        farewell = response_text or kb.get("farewell",
+                            "Thanks for contacting us! Have a great day.")
+                        print(f"  Agent (closing): {farewell}")
+                        conversation.append({"role": "agent", "text": farewell})
+                        await ws.send(json.dumps({
+                            "type": "tts.speak",
+                            "text": farewell,
+                            "voice": voice,
+                        }))
+                        # Wait for TTS to finish, then leave
+                        await asyncio.sleep(5)
+                        await ws.send(json.dumps({"type": "meeting.leave"}))
+                        end_reason = "resolved"
+                        break
+
+                    else:
+                        # Normal response
+                        print(f"  Agent: {response_text}")
+                        conversation.append({"role": "agent", "text": response_text})
+                        await ws.send(json.dumps({
+                            "type": "tts.speak",
+                            "text": response_text,
+                            "voice": voice,
+                        }))
+
+                # ── Call ended externally ──
+                elif event_type == "call.ended":
+                    end_reason = event.get("reason", "unknown")
+                    print(f"\nCall ended: {end_reason}")
                     break
-
-                elif action == "end":
-                    # Wrap up the call
-                    farewell = response_text or kb.get("farewell",
-                        "Thanks for contacting us! Have a great day.")
-                    print(f"  Agent (closing): {farewell}")
-                    conversation.append({"role": "agent", "text": farewell})
-                    await ws.send(json.dumps({
-                        "command": "tts.speak",
-                        "text": farewell,
-                        "voice": voice,
-                    }))
-                    # Wait for TTS to finish, then leave
-                    await asyncio.sleep(5)
-                    await ws.send(json.dumps({"command": "meeting.leave"}))
-                    end_reason = "resolved"
-                    break
-
-                else:
-                    # Normal response
-                    print(f"  Agent: {response_text}")
-                    conversation.append({"role": "agent", "text": response_text})
-                    await ws.send(json.dumps({
-                        "command": "tts.speak",
-                        "text": response_text,
-                        "voice": voice,
-                    }))
-
-            # ── Call ended externally ──
-            elif event_type == "call.ended":
-                end_reason = event.get("reason", "unknown")
-                print(f"\nCall ended: {end_reason}")
-                break
+    finally:
+        # Always end the call to stop billing
+        try:
+            requests.delete(f"{API_BASE}/v1/calls/{call_id}", headers=HEADERS, timeout=10)
+            print("Call ended (cleanup)")
+        except Exception as e:
+            print(f"Cleanup failed: {e}")
 
     # Save conversation log
     save_call_log(call_id, conversation, end_reason, output_file)

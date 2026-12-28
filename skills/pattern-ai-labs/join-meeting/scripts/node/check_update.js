@@ -28,7 +28,7 @@ const CACHE_VERSION = 1;
 const FETCH_TIMEOUT_MS = 5000;
 
 const UPDATE_COMMANDS = {
-  marketplace: '/plugin marketplace update pattern-ai-labs-agentcall && /plugin update join-meeting',
+  marketplace: '/plugin marketplace update agentcall && /plugin update join-meeting',
   git: 'git pull',
   zip: `Download the latest release from ${REPO_URL}`,
 };
@@ -155,7 +155,8 @@ function buildResult(current, latest) {
 
 async function main() {
   const current = readCurrentVersion();
-  const cache = loadCache();
+  let cache = loadCache();
+  if (cache?.cached_result?.current_version !== current) cache = {}; // broken, or from before an update of the skill
 
   if (cacheIsFresh(cache)) {
     const result = cache.cached_result;

@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>Light-Leak Cinematic Frame</title>
+<style>
+  :root {
+    --dur: 15s;               /* 主时间轴，须与渲染时长一致 */
+    --stage-w: 1920px;        /* 16:9；9:16 改 1080x1920；1:1 改 1080x1080 */
+    --stage-h: 1080px;
+    --serif: "Times New Roman", "Songti SC", "SimSun", Georgia, serif;
+    --ink: #f4efe6;
+  }
+  html, body { margin: 0; padding: 0; background: #000; }
+  .stage {
+    position: relative; width: var(--stage-w); height: var(--stage-h);
+    overflow: hidden; background: #070605;
+    font-family: var(--serif); color: var(--ink);
+    animation: stageOut var(--dur) linear forwards;
+  }
+  .layer { position: absolute; inset: 0; pointer-events: none; }
+
+  /* 胶片漏光 A：右上暖橙主漏光 */
+  .layer--leak-a {
+    background:
+      radial-gradient(62% 78% at 78% 16%, rgba(255,122,26,.55), transparent 70%),
+      radial-gradient(38% 54% at 94% 4%, rgba(255,45,85,.34), transparent 72%);
+    mix-blend-mode: screen; opacity: 0;
+    animation: leakA var(--dur) linear forwards;
+  }
+  /* 胶片漏光 B：中段横扫的二次漏光 */
+  .layer--leak-b {
+    background: linear-gradient(105deg, transparent 40%, rgba(255,168,66,.42) 52%, rgba(255,64,84,.30) 58%, transparent 70%);
+    mix-blend-mode: screen; opacity: 0;
+    animation: leakB var(--dur) linear forwards;
+  }
+  /* 胶片颗粒 */
+  .layer--grain {
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix type='saturate' values='0'/></filter><rect width='240' height='240' filter='url(%23n)' opacity='0.55'/></svg>");
+    opacity: .14; mix-blend-mode: overlay;
+    animation: grainShift var(--dur) steps(1,end) forwards;
+  }
+  /* 16:9 信箱黑边（覆盖在文案之上） */
+  .layer--letterbox::before, .layer--letterbox::after {
+    content: ""; position: absolute; left: 0; width: 100%; height: 11.5%;
+    background: #000; transform: scaleY(0); transform-origin: center;
+    animation: barIn var(--dur) linear forwards;
+  }
+  .layer--letterbox::before { top: 0; }
+  .layer--letterbox::after { bottom: 0; }
+
+  .copy { position: absolute; inset: 0; }
+  .copy__kicker {
+    position: absolute; left: 12%; top: 30%; margin: 0;
+    font-size: calc(var(--stage-h) * .022); letter-spacing: .42em; text-indent: .42em;
+    text-transform: uppercase; opacity: 0;
+    animation: kickerIn var(--dur) linear forwards;
+  }
+  .copy__headline {
+    position: absolute; left: 12%; top: 38%; margin: 0;
+    font-size: calc(var(--stage-h) * .092); font-weight: 400; line-height: 1.08;
+    letter-spacing: .01em;
+  }
+  .copy__headline .line { display: block; opacity: 0; }
+  .line--1 { animation: rise1 var(--dur) linear forwards; }
+  .line--2 { animation: rise2 var(--dur) linear forwards; }
+  .copy__subline {
+    position: absolute; left: 12%; top: 66%; margin: 0;
+    font-size: calc(var(--stage-h) * .026); letter-spacing: .06em; opacity: 0;
+    animation: subIn var(--dur) linear forwards;
+  }
+  .copy__figure {
+    position: absolute; right: 10%; bottom: 16%; line-height: 1;
+    font-size: calc(var(--stage-h) * .16); opacity: 0;
+    animation: figIn var(--dur) linear forwards;
+  }
+
+  /* 主时间轴关键帧：百分比即节奏，替换文案时不要改动 */
+  @keyframes stageOut { 0%,92% { opacity: 1 } 100% { opacity: 0 } }
+  @keyframes barIn { 0% { transform: scaleY(0) } 4% { transform: scaleY(1) } 100% { transform: scaleY(1) } }
+  @keyframes leakA {
+    0%,6% { opacity: 0; transform: none }
+    14% { opacity: .85; transform: scale(1.04) }
+    50% { opacity: .68; transform: translateX(-3%) scale(1.08) }
+    80% { opacity: .42; transform: translateX(-5%) scale(1.10) }
+    93%,100% { opacity: 0 }
+  }
+  @keyframes leakB {
+    0%,40% { opacity: 0; transform: translateX(45%) }
+    48% { opacity: .8 }
+    60% { opacity: .6; transform: translateX(-12%) }
+    70%,100% { opacity: 0; transform: translateX(-55%) }
+  }
+  @keyframes grainShift {
+    0% { background-position: 0 0 }
+    9% { background-position: -70px 40px }
+    18% { background-position: 50px -60px }
+    27% { background-position: -30px -20px }
+    36% { background-position: 80px 70px }
+    45% { background-position: -90px 10px }
+    54% { background-position: 20px -80px }
+    63% { background-position: -50px 60px }
+    72% { background-position: 60px 20px }
+    81% { background-position: -20px -40px }
+    90% { background-position: 40px 50px }
+    100% { background-position: 0 0 }
+  }
+  @keyframes kickerIn {
+    0%,8% { opacity: 0; transform: translateY(14px) }
+    16% { opacity: .82; transform: translateY(0) }
+    86% { opacity: .82 }
+    92%,100% { opacity: 0 }
+  }
+  @keyframes rise1 {
+    0%,7% { opacity: 0; transform: translateY(52px) }
+    16% { opacity: 1; transform: translateY(0) }
+    88% { opacity: 1 }
+    92%,100% { opacity: 0 }
+  }
+  @keyframes rise2 {
+    0%,11% { opacity: 0; transform: translateY(52px) }
+    20% { opacity: 1; transform: translateY(0) }
+    88% { opacity: 1 }
+    92%,100% { opacity: 0 }
+  }
+  @keyframes subIn {
+    0%,20% { opacity: 0; transform: translateY(20px) }
+    28% { opacity: .7; transform: translateY(0) }
+    88% { opacity: .7 }
+    92%,100% { opacity: 0 }
+  }
+  @keyframes figIn {
+    0%,12% { opacity: 0; transform: scale(.94) }
+    24% { opacity: .13; transform: scale(1) }
+    88% { opacity: .13 }
+    94%,100% { opacity: 0 }
+  }
+</style>
+</head>
+<body>
+  <main class="stage" data-stage>
+    <div class="layer layer--leak-a" data-layer="leak-a"></div>
+    <div class="layer layer--leak-b" data-layer="leak-b"></div>
+    <div class="layer layer--grain" data-layer="grain"></div>
+    <div class="copy" data-copy="root">
+      <p class="copy__kicker" data-copy="kicker">CHAPTER ONE</p>
+      <h1 class="copy__headline" data-copy="headline">
+        <span class="line line--1" data-copy="headline-line-1">The Light</span>
+        <span class="line line--2" data-copy="headline-line-2">That Remains</span>
+      </h1>
+      <p class="copy__subline" data-copy="subline">A film about memory, grain and time.</p>
+      <span class="copy__figure" data-copy="figure">01</span>
+    </div>
+    <div class="layer layer--letterbox" data-layer="letterbox"></div>
+  </main>
+</body>
+</html>

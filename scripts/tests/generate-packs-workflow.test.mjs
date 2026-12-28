@@ -72,6 +72,21 @@ test('admission uses public demand evidence and a checksum-authenticated read-on
   assert.doesNotMatch(admission, /SKILLSTORE_API_URL|SUPABASE|PACK_PRODUCTION_(?:AUTOMATION|MANUAL_PUBLISH|READBACK)_KEY/);
 });
 
+test('only trusted main orchestration jobs use the restricted group', () => {
+  for (const [source, jobs] of [
+    [generate, ['contract_smoke_only', 'prepare', 'persist', 'enrich_publish_readback']],
+    [publish, ['prepare', 'publish', 'complete']],
+  ]) {
+    for (const name of jobs) {
+      const job = source.split('\n  ' + name + ':\n')[1]?.split(/\n  \w+:\n/)[0];
+      assert.ok(job, name);
+      assert.match(job, /github\.ref == 'refs\/heads\/main'/);
+      assert.match(job, /^    runs-on:\n      group: ci-marketplace-main$/m);
+    }
+  }
+  assert.match(publish, /actions\/setup-node@[a-f0-9]{40} # v5\n        with:\n          node-version: '24'\n          package-manager-cache: false/);
+});
+
 test('generation starts only from one successful admission run or an explicit manual source run', () => {
   assert.match(generate, /workflow_run:\n\s+workflows: \['Pack Opportunity Admission'\]\n\s+types: \[completed\]/);
   const trigger = generate.slice(0, generate.indexOf('\npermissions:'));

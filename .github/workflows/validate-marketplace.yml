@@ -82,6 +82,11 @@ on:
       - "scripts/tests/**"
   workflow_dispatch:
 
+# Only the initial run for a PR shares a group. Reruns and trusted writes stay independent.
+concurrency:
+  group: validate-marketplace-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}
+
 permissions:
   contents: read
 
@@ -101,6 +106,31 @@ jobs:
           repository: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+          # The pin mutation test copies all five trees, including every contract test.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /governance/
+            /ops/
+            /schemas/
+            /scripts/
+            /package.json
+            /package-lock.json
+
+      - name: Verify policy inputs before installing dependencies
+        env:
+          EXPECTED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          inputs=(.github governance ops schemas scripts package.json package-lock.json)
+          git ls-files --error-unmatch -t -- "${inputs[@]}" > "$RUNNER_TEMP/policy-inputs"
+          if ! awk '$1 != "H" { exit 1 }' "$RUNNER_TEMP/policy-inputs"; then
+            echo "::error::Policy inputs missing from the sparse checkout"
+            exit 1
+          fi
+          git diff --quiet HEAD -- "${inputs[@]}"
 
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -186,7 +216,7 @@ jobs:
             git -C "$WORK_DIR" remote add pull-head "https://github.com/${HEAD_REPOSITORY}.git"
             git -C "$WORK_DIR" fetch --no-tags --depth 1 pull-head "$HEAD_SHA"
             test "$(git -C "$WORK_DIR" rev-parse FETCH_HEAD)" = "$HEAD_SHA"
-            git -C "$WORK_DIR" checkout --detach "$HEAD_SHA"
+            git -C "$WORK_DIR" -c checkout.workers=4 checkout --detach "$HEAD_SHA"
           else
             echo "📦 Cloning trusted repository ref..."
             test -n "$APP_TOKEN" || {
@@ -235,6 +265,7 @@ jobs:
             scripts/tests/batch-provider-recovery.test.mjs \
             scripts/tests/provider-complete-recovery.test.mjs \
             scripts/tests/guard-provider-rerun.test.mjs \
+            scripts/tests/sync-content-isolation.test.mjs \
             scripts/tests/sync-runtime-import.test.mjs \
             scripts/tests/recovered-push-sync.test.mjs \
             scripts/tests/bookforge-readonly-diagnostic.test.mjs \
@@ -262,6 +293,8 @@ jobs:
         with:
           path: marketplace-repo
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /.github/actions/download-skillstore-cli/
 
       - name: Download skillstore CLI for auto-fix
         if: env.AUTO_FIX_ENABLED == 'true'
@@ -287,6 +320,9 @@ jobs:
              * Returns array of error messages, empty if valid
              */
             function validateSkillMdContent(rawContent, dirName, skillMdPath) {
+              // Repository-wide scan includes historical BOMs; new pending entries
+              // are checked against original bytes in the changed-report gate.
+              rawContent = rawContent.replace(/^\uFEFF/, '');
               const errors = [];
 
               // Check for binary content (null bytes)
@@ -456,6 +492,9 @@ jobs:
             const { validateSkillName } = require('./scripts/validate-marketplace-skill-name.cjs');
 
             function validateSkillMdContent(rawContent, dirName, skillMdPath) {
+              // Repository-wide scan includes historical BOMs; new pending entries
+              // are checked against original bytes in the changed-report gate.
+              rawContent = rawContent.replace(/^\uFEFF/, '');
               const errors = [];
               if (rawContent.includes('\\x00')) return ['binary'];
               if (!rawContent.startsWith('---')) {
@@ -635,7 +674,12 @@ jobs:
             exit 0
           fi
 
-          git fetch --no-tags --depth=1 origin "$VALIDATION_BASE_SHA"
+          # Compare trees only. The checked-out head still contains every package byte.
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            git fetch --no-tags --depth=1 --filter=blob:none origin "$VALIDATION_BASE_SHA"
+          else
+            git fetch --no-tags --depth=1 origin "$VALIDATION_BASE_SHA"
+          fi
           CHANGED_ARTIFACTS="$RUNNER_TEMP/changed-report-artifact-paths-${GITHUB_RUN_ID}.bin"
           git diff --no-renames --name-only -z --diff-filter=ACMRT \
             "$VALIDATION_BASE_SHA" HEAD -- \
@@ -657,6 +701,9 @@ jobs:
             const skillPath = `${skillDirectory}/SKILL.md`;
             if (!existsSync(skillPath)) throw new Error(`${skillPath} is missing for changed report`);
             const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+            if (skillPath.startsWith('pending/') && readFileSync(skillPath,'utf8').startsWith('\uFEFF')) {
+              throw new Error(skillPath + ': save upstream SKILL.md as UTF-8 without BOM; start with --- and resubmit');
+            }
             const contentHash = createHash('sha256').update(readFileSync(skillPath)).digest('hex');
             const treeHash = calculateCanonicalTreeHash(process.cwd(), skillDirectory);
             if (report?.meta?.content_hash !== contentHash) {
@@ -983,8 +1030,10 @@ jobs:
               --body "Automated SKILL.md and skill-report.json repairs from workflow run ${{ github.run_id }}."
           fi
 
+      # GitHub discards the entire VM after a successful read-only PR job.
+      # Keep explicit cleanup for trusted writes, other runners and unsuccessful jobs.
       - name: Cleanup temporary workspace
-        if: always()
+        if: always() && (!success() || github.event_name != 'pull_request' || runner.environment != 'github-hosted')
         run: |
           echo "🧹 Cleaning up temporary workspace..."
           rm -rf "${{ env.WORK_DIR }}" 2>/dev/null || true

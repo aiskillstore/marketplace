@@ -26,6 +26,27 @@
  *   {"command": "screenshare.stop"}
  *   {"command": "set_state", "state": "thinking"}
  *
+ * Reserved bot (--reservation-id res_..., booked with reserve.js): extra stdout
+ * event {"event": "call.reservation", "result": "claimed" | ...}; claimed = fast start.
+ *
+ * Collaborative voice strategy (--voice-strategy collaborative): voice
+ * intelligence speaks for the bot. Speak with inject.verbatim / inject.natural
+ * (tts.speak is rejected), steer with trigger.speak / voice.contribute /
+ * voice.context_update. Each gets the backend's command.ack or command.error.
+ * Extra stdout events: voice.text, call.degraded, call.recovered, and
+ * voice.state with --voice-events.
+ *
+ * Realtime voice strategy (--voice-strategy realtime): a realtime voice model in
+ * the cloud is the bot's voice and drives the avatar's states; it asks you only
+ * when needed: {"event": "agent.request", "request_id", "question", "transcript":
+ * [lines since the previous request]}. Answer with inject.natural +
+ * request_id (several per request: "final": false for status updates; "silent":
+ * true for facts kept until asked). Also agent.leave_request. Realtime voice
+ * commands: only inject.natural, voice.context_update, tasks.set (also shown on
+ * the avatar); tts.speak, inject.verbatim, trigger.speak and
+ * voice.contribute are refused with command.error. Live transcript lines go to the
+ * --output file, and to stdout with --transcript-events.
+ *
  * Usage:
  *     export AGENTCALL_API_KEY="ak_ac_your_key"
  *     node bridge-visual.js "https://meet.google.com/abc" --name "Claude"
@@ -37,13 +58,25 @@
  */
 
 import { readFileSync, existsSync, appendFileSync, readdirSync, statSync } from 'fs';
-import { join, dirname, resolve as resolvePath } from 'path';
+import { join, dirname, resolve as resolvePath, sep } from 'path';
 import { homedir } from 'os';
 import { createInterface } from 'readline';
-import { createServer, request as httpRequest } from 'http';
+import { createServer } from 'http';
 import { createConnection } from 'net';
 import { fileURLToPath } from 'url';
 import WebSocket from 'ws';
+import {
+  keepAlive, logRetry, makeSureCallEnded, openSocket, reconnectCall, retryDelay, sleepUnlessDone, socketAnswers,
+} from './reconnect.js';
+import { encodePath, fetchLocal, stripPrefix } from './tunnel.js';
+import {
+  chatFailed, SENT_CHATS_MAX,
+  lineTime, stdinCommandName, VOICE_COMMANDS, DEGRADED_HINT,
+  voiceCommandPayload, backendReply, collaborativeConfig,
+  REALTIME_DEGRADED_HINT, LEAVE_REQUEST_HINT, realtimeConfig,
+  REALTIME_REFUSED, REALTIME_REFUSED_MSG,
+  defaultStrategy, zoomOptions, botReadyEvent, callEndedEvent,
+} from './stdin-commands.js';
 
 // ──────────────────────────────────────────────────────────────────────────────
 // SCREENSHARE HELPERS
@@ -61,7 +94,7 @@ import WebSocket from 'ws';
 
 function isPortReachable(port, timeoutMs = 500) {
   return new Promise((resolve) => {
-    const socket = createConnection({ host: '127.0.0.1', port });
+    const socket = createConnection({ host: 'localhost', port, autoSelectFamily: true }); // 127.0.0.1 or ::1
     const cleanup = () => { try { socket.destroy(); } catch {} };
     const timer = setTimeout(() => { cleanup(); resolve(false); }, timeoutMs);
     socket.once('connect', () => { clearTimeout(timer); cleanup(); resolve(true); });
@@ -85,11 +118,29 @@ function cacheBustedUrl(base) {
 }
 
 class ScreenshareState {
-  constructor() {
+  constructor(port = 0) {
     this.active = false;
+    this.port = port;       // local port being shared through the tunnel (0 = a public URL / nothing)
+    this.starts = 0;        // shares issued by this bridge (tells a newer share from the dropped one)
+    this.resharing = false; // sharing again after a drop: its "stopped" is not news for the agent
+    this.botAway = false;   // Zoom removed the bot for now (call.zoom_rejoining … call.zoom_rejoined)
     this._waiters = [];
+    this._queue = Promise.resolve();
   }
-  markStarting() { this.active = true; }
+  // The bridge issued screenshare.start.
+  markStarting(port = 0) {
+    this.port = port;
+    this.starts++;
+    this.markStarted();
+  }
+  // FirstCall confirmed screenshare.started (also a share set up at call creation).
+  markStarted() { this.active = true; }
+  // One start / stop / swap / re-share at a time, in order.
+  run(fn) {
+    const result = this._queue.then(fn);
+    this._queue = result.catch(() => {});
+    return result;
+  }
   markStopped() {
     this.active = false;
     const ws = this._waiters;
@@ -160,7 +211,7 @@ function parseArgs() {
   const opts = {
     meetURL: '',
     name: 'Agent',
-    voice: 'af_heart',
+    voice: '',
     vadTimeout: 1.25,
     output: '',
     webpageURL: '',
@@ -171,6 +222,17 @@ function parseArgs() {
     maxDuration: 0,
     aloneTimeout: 0,
     silenceTimeout: 0,
+    voiceStrategy: '',
+    zoomJoin: 'auto',
+    zoomConnections: '',
+    triggerWords: '',
+    context: '',
+    bargeInPrevention: 'on',
+    voiceEvents: false,
+    audience: 'auto',
+    search: 'on',
+    transcriptEvents: false,
+    reservationID: '',
   };
 
   for (let i = 0; i < args.length; i++) {
@@ -188,11 +250,77 @@ function parseArgs() {
     else if (a === '--max-duration') opts.maxDuration = parseInt(args[++i]);
     else if (a === '--alone-timeout') opts.aloneTimeout = parseInt(args[++i]);
     else if (a === '--silence-timeout') opts.silenceTimeout = parseInt(args[++i]);
+    else if (a === '--voice-strategy') opts.voiceStrategy = args[++i];
+    else if (a === '--trigger-words') opts.triggerWords = args[++i];
+    else if (a === '--context') opts.context = args[++i];
+    else if (a === '--barge-in-prevention') opts.bargeInPrevention = args[++i];
+    else if (a === '--voice-events') opts.voiceEvents = true;
+    else if (a === '--audience') opts.audience = args[++i];
+    else if (a === '--search') opts.search = args[++i];
+    else if (a === '--languages') opts.languages = args[++i];
+    else if (a === '--interruption-loudness') opts.interruptionLoudness = args[++i];
+    else if (a === '--transcript-events') opts.transcriptEvents = true;
+    else if (a === '--reservation-id') opts.reservationID = args[++i];
+    else if (a === '--zoom-join') opts.zoomJoin = args[++i];
+    else if (a === '--zoom-connections') opts.zoomConnections = args[++i];
   }
 
   if (!opts.meetURL) {
-    console.error('Usage: bridge-visual.js <meet-url> [--name Agent] [--template pattern] [--ui-port 3000]');
+    console.error('Usage: bridge-visual.js <meet-url> [--name Agent] [--template pattern] [--ui-port 3000]\n'
+      + '  Collaborative: --voice-strategy collaborative [--trigger-words "juno,zuno"] [--context "..."]\n'
+      + '                 [--barge-in-prevention on|off] [--voice voice.heart] [--voice-events]\n'
+      + '  Realtime:      --voice-strategy realtime [--voice female.breezy] [--trigger-words ...] [--context "..."]\n'
+      + '                 [--audience auto|one-on-one|team] [--search on|off] [--languages "Malayalam,English"]\n'
+      + '                 [--interruption-loudness 55]\n'
+      + '                 [--transcript-events] [--voice-events]\n'
+      + '  Reserved bot:  --reservation-id res_... (booked with reserve.js, mode webpage-av-screenshare; fast join)\n'
+      + '  Zoom:          --zoom-join auto|obf|browser [--zoom-connections zc_...,zc_...] (see zoom.js)\n'
+      + '  Default strategy: realtime (direct for listen-only / note-taking; a direct --voice keeps direct)');
     process.exit(1);
+  }
+  if (!opts.voiceStrategy) {
+    opts.voiceStrategy = defaultStrategy(opts.voice);
+    if (opts.voiceStrategy === 'direct') console.error(`--voice ${opts.voice} is a direct voice: using --voice-strategy direct`);
+  }
+  if (!['auto', 'obf', 'browser'].includes(opts.zoomJoin)) {
+    console.error('--zoom-join must be auto, obf or browser');
+    process.exit(1);
+  }
+  opts.zoom = zoomOptions(opts.zoomJoin, opts.zoomConnections);
+  if (!['direct', 'collaborative', 'realtime'].includes(opts.voiceStrategy)) {
+    console.error('--voice-strategy must be direct, collaborative or realtime');
+    process.exit(1);
+  }
+  if (!['on', 'off'].includes(opts.bargeInPrevention)) {
+    console.error('--barge-in-prevention must be on or off');
+    process.exit(1);
+  }
+  if (opts.languages && opts.voiceStrategy !== 'realtime') {
+    console.error('--languages needs --voice-strategy realtime');
+    process.exit(1);
+  }
+  if (opts.interruptionLoudness !== undefined && opts.voiceStrategy !== 'realtime') {
+    console.error('--interruption-loudness needs --voice-strategy realtime');
+    process.exit(1);
+  }
+  if (opts.voiceStrategy === 'realtime') {
+    const { realtime, voice, error } = realtimeConfig(opts);
+    if (error) {
+      console.error(error);
+      process.exit(1);
+    }
+    opts.realtime = realtime;
+    opts.collaborative = null;
+    opts.voice = voice;
+  } else {
+    const { collaborative, voice, error } = collaborativeConfig(opts);
+    if (error) {
+      console.error(error);
+      process.exit(1);
+    }
+    opts.collaborative = collaborative;
+    opts.realtime = null;
+    opts.voice = voice;
   }
 
   // If using local port or public URL, don't use template
@@ -215,8 +343,72 @@ function emit(event) {
   }
 }
 
+// Write an event to the --output file only (not stdout).
+function emitFile(event) {
+  if (outputFile) {
+    try { appendFileSync(outputFile, JSON.stringify(event) + '\n'); } catch {}
+  }
+}
+
+const now = () => new Date().toISOString();
+
+// A line of the conversation: the --output file gets it with the time it was said (the time of
+// writing if unknown), stdout without: every character there costs the agent tokens.
+// Realtime: on stdout only with --transcript-events.
+function emitTranscript(line, timestamp, toStdout = true) {
+  if (toStdout) console.log(JSON.stringify(line));
+  emitFile({ ...line, timestamp: lineTime(timestamp) || now() });
+}
+
 function emitErr(msg) {
   console.error(`[bridge] ${msg}`);
+}
+
+// Emit command.ack once a recognized stdin command is accepted (before it is
+// forwarded), and command.error for an unknown command. Lets an operator tell
+// "the bridge received the line" from a shell/pipe delivery drop. request_id is
+// echoed only when supplied. Mirrors _emit_command_ack / _emit_command_error
+// in bridge-visual.py.
+function emitCommandAck(command, requestId) {
+  const event = { event: 'command.ack', command };
+  if (requestId) event.request_id = requestId;
+  emit(event);
+}
+
+function emitCommandError(command, message, requestId) {
+  const event = { event: 'command.error', command, message };
+  if (requestId) event.request_id = requestId;
+  emit(event);
+}
+
+// meeting.mic → meeting.mic.result: the command.ack only means "sent"; the
+// result reports the bot's real mic state. One mic command at a time per call,
+// so no request_id matching; no result within 5 s becomes a command.error.
+const MIC_RESULT_TIMEOUT_MS = 5000;
+let micPending = null; // { action, timer }
+
+function armMicResult(action) {
+  if (micPending) clearTimeout(micPending.timer);
+  micPending = {
+    action,
+    timer: setTimeout(() => {
+      micPending = null;
+      emitCommandError('mic', 'No mic result from the bot within 5s; the mic state is unknown.');
+    }, MIC_RESULT_TIMEOUT_MS),
+  };
+}
+
+function emitMicResult(event) {
+  const action = micPending ? micPending.action : '';
+  if (micPending) clearTimeout(micPending.timer);
+  micPending = null;
+  emit({
+    event: 'meeting.mic.result',
+    action,
+    muted: event.muted,
+    noop: event.noop || false,
+    warning: event.warning ?? null,
+  });
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -246,6 +438,7 @@ class VADBuffer {
     this.cooldownMs = cooldown * 1000;
     this.pending = [];
     this.speaker = 'User';
+    this.timestamp = undefined; // when the first pending piece was said
     this.cooldownTimer = null;
     this.idleResolvers = [];
     this.isIdle = true;
@@ -253,10 +446,11 @@ class VADBuffer {
     this.onComplete = onComplete;
   }
 
-  onTranscriptFinal(speaker, text) {
+  onTranscriptFinal(speaker, text, timestamp) {
     text = text.trim();
     if (!text) return;
     const wasEmpty = this.pending.length === 0;
+    if (wasEmpty) this.timestamp = timestamp;
     this.pending.push(text);
     this.speaker = speaker;
     this._cancelCooldown();
@@ -298,7 +492,7 @@ class VADBuffer {
       const combined = this.pending.join(' ');
       const speaker = this.speaker;
       this.pending = [];
-      await this.onComplete(speaker, combined);
+      await this.onComplete(speaker, combined, this.timestamp);
     }
   }
 
@@ -308,7 +502,7 @@ class VADBuffer {
       const combined = this.pending.join(' ');
       const speaker = this.speaker;
       this.pending = [];
-      await this.onComplete(speaker, combined);
+      await this.onComplete(speaker, combined, this.timestamp);
     }
     this.isIdle = true;
     const resolvers = this.idleResolvers;
@@ -528,7 +722,7 @@ function startTemplateServer(templateName) {
 
       const filePath = resolvePath(join(templateDir, urlPath));
       // Prevent path traversal — file must be inside template directory
-      if (!filePath.startsWith(resolvePath(templateDir))) {
+      if (!filePath.startsWith(resolvePath(templateDir) + sep)) {
         res.writeHead(403);
         res.end('Forbidden');
         return;
@@ -558,6 +752,11 @@ function startTemplateServer(templateName) {
 // TUNNEL CLIENT (inline, with path routing for UI + screenshare)
 // ──────────────────────────────────────────────────────────────────────────────
 
+// Request headers never forwarded to the local server: connection-scoped, or
+// describing the body as it was before the tunnel re-encoded it.
+const TUNNEL_SKIP_REQUEST_HEADERS = new Set(['host', 'content-length', 'connection', 'keep-alive',
+  'transfer-encoding', 'te', 'trailer', 'upgrade', 'proxy-authorization', 'proxy-authenticate']);
+
 class BridgeTunnelClient {
   constructor(tunnelWSURL, tunnelId, accessKey, uiPort, screensharePort = 0) {
     this.tunnelWSURL = tunnelWSURL;
@@ -566,62 +765,83 @@ class BridgeTunnelClient {
     this.uiPort = uiPort;
     this.screensharePort = screensharePort;
     this.webpagePort = 0;
+    this.onReconnect = null; // async callback: the tunnel is back after a drop
     this.ws = null;
     this.running = false;
+    this._attempt = 0; // reconnect attempts since the tunnel was last stable
   }
 
-  connect() {
-    return new Promise((resolve, reject) => {
-      this.running = true;
-      this.ws = new WebSocket(this.tunnelWSURL);
+  // Connects and registers. After a drop it reconnects by itself until close().
+  async connect() {
+    this.running = true;
+    await this._open();
+  }
 
-      this.ws.on('open', () => {
-        this.ws.send(JSON.stringify({
-          type: 'tunnel.register',
-          payload: {
-            tunnel_id: this.tunnelId,
-            tunnel_access_key: this.accessKey,
-          },
-        }));
-        emitErr(`Tunnel client connected (tunnel_id=${this.tunnelId.substring(0, 8)}...)`);
-        resolve();
-      });
-
-      this.ws.on('error', reject);
-      this.ws.on('message', (data) => {
-        try {
-          const msg = JSON.parse(data.toString());
-          if (msg.type === 'http.request') {
-            this._handleHTTP(msg);
-          } else if (msg.type === 'tunnel.error') {
-            emitErr(`TUNNEL ERROR: ${msg.message || 'unknown'}`);
-            emit({ event: 'error', message: `Tunnel: ${msg.message || 'unknown'}` });
-          }
-        } catch {}
-      });
-
-      this.ws.on('close', () => {
-        if (this.running) emitErr('Tunnel connection lost');
-      });
-
-      // Heartbeat
-      this._heartbeat = setInterval(() => {
-        if (this.ws?.readyState === WebSocket.OPEN) this.ws.ping();
-      }, 30000);
+  async _open() {
+    const ws = await openSocket(this.tunnelWSURL);
+    this.ws = ws;
+    ws.on('message', (data) => {
+      try {
+        const msg = JSON.parse(data.toString());
+        if (msg.type === 'http.request') {
+          this._handleHTTP(msg);
+        } else if (msg.type === 'tunnel.error') {
+          emitErr(`TUNNEL ERROR: ${msg.message || 'unknown'}`);
+          if (this._attempt === 0) emit({ event: 'error', message: `Tunnel: ${msg.message || 'unknown'}` }); // not on every retry
+        }
+      } catch {}
     });
+    // Stable again after 30 s: the next drop starts with short waits.
+    const stable = setTimeout(() => { this._attempt = 0; }, 30000);
+    ws.on('close', () => {
+      clearTimeout(stable);
+      if (!this.running) return;
+      if (this._attempt === 0) emitErr('Tunnel connection lost');
+      this._reconnect();
+    });
+    keepAlive(ws);
+    ws.send(JSON.stringify({
+      type: 'tunnel.register',
+      payload: {
+        tunnel_id: this.tunnelId,
+        tunnel_access_key: this.accessKey,
+        // Bodies travel as base64 both ways (binary-safe).
+        capabilities: ['binary_bodies'],
+      },
+    }));
+    emitErr(`Tunnel client connected (tunnel_id=${this.tunnelId.substring(0, 8)}...)`);
+  }
+
+  async _reconnect() {
+    while (this.running) {
+      const delay = retryDelay(this._attempt);
+      const log = logRetry(this._attempt);
+      this._attempt++;
+      if (log) emitErr(`Tunnel reconnecting in ${delay}s (attempt ${this._attempt})...`);
+      if (await sleepUnlessDone(delay, () => !this.running)) return;
+      try {
+        await this._open();
+      } catch (e) {
+        if (log) emitErr(`Tunnel reconnect failed: ${e.message}`);
+        continue;
+      }
+      // The server only answers a registration it refuses (and closes): still open = accepted.
+      const ws = this.ws;
+      setTimeout(() => {
+        if (this.running && ws === this.ws && ws.readyState === WebSocket.OPEN && this.onReconnect) {
+          this.onReconnect().catch((e) => emitErr(`re-share: ${e.message || e}`));
+        }
+      }, 1000);
+      return;
+    }
   }
 
   _resolvePort(path) {
-    if (path.startsWith('/screenshare') && this.screensharePort) {
-      return { port: this.screensharePort, localPath: path.substring('/screenshare'.length) || '/' };
-    }
-    if (path.startsWith('/webpage') && this.webpagePort) {
-      return { port: this.webpagePort, localPath: path.substring('/webpage'.length) || '/' };
-    }
-    if (path.startsWith('/ui')) {
-      return { port: this.uiPort, localPath: path.substring('/ui'.length) || '/' };
-    }
-    return { port: this.uiPort, localPath: path };
+    const shared = this.screensharePort ? stripPrefix(path, '/screenshare') : null;
+    if (shared) return { port: this.screensharePort, localPath: encodePath(shared) };
+    const opened = this.webpagePort ? stripPrefix(path, '/webpage') : null;
+    if (opened) return { port: this.webpagePort, localPath: encodePath(opened) };
+    return { port: this.uiPort, localPath: encodePath(stripPrefix(path, '/ui') ?? path) };
   }
 
   _handleHTTP(msg) {
@@ -629,47 +849,31 @@ class BridgeTunnelClient {
     const requestId = payload.request_id || msg.request_id || '';
     const method = payload.method || 'GET';
     const path = payload.path || '/';
-    const headers = payload.headers || {};
-    const reqBody = payload.body || '';
+    const headers = {};
+    for (const [k, v] of Object.entries(payload.headers || {})) {
+      if (!TUNNEL_SKIP_REQUEST_HEADERS.has(k.toLowerCase())) headers[k] = v;
+    }
+    // The tunnel always sends request bodies as base64. body_encoding="base64"
+    // marks a server that also accepts base64 responses (binary-safe); an
+    // older server gets the legacy text format.
+    const binary = payload.body_encoding === 'base64';
+    const reqBody = payload.body ? Buffer.from(payload.body, binary ? 'base64' : 'utf8') : null;
 
     const { port, localPath } = this._resolvePort(path);
 
-    const options = { hostname: 'localhost', port, path: localPath, method, headers };
-    const req = httpRequest(options, (res) => {
-      let body = '';
-      res.on('data', (chunk) => body += chunk);
-      res.on('end', () => {
-        const respHeaders = {};
-        for (const [k, v] of Object.entries(res.headers)) {
-          respHeaders[k] = Array.isArray(v) ? v[0] : v;
-        }
-        if (this.ws?.readyState === WebSocket.OPEN) {
-          this.ws.send(JSON.stringify({
-            type: 'http.response',
-            request_id: requestId,
-            payload: { request_id: requestId, status: res.statusCode, headers: respHeaders, body },
-          }));
-        }
-      });
-    });
-
-    req.on('error', (err) => {
-      if (this.ws?.readyState === WebSocket.OPEN) {
-        this.ws.send(JSON.stringify({
-          type: 'http.response',
-          request_id: requestId,
-          payload: { request_id: requestId, status: 502, headers: { 'Content-Type': 'text/plain' }, body: `Local server error: ${err.message}` },
-        }));
-      }
-    });
-
-    if (reqBody) req.write(reqBody);
-    req.end();
+    const send = (out) => {
+      if (this.ws?.readyState !== 1) return; // the tunnel dropped meanwhile; the page asks again
+      this.ws.send(JSON.stringify({ type: 'http.response', request_id: requestId, payload: { request_id: requestId, ...out } }));
+    };
+    fetchLocal({ port, path: localPath, method, headers, body: reqBody }).then(({ status, headers: respHeaders, body }) => {
+      send(binary
+        ? { status, headers: respHeaders, body: body.toString('base64'), body_encoding: 'base64' }
+        : { status, headers: respHeaders, body: body.toString() });
+    }, (err) => send({ status: 502, headers: { 'Content-Type': 'text/plain' }, body: `Local server error: ${err.message}` }));
   }
 
   close() {
     this.running = false;
-    clearInterval(this._heartbeat);
     if (this.ws) this.ws.close();
   }
 }
@@ -691,47 +895,6 @@ async function apiCall(method, path, body) {
     throw new Error(`API error ${resp.status}: ${text}`);
   }
   return resp.json();
-}
-
-async function checkCallActive(callId) {
-  try {
-    const data = await apiCall('GET', `/v1/calls/${callId}`);
-    if (data.status === 'ended' || data.status === 'error') {
-      return { active: false, reason: data.end_reason || data.status };
-    }
-    return { active: true, reason: '' };
-  } catch {
-    return { active: false, reason: 'api_unreachable' };
-  }
-}
-
-function sleepMs(ms) { return new Promise(r => setTimeout(r, ms)); }
-
-async function reconnectWS(callId) {
-  const delays = [1, 5, 10, 30];
-  const wsURL = API_BASE.replace('https://', 'wss://').replace('http://', 'ws://');
-  const wsURI = `${wsURL}/v1/calls/${callId}/ws?api_key=${API_KEY}`;
-  for (let i = 0; i < delays.length; i++) {
-    emitErr(`WebSocket reconnecting in ${delays[i]}s (attempt ${i + 1}/${delays.length})...`);
-    await sleepMs(delays[i] * 1000);
-    const { active, reason } = await checkCallActive(callId);
-    if (!active) {
-      emitErr(`Call no longer active: ${reason}`);
-      return null;
-    }
-    try {
-      const newWs = new WebSocket(wsURI);
-      await new Promise((resolve, reject) => {
-        newWs.on('open', resolve);
-        newWs.on('error', reject);
-      });
-      emitErr('WebSocket reconnected successfully');
-      return newWs;
-    } catch (e) {
-      emitErr(`Reconnect attempt ${i + 1} failed: ${e.message}`);
-    }
-  }
-  return null;
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -769,9 +932,16 @@ async function main() {
       meet_url: opts.meetURL,
       bot_name: opts.name,
       mode: 'webpage-av-screenshare',
-      voice_strategy: 'direct',
+      voice_strategy: opts.collaborative ? 'collaborative' : 'direct',
       transcription: true,
     };
+    if (opts.collaborative) params.collaborative = opts.collaborative;
+    if (opts.realtime) {
+      // The realtime voice hears and transcribes the meeting itself.
+      params.voice_strategy = 'realtime';
+      params.transcription = false;
+      params.realtime = opts.realtime;
+    }
     if (opts.webpageURL) params.webpage_url = opts.webpageURL;
     if (opts.screenshareURL) params.screenshare_url = opts.screenshareURL;
     if (uiPort) params.ui_port = uiPort;
@@ -779,6 +949,8 @@ async function main() {
     if (opts.maxDuration > 0) params.max_duration = opts.maxDuration * 60000;
     if (opts.aloneTimeout > 0) params.alone_timeout = opts.aloneTimeout * 1000;
     if (opts.silenceTimeout > 0) params.silence_timeout = opts.silenceTimeout * 1000;
+    if (opts.reservationID) params.reservation_id = opts.reservationID;
+    if (opts.zoom) params.zoom = opts.zoom;
     call = await apiCall('POST', '/v1/calls', params);
   } catch (e) {
     emit({ event: 'error', message: e.message });
@@ -790,30 +962,44 @@ async function main() {
   const tunnelAccessKey = call.tunnel_access_key || '';
   const tunnelUrl = call.tunnel_url || '';
   emitErr(`Call created: ${callId}`);
-  emit({ event: 'call.created', call_id: callId, status: call.status || '' });
+  // The backend may adjust the name to what the meeting platform accepts
+  // (e.g. Microsoft Teams: letters, numbers, spaces and - _ . only); the bot
+  // joins under the returned name, so own-name matching uses it too.
+  const botName = call.bot_name || opts.name;
+  const created = { event: 'call.created', call_id: callId, status: call.status || '' };
+  if (botName !== opts.name) {
+    created.bot_name = botName;
+    created.bot_name_requested = opts.name;
+    emitErr(`Bot joins as "${botName}" (the meeting platform does not support some characters of "${opts.name}")`);
+  }
+  emit(created);
 
   // ── Start tunnel client if using local port ──
+  // With a public page the tunnel is only for what the agent shares from this computer.
+  const shareTunnelUrl = call.screenshare_tunnel_url || '';
   let tunnelClient = null;
   let tunnelBaseUrl = '';
-  if (tunnelId && tunnelAccessKey && uiPort) {
+  if (tunnelId && tunnelAccessKey && (uiPort || shareTunnelUrl)) {
     const tunnelWS = API_BASE.replace('https://', 'wss://').replace('http://', 'ws://');
     tunnelClient = new BridgeTunnelClient(
       `${tunnelWS}/internal/tunnel/connect`,
       tunnelId, tunnelAccessKey, uiPort, opts.screensharePort
     );
+    tunnelBaseUrl = shareTunnelUrl ? shareTunnelUrl.replace(/\/screenshare\/$/, '') : tunnelUrl.replace(/\/ui\/?$/, '');
     try {
       await tunnelClient.connect();
-      if (tunnelUrl.endsWith('/ui/')) tunnelBaseUrl = tunnelUrl.slice(0, -4);
-      else if (tunnelUrl.endsWith('/ui')) tunnelBaseUrl = tunnelUrl.slice(0, -3);
       emitErr('Tunnel client connected — waiting for bot to join');
     } catch (e) {
-      emit({ event: 'error', message: `Tunnel connection failed: ${e.message}` });
-      process.exit(1);
+      // The call is already open, so don't quit: the bot joins (or can share) once the tunnel is there.
+      emit({ event: 'error', message: `Tunnel connection failed: ${e.message}. Trying again.` });
+      tunnelClient._reconnect();
     }
   }
 
   // ── Screenshare state (tracks active/stopped for screenshare.swap) ──
-  const screenshareState = new ScreenshareState();
+  const screenshareState = new ScreenshareState(tunnelClient ? opts.screensharePort : 0);
+  // --screenshare-port: with a local page the bot shares it by itself; with a public page we ask.
+  let firstScreen = shareTunnelUrl && !opts.screenshareURL ? opts.screensharePort : 0;
 
   // ── Auto-thinking + VAD buffer ──
   // auto_thinking flips the avatar to "thinking" on every user.message so the
@@ -821,10 +1007,12 @@ async function main() {
   // next activity (see stdin dispatch) or by a 10s fallback. See AutoThinking
   // class above. `send` is bound to safeSend, defined below — the closure
   // resolves at call time (after safeSend is in scope).
-  const autoThinking = new AutoThinking((payload) => safeSend(payload));
-  const vad = new VADBuffer(opts.vadTimeout, async (speaker, text) => {
-    emit({ event: 'user.message', speaker, text });
-    await autoThinking.trigger();
+  // Collaborative: off — voice intelligence sends the real voice states.
+  // Realtime: off too — the backend sends thinking / speaking / listening.
+  const autoThinking = (opts.collaborative || opts.realtime) ? null : new AutoThinking((payload) => safeSend(payload));
+  const vad = new VADBuffer(opts.vadTimeout, async (speaker, text, timestamp) => {
+    emitTranscript({ event: 'user.message', speaker, text }, timestamp);
+    if (autoThinking) await autoThinking.trigger();
   });
 
   // ── Connect WebSocket ──
@@ -839,8 +1027,9 @@ async function main() {
   }
 
   // ── State ──
-  const botNameLower = opts.name.toLowerCase();
+  const botNameLower = botName.toLowerCase();
   let isSpeaking = false;
+  let ready = ''; // who told us that the bot is in: 'event' (call.bot_ready) or 'state' (call.state)
   let greeted = false;
   const participants = new Set();
   let done = false;
@@ -852,10 +1041,9 @@ async function main() {
   // by sender == bot_name alone is wrong — it drops legit human chat from
   // participants who happen to share the bot's display name. We instead match
   // on (sender == bot AND text equals something we just sent), with pop-on-
-  // match so each outbound chat consumes exactly one echo. maxlen=5 is plenty:
-  // FirstCall echoes within ~2-3s; entries don't need to live longer.
-  const sentChats = []; // ring buffer, manually capped at 5
-  const SENT_CHATS_MAX = 5;
+  // match so each outbound chat consumes exactly one echo. The echo
+  // comes once the message is posted.
+  const sentChats = []; // ring buffer, manually capped at SENT_CHATS_MAX
 
   // sleep helper used by safeSend's retry backoff.
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
@@ -905,7 +1093,10 @@ async function main() {
         // Re-check after gate wait: a long-parked task may have been
         // bypassed by an interrupt that fired while we waited.
         if (mySeq !== interruptSeq) return;
-        await safeSend(payload);
+        if (await safeSend(payload)) {
+          // Only in the file (the agent knows its own words): for the transcript.
+          emitFile({ event: 'bot.said', text: payload.text, timestamp: now() });
+        }
       })
       .catch(e => emitErr(`tts task: ${e.message || e}`));
   }
@@ -928,67 +1119,10 @@ async function main() {
     return false;
   }
 
-  // ── Stdin reader ──
-  const rl = createInterface({ input: process.stdin });
-  rl.on('line', async (line) => {
-    let cmd;
-    try { cmd = JSON.parse(line.trim()); } catch { return; }
-    const command = cmd.command || '';
-
-    // Auto-thinking cleanup: any agent activity ends the thinking state set
-    // by the VAD callback. tts.speak / set_state cancel silently (their own
-    // visual takes over); other commands cancel AND broadcast listening (no
-    // own visual). screenshot is a data-gathering input — leave thinking.
-    if (command === 'tts.speak' || command === 'set_state') {
-      autoThinking.cancelSilent();
-    } else if (command === 'send_chat' || command === 'screenshare.start' ||
-               command === 'screenshare.stop' || command === 'screenshare.swap' ||
-               command === 'webpage.open' || command === 'webpage.close' ||
-               command === 'raise_hand' || command === 'mic' || command === 'leave') {
-      await autoThinking.cancelAndClear();
-    }
-
-    if (command === 'tts.speak') {
-      // Sanitize + sentence-split. Multi-sentence text becomes N backend
-      // tts.speaks for pipelined Kokoro synthesis; the event loop aggregates
-      // the N backend tts.done events into ONE tts.done back to the agent.
-      // Single-sentence text bypasses the queue and forwards as today.
-      const text = sanitizeTtsText(cmd.text);
-      const sentences = splitSentences(text);
-      const voice = cmd.voice || opts.voice;
-      const speed = cmd.speed || 1.0;
-      if (sentences.length === 0) {
-        emit({ event: 'tts.done' });
-      } else if (sentences.length === 1) {
-        enqueueTts({ type: 'tts.speak', text: sentences[0], voice, speed });
-      } else {
-        batchQueue.push({ expected: sentences.length, received: 0, createdAt: Date.now() });
-        for (const sentence of sentences) {
-          enqueueTts({ type: 'tts.speak', text: sentence, voice, speed });
-        }
-      }
-
-    } else if (command === 'send_chat') {
-      const msgText = cmd.message || '';
-      // Track sent chat so we can suppress its echo when it bounces back via
-      // FirstCall as a chat.message event. ADD before forward so the echo
-      // always finds an entry to consume — see chat.message handler below.
-      if (msgText) {
-        sentChats.push(msgText);
-        if (sentChats.length > SENT_CHATS_MAX) sentChats.shift();
-      }
-      await safeSend({ type: 'meeting.send_chat', message: msgText });
-
-    } else if (command === 'raise_hand') {
-      await safeSend({ type: 'meeting.raise_hand' });
-
-    } else if (command === 'mic') {
-      await safeSend({ type: 'meeting.mic', action: cmd.action || 'on' });
-
-    } else if (command === 'screenshot') {
-      await safeSend({ type: 'screenshot.take', request_id: cmd.request_id || 'screenshot' });
-
-    } else if (command === 'screenshare.start') {
+  // ── Screenshare ──
+  // screenshare.start / stop / swap from the agent (run through screenshareState.run).
+  async function screenshareCommand(command, cmd) {
+    if (command === 'screenshare.start') {
       let url = cmd.url || '';
       const port = cmd.port || 0;
       if (port && tunnelClient && tunnelBaseUrl) {
@@ -1010,7 +1144,7 @@ async function main() {
       // appending ?_acv would break signed URLs (S3 pre-signed, Vimeo private,
       // Power BI secure embed, etc.) where the signature covers the query.
       if (url) {
-        screenshareState.markStarting();
+        screenshareState.markStarting(tunnelClient && tunnelBaseUrl ? port : 0);
         await safeSend({ type: 'screenshare.start', url });
       } else {
         emit({ event: 'screenshare.error', message: "screenshare.start requires 'url' or 'port'" });
@@ -1057,10 +1191,152 @@ async function main() {
         // External URL — pass through unchanged. See comment in screenshare.start.
         finalUrl = newUrl;
       }
-      screenshareState.markStarting();
+      screenshareState.markStarting(tunnelClient && tunnelBaseUrl ? newPort : 0);
       await safeSend({ type: 'screenshare.start', url: finalUrl });
+    }
+  }
+
+  // The tunnel is back after a network drop: share the local page again if it was
+  // being shared (a page loaded during the drop shows an error and does not reload
+  // by itself). Once per drop.
+  async function reshareAfterDrop() {
+    const state = screenshareState;
+    if (!state.active || !state.port) return; // nothing shared, or a public URL, which doesn't use the tunnel
+    const starts = state.starts;
+    while (state.botAway || !(await socketAnswers(ws))) { // needs the command line and the bot
+      if (done) return;
+      await sleep(1000);
+    }
+    await state.run(async () => {
+      // The agent stopped it or shared something else meanwhile?
+      if (done || !state.active || !state.port || state.starts !== starts) return;
+      const port = state.port;
+      if (!(await isPortReachable(port))) {
+        emit({ event: 'screenshare.error', message: `localhost:${port} is not reachable. Is your local server running?` });
+        return;
+      }
+      emitErr(`Connection is back — sharing localhost:${port} again`);
+      state.resharing = true;
+      try {
+        const stopped = state.waitStopped(5000);
+        await safeSend({ type: 'screenshare.stop' });
+        if (!(await stopped)) emitErr('re-share: stop timeout (5s) — proceeding anyway');
+        tunnelClient.screensharePort = port;
+        state.markStarting(port);
+        await safeSend({ type: 'screenshare.start', url: cacheBustedUrl(tunnelBaseUrl + '/screenshare/') });
+      } finally {
+        state.resharing = false;
+      }
+    });
+  }
+  if (tunnelClient) tunnelClient.onReconnect = reshareAfterDrop;
+
+  // ── Stdin reader ──
+  const rl = createInterface({ input: process.stdin });
+  rl.on('line', async (line) => {
+    let cmd;
+    try { cmd = JSON.parse(line.trim()); } catch { return; }
+    if (!cmd || typeof cmd !== 'object') return;
+    // Accept both the `command` shorthand and the raw API `type` form; resolve
+    // aliases (e.g. meeting.mic -> mic). See stdin-commands.js.
+    const command = stdinCommandName(cmd);
+    const requestId = cmd.request_id || '';
+
+    // Realtime: the bot talks by itself; only inject.natural, voice.context_update
+    // and tasks.set steer it. Everything else voice-related is refused here.
+    if (opts.realtime && REALTIME_REFUSED.includes(command)) {
+      emitCommandError(command, REALTIME_REFUSED_MSG, requestId);
+      if (command === 'tts.speak') emit({ event: 'tts.error', reason: 'not_in_realtime', message: REALTIME_REFUSED_MSG });
+      return;
+    }
+
+    // Voice intelligence commands: collaborative / realtime. Forwarded as-is;
+    // the reply is the backend's command.ack / command.error.
+    if (VOICE_COMMANDS.includes(command)) {
+      if (opts.collaborative || opts.realtime) {
+        await safeSend(voiceCommandPayload(cmd, command));
+      } else {
+        emitCommandError(command, `${command} needs --voice-strategy collaborative or realtime`, requestId);
+      }
+      return;
+    }
+
+    // Collaborative: voice intelligence is the bot's voice.
+    if (opts.collaborative && command === 'tts.speak') {
+      emitCommandError(command, 'In collaborative mode the bot speaks through voice intelligence: '
+        + 'use inject.verbatim (exact words) or inject.natural.', requestId);
+      return;
+    }
+
+    // Auto-thinking cleanup: any agent activity ends the thinking state set
+    // by the VAD callback. tts.speak / set_state cancel silently (their own
+    // visual takes over); other commands cancel AND broadcast listening (no
+    // own visual). screenshot is a data-gathering input — leave thinking.
+    if (!autoThinking) {
+      // collaborative — no auto-thinking
+    } else if (command === 'tts.speak' || command === 'set_state') {
+      autoThinking.cancelSilent();
+    } else if (command === 'send_chat' || command === 'screenshare.start' ||
+               command === 'screenshare.stop' || command === 'screenshare.swap' ||
+               command === 'webpage.open' || command === 'webpage.close' ||
+               command === 'raise_hand' || command === 'mic' || command === 'leave') {
+      await autoThinking.cancelAndClear();
+    }
+
+    if (command === 'tts.speak') {
+      emitCommandAck(command, requestId);
+      // Sanitize + sentence-split. Multi-sentence text becomes N backend
+      // tts.speaks for pipelined Kokoro synthesis; the event loop aggregates
+      // the N backend tts.done events into ONE tts.done back to the agent.
+      // Single-sentence text bypasses the queue and forwards as today.
+      const text = sanitizeTtsText(cmd.text);
+      const sentences = splitSentences(text);
+      const voice = cmd.voice || opts.voice;
+      const speed = cmd.speed || 1.0;
+      if (sentences.length === 0) {
+        emit({ event: 'tts.done' });
+      } else if (sentences.length === 1) {
+        enqueueTts({ type: 'tts.speak', text: sentences[0], voice, speed });
+      } else {
+        batchQueue.push({ expected: sentences.length, received: 0, createdAt: Date.now() });
+        for (const sentence of sentences) {
+          enqueueTts({ type: 'tts.speak', text: sentence, voice, speed });
+        }
+      }
+
+    } else if (command === 'send_chat') {
+      emitCommandAck(command, requestId);
+      const msgText = cmd.message || '';
+      // Track sent chat so we can suppress its echo when it bounces back via
+      // FirstCall as a chat.message event. ADD before forward so the echo
+      // always finds an entry to consume — see chat.message handler below.
+      if (msgText) {
+        sentChats.push(msgText);
+        if (sentChats.length > SENT_CHATS_MAX) sentChats.shift();
+      }
+      const chat = { type: 'meeting.send_chat', message: msgText };
+      if (requestId) chat.request_id = requestId; // comes back in chat.failed
+      if (await safeSend(chat) && msgText) emitFile({ event: 'bot.chat', message: msgText, timestamp: now() });
+
+    } else if (command === 'raise_hand') {
+      emitCommandAck(command, requestId);
+      await safeSend({ type: 'meeting.raise_hand' });
+
+    } else if (command === 'mic') {
+      emitCommandAck(command, requestId);
+      armMicResult(cmd.action || 'on');
+      await safeSend({ type: 'meeting.mic', action: cmd.action || 'on' });
+
+    } else if (command === 'screenshot') {
+      emitCommandAck(command, requestId);
+      await safeSend({ type: 'screenshot.take', request_id: requestId || 'screenshot' });
+
+    } else if (['screenshare.start', 'screenshare.stop', 'screenshare.swap'].includes(command)) {
+      emitCommandAck(command, requestId);
+      await screenshareState.run(() => screenshareCommand(command, cmd)); // waits for a re-share after a drop to finish
 
     } else if (command === 'webpage.open') {
+      emitCommandAck(command, requestId);
       const port = cmd.port || 0;
       if (port && tunnelClient && tunnelBaseUrl) {
         tunnelClient.webpagePort = port;
@@ -1072,13 +1348,16 @@ async function main() {
       }
 
     } else if (command === 'webpage.close') {
+      emitCommandAck(command, requestId);
       if (tunnelClient) tunnelClient.webpagePort = 0;
       emit({ event: 'webpage.closed' });
 
     } else if (command === 'set_state') {
+      emitCommandAck(command, requestId);
       await safeSend({ type: 'voice.state_update', state: cmd.state || 'listening' });
 
     } else if (command === 'tasks.set') {
+      emitCommandAck(command, requestId);
       // Update the work-in-progress task list. Avatar template polls
       // /tasks.json every 2s and renders below the status. Independent of
       // all state machines — separate UI layer for "what the bot is working
@@ -1088,15 +1367,39 @@ async function main() {
       if (templateState) {
         templateState.currentTasks = tasks;
       }
+      // The realtime voice answers "what are you working on?" from it.
+      if (opts.realtime) await safeSend({ type: 'tasks.set', tasks: rawTasks.slice(0, 10) });
 
     } else if (command === 'leave') {
+      emitCommandAck(command, requestId);
       await safeSend({ type: 'meeting.leave' });
       done = true;
+      await makeSureCallEnded({ apiBase: API_BASE, apiKey: API_KEY, callId, log: emitErr });
+      cleanup();
+    } else {
+      emitCommandError(command || '<missing>', 'unknown bridge stdin command', requestId);
     }
   });
 
+  function shareFirstScreen() {
+    if (!firstScreen) return;
+    const port = firstScreen;
+    firstScreen = 0; // once
+    screenshareState.run(() => screenshareCommand('screenshare.start', { port }));
+  }
+
+  function botIsIn(event, from) {
+    const told = ready;
+    if (from === 'state' && told) return;
+    ready = from;
+    if (told === 'state') return; // both arrived: the agent knows already
+    emit(botReadyEvent(event, callId));
+    emitErr('Bot joined the meeting' + (event.zoom_name ? ` on behalf of ${event.zoom_name}` : ''));
+  }
+
   // ── Wire up WebSocket event handlers ──
   function wireWS(socket) {
+    keepAlive(socket);
     socket.on('open', () => emitErr('WebSocket connected'));
 
     socket.on('message', async (data) => {
@@ -1112,15 +1415,34 @@ async function main() {
         emit({ event: 'call.bot_waiting_room', call_id: callId });
         emitErr('Bot is in the waiting room — waiting to be admitted');
       } else if (eventType === 'call.bot_ready') {
-        emit({ event: 'call.bot_ready', call_id: callId });
-        emitErr('Bot joined the meeting');
+        botIsIn(event, 'event');
+        shareFirstScreen();
+      } else if (eventType === 'call.state') {
+        // Sent on every connect, so it also tells us when we missed call.bot_ready.
+        if (event.status === 'bot_ready') {
+          botIsIn(event, 'state');
+          shareFirstScreen();
+        }
+      } else if (eventType === 'call.zoom_rejoining') {
+        // Zoom: the person the bot joined for left; Zoom removed the bot.
+        screenshareState.botAway = true;
+        emit({ event: 'call.zoom_rejoining', call_id: callId, rejoin_until: event.rejoin_until || '' });
+        emitErr('Zoom: the person the bot joined for left; the bot is out and rejoins when they are back (up to 5 minutes)');
+      } else if (eventType === 'call.zoom_rejoined') {
+        screenshareState.botAway = false;
+        emit({ event: 'call.zoom_rejoined', call_id: callId, zoom_name: event.zoom_name || '' });
+        emitErr('Zoom: the bot is back in the meeting');
+      } else if (eventType === 'call.reservation') {
+        // Only with --reservation-id: claimed = fast reserved start, else a normal start.
+        emit({ event: 'call.reservation', call_id: callId, reservation_id: event.reservation_id || '', result: event.result || '' });
+        emitErr(`Reservation: ${event.result || ''}`);
       } else if (eventType === 'participant.joined') {
         const p = event.participant || {};
         const name = p.name || event.name || 'Unknown';
         participants.add(name);
         emit({ event: 'participant.joined', name });
         emitErr(`Participant joined: ${name}`);
-        if (!greeted && name.toLowerCase() !== botNameLower) {
+        if (!greeted && !opts.collaborative && !opts.realtime && name.toLowerCase() !== botNameLower) {
           greeted = true;
           emit({
             event: 'greeting.prompt', participant: name,
@@ -1132,6 +1454,15 @@ async function main() {
         const name = p.name || event.name || 'Unknown';
         participants.delete(name);
         emit({ event: 'participant.left', name });
+      } else if (eventType === 'transcript.final' && opts.realtime) {
+        // Realtime: each line is already a whole utterance (the backend detects them);
+        // agent.request carries them. Live lines: --output file, stdout on request.
+        const speakerObj = event.speaker || {};
+        const speaker = typeof speakerObj === 'object' ? (speakerObj.name || 'Unknown') : String(speakerObj);
+        const text = (event.text || '').trim();
+        if (!text) return;
+        const line = { event: 'user.message', speaker, text };
+        emitTranscript(line, event.timestamp, opts.transcriptEvents);
       } else if (eventType === 'transcript.final') {
         // Drive the barge-in state machine: STT just decided utterance ended.
         bargeIn.onFinal();
@@ -1144,7 +1475,7 @@ async function main() {
         // botName: a participant who shares the bot's display name is still
         // a real human and the agent must hear them.
         if (!text) return;
-        vad.onTranscriptFinal(speaker, text);
+        vad.onTranscriptFinal(speaker, text, event.timestamp);
       } else if (eventType === 'transcript.partial') {
         // Drive the barge-in state machine: STT detected speech.
         bargeIn.onPartial();
@@ -1167,13 +1498,13 @@ async function main() {
             // suppress (echo)
           } else {
             // bot-named participant sent a NEW chat — forward
-            emit({ event: 'chat.received', sender, message });
+            emitTranscript({ event: 'chat.received', sender, message }, event.timestamp);
           }
         } else {
-          emit({ event: 'chat.received', sender, message });
+          emitTranscript({ event: 'chat.received', sender, message }, event.timestamp);
         }
       } else if (eventType === 'screenshare.started') {
-        screenshareState.markStarting();  // idempotent confirmation
+        screenshareState.markStarted();  // idempotent confirmation
         emit({ event: 'screenshare.started', url: event.url || '' });
         emitErr('Screenshare started');
       } else if (eventType === 'screenshare.stopped') {
@@ -1182,12 +1513,20 @@ async function main() {
           // Now safe to clear — no more in-flight /screenshare/* fetches.
           tunnelClient.screensharePort = 0;
         }
-        emit({ event: 'screenshare.stopped' });
-        emitErr('Screenshare stopped');
+        if (!screenshareState.resharing) {
+          emit({ event: 'screenshare.stopped' });
+          emitErr('Screenshare stopped');
+        }
       } else if (eventType === 'screenshare.error') {
         screenshareState.markStopped();  // unblock waiters from a failed start/stop
         emit({ event: 'screenshare.error', message: event.message || 'unknown' });
         emitErr(`Screenshare error: ${event.message || ''}`);
+      } else if (eventType === 'chat.failed') {
+        emit(chatFailed(event, sentChats)); // chat.sent is not forwarded
+      } else if (eventType === 'command.error' && event.command === 'meeting.send_chat') {
+        emit(backendReply({ ...event, command: 'send_chat' }));
+      } else if (eventType === 'meeting.mic.result') {
+        emitMicResult(event);
       } else if (eventType === 'screenshot.result') {
         emit({ event: 'screenshot.result', data: event.data || '', width: event.width || 0, height: event.height || 0, request_id: event.request_id || '' });
       } else if (eventType === 'tts.started') {
@@ -1228,10 +1567,36 @@ async function main() {
           played: event.played || [],
           not_played: event.not_played || [],
         });
-        // Flip the avatar to "interrupted" (red). No auto-clear: the next
-        // event takes over (auto-thinking on user.message, backend auto-
-        // speaking on next tts.speak, or agent set_state). Last-write-wins.
-        await safeSend({ type: 'voice.state_update', state: 'interrupted' });
+        // Flip the avatar to "interrupted" (red). The page itself goes back to
+        // "listening" after 3 s unless the next event comes first (auto-thinking
+        // on user.message, backend auto-speaking on next tts.speak, set_state).
+        // Realtime: the voice sets the avatar state itself.
+        if (!opts.realtime) await safeSend({ type: 'voice.state_update', state: 'interrupted' });
+      } else if ((eventType === 'command.ack' || eventType === 'command.error')
+                 && (VOICE_COMMANDS.includes(event.command)
+                     || (eventType === 'command.error' && event.command === 'tasks.set'))) {
+        // ── Collaborative voice intelligence ── (the barge-in gate, raise-hand
+        // and the red interrupted state above only act on tts.speak, so they
+        // never run in collaborative.)
+        emit(backendReply(event));
+      } else if (eventType === 'voice.text') {
+        const line = { event: 'voice.text', text: event.text || '' };
+        // Realtime: stdout only on request, it is in agent.request's transcript anyway.
+        emitTranscript(line, event.timestamp, !opts.realtime || opts.transcriptEvents);
+      } else if (eventType === 'voice.state') {
+        // Chatty (every state change) — only with --voice-events.
+        if ((opts.collaborative || opts.realtime) && opts.voiceEvents) emit({ event: 'voice.state', state: event.state || '' });
+      } else if (eventType === 'agent.request' && opts.realtime) {
+        emit({ event: 'agent.request', request_id: event.request_id || '', question: event.question || '',
+          transcript: event.transcript || [] });
+      } else if (eventType === 'agent.leave_request' && opts.realtime) {
+        emit({ event: 'agent.leave_request', request_id: event.request_id || '', reason: event.reason || '',
+          hint: LEAVE_REQUEST_HINT });
+      } else if (eventType === 'call.degraded' || eventType === 'call.recovered') {
+        const out = { event: eventType, reason: event.reason || '' };
+        if (eventType === 'call.degraded' && opts.collaborative) out.hint = DEGRADED_HINT;
+        if (eventType === 'call.degraded' && opts.realtime) out.hint = REALTIME_DEGRADED_HINT;
+        emit(out);
       } else if (eventType === 'call.max_duration_warning') {
         emit({ event: 'call.max_duration_warning', minutes_remaining: event.minutes_remaining || 5 });
         emitErr(`Warning: call will end in ${event.minutes_remaining || 5} minutes (max duration)`);
@@ -1240,8 +1605,8 @@ async function main() {
         emitErr(`Warning: credits low — estimated ${event.estimated_minutes_remaining || 0} minutes remaining`);
       } else if (eventType === 'call.ended') {
         const reason = event.reason || 'unknown';
-        emit({ event: 'call.ended', reason });
-        emitErr(`Call ended: ${reason}`);
+        emit(callEndedEvent(event));
+        emitErr(`Call ended: ${reason}` + (event.message ? ` — ${event.message}` : ''));
         done = true;
         cleanup();
       }
@@ -1250,10 +1615,13 @@ async function main() {
     socket.on('close', async () => {
       if (done) return;
       emitErr('WebSocket disconnected, checking call status...');
-      const newWs = await reconnectWS(callId);
+      const newWs = await reconnectCall({ apiBase: API_BASE, apiKey: API_KEY, callId, isDone: () => done, log: emitErr });
+      if (done) return; // the agent left meanwhile
       if (newWs) {
         ws = newWs;
         wireWS(ws);
+        // A call.zoom_rejoined sent during the drop never reached us: don't wait for it.
+        screenshareState.botAway = false;
         emitErr('Resuming event stream');
       } else {
         emit({ event: 'call.ended', reason: 'connection_lost' });

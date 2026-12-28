@@ -432,9 +432,9 @@ duration_seconds = base64_decoded_bytes / (24000 * 2)
 ## Troubleshooting
 
 **No audio playing:**
-- Check browser console for AudioContext errors
-- Browser autoplay policy may block audio until user interaction
-- Fix: add a "Click to start" button that creates the AudioContext
+- Check the console for AudioContext errors
+- Never wait for a click: nobody can click in the bot's browser, so a "Click to start" button means no sound at all
+- If the context is paused (`ctx.state === 'suspended'`), call `ctx.resume()` in your code (`AgentCallAudio` does this)
 
 **Gaps between chunks:**
 - Use AgentCallAudio or implement proper queue scheduling
@@ -446,5 +446,5 @@ duration_seconds = base64_decoded_bytes / (24000 * 2)
 
 **Echo/feedback:**
 - The browser's audio output is captured by FirstCall (meeting infrastructure)
-- If your page also captures microphone input, you'll get feedback
-- Solution: don't capture microphone in your webpage — FirstCall (meeting infrastructure) handles meeting audio separately
+- Use the microphone (`getUserMedia`) only if your page listens to the meeting itself, like the `voice-agent` template
+- Never play the microphone's sound back: it is the meeting. A page that only shows an avatar doesn't need the microphone

@@ -81,7 +81,7 @@ def save_meeting_log(call_id: str, participants: List[str], transcript: List[dic
     now = datetime.now()
     filename = output_file or f"meeting-log-{now.strftime('%Y-%m-%d-%H%M')}.md"
 
-    with open(filename, "w") as f:
+    with open(filename, "w", encoding="utf-8") as f:
         f.write(f"# Meeting Log — {now.strftime('%Y-%m-%d %H:%M')}\n\n")
         f.write(f"**Call ID:** {call_id}  \n")
         f.write(f"**End reason:** {end_reason}  \n\n")
@@ -116,6 +116,10 @@ async def run_assistant(call: dict, output_file: Optional[str]):
     ws_url = call["ws_url"]
     if ws_url.startswith("https://"):
         ws_url = ws_url.replace("https://", "wss://")
+    elif ws_url.startswith("http://"):
+        ws_url = ws_url.replace("http://", "ws://")
+    sep = "&" if "?" in ws_url else "?"
+    authed_ws_url = ws_url if "api_key=" in ws_url else f"{ws_url}{sep}api_key={API_KEY}"
 
     transcript = []
     participants = set()
@@ -125,7 +129,7 @@ async def run_assistant(call: dict, output_file: Optional[str]):
     print(f"Connecting to WebSocket: {ws_url}")
 
     try:
-        async with websockets.connect(ws_url) as ws:
+        async with websockets.connect(authed_ws_url) as ws:
             print("Connected. Waiting for bot to join...\n")
 
             async for msg in ws:
@@ -140,16 +144,20 @@ async def run_assistant(call: dict, output_file: Optional[str]):
 
                 # ── Participants ──
                 elif event_type == "participant.joined":
-                    name = event.get("name", "Unknown")
+                    p = event.get("participant")
+                    name = (p.get("name") if isinstance(p, dict) else None) or event.get("name") or "Unknown"
                     participants.add(name)
                     print(f"  + {name} joined")
 
                 elif event_type == "participant.left":
-                    print(f"  - {event.get('name', 'Unknown')} left")
+                    p = event.get("participant")
+                    name = (p.get("name") if isinstance(p, dict) else None) or event.get("name") or "Unknown"
+                    print(f"  - {name} left")
 
                 # ── Transcripts (agent sees finals only in collaborative mode) ──
                 elif event_type == "transcript.final":
-                    speaker = event.get("speaker", "Unknown")
+                    raw_speaker = event.get("speaker")
+                    speaker = raw_speaker.get("name", "Unknown") if isinstance(raw_speaker, dict) else str(raw_speaker or "Unknown")
                     text = event.get("text", "")
                     timestamp = event.get("timestamp", "")
                     participants.add(speaker)

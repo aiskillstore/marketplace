@@ -9,8 +9,8 @@
   .container { text-align: center; }
   canvas { display: block; margin: 0 auto; }
   .name { color: #e0e0e0; font-size: 22px; font-weight: 500; margin-top: 16px; letter-spacing: 0.5px; }
-  .status { color: #666; font-size: 15px; margin-top: 10px; text-transform: uppercase; letter-spacing: 1.5px; }
-  #tasks { margin-top: 14px; font-size: 13px; color: #777; line-height: 1.7; }
+  .status { color: #9a9a9a; font-size: 15px; margin-top: 10px; text-transform: uppercase; letter-spacing: 1.5px; }
+  #tasks { margin-top: 14px; font-size: 13px; color: #9a9a9a; line-height: 1.7; }
   #tasks div { opacity: 1; transition: opacity 400ms ease; padding: 1px 0; }
   #tasks div.fading { opacity: 0; }
 </style>
@@ -92,29 +92,35 @@ draw();
 const wsURL = params.get('ws');
 let ws = null;
 
+// "Interrupted" is a short signal: after 3 s the label goes back to what the bot is doing now.
+const INTERRUPTED_MS = 3000;
+let interruptedTimer = null;
+function setLabel(next) {
+  clearTimeout(interruptedTimer);
+  if (next === 'interrupted') {
+    interruptedTimer = setTimeout(() => setLabel(audioPlayer.isPlaying() ? 'speaking' : 'listening'), INTERRUPTED_MS);
+  }
+  state = next;
+  statusEl.textContent = next.replace(/_/g, ' ');
+}
 const audioPlayer = new AgentCallAudio({
   onStateChange: (playing) => {
     audioLevel = playing ? 0.5 : 0;
     // Audio player controls speaking/listening state (server sends too early)
     if (playing) {
-      state = 'speaking';
-      statusEl.textContent = 'speaking';
+      setLabel('speaking');
     } else {
-      state = 'listening';
-      statusEl.textContent = 'listening';
+      setLabel('listening');
     }
   },
   onSuspensionStart: () => {
-    state = 'interrupted';
-    statusEl.textContent = 'interrupted';
+    setLabel('interrupted');
   },
   onSuspensionEnd: () => {
-    state = 'speaking';
-    statusEl.textContent = 'speaking';
+    setLabel('speaking');
   },
   onInterrupted: (info) => {
-    state = 'interrupted';
-    statusEl.textContent = 'interrupted';
+    setLabel('interrupted');
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: 'tts.interrupted', ...info }));
     }
@@ -124,7 +130,9 @@ const audioPlayer = new AgentCallAudio({
 if (wsURL) {
   ws = new WebSocket(wsURL);
   ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
     if (msg.event === 'voice.state' || msg.type === 'voice.state') {
       const newState = msg.state || 'listening';
       // Ignore server's listening reset if audio is still playing
@@ -133,8 +141,7 @@ if (wsURL) {
       if (audioPlayer.interrupted && (newState === 'speaking' || newState === 'listening')) {
         return;
       }
-      state = newState;
-      statusEl.textContent = state.replace(/_/g, ' ');
+      setLabel(newState);
     }
     if (msg.audio_level !== undefined) {
       audioLevel = msg.audio_level;

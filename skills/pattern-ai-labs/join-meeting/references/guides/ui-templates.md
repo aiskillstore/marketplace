@@ -4,8 +4,8 @@ Pre-built HTML pages for giving your bot a visual presence in meetings, with zer
 
 ## What Templates Are
 
-- Pre-built HTML pages hosted by AgentCall at `/templates/{name}/`
-- Used with `--template orb` (starts a local server + tunnel automatically)
+- Pre-built HTML pages in the skill's `ui-templates/` folder
+- Used with `bridge-visual.py` / `bridge-visual.js` and `--template orb` (starts a local server + tunnel automatically). `run.sh` has no `--template`
 - FirstCall (meeting infrastructure) loads the page in the rendering environment and renders it as the bot's video feed
 - Templates connect to AgentCall's WebSocket for real-time events and audio
 
@@ -15,21 +15,45 @@ When you pass `--template`, the bridge script starts a local HTTP server and tun
 
 ## Template Reference
 
-### 1. orb — Animated Pulsing Orb
+### pattern — Radial Sunburst (default)
 
-Canvas-based animated orb that changes color for all 7 voice states.
+16 spokes that pulse in the color of the current state, with a readable label ("Listening",
+"Thinking") and the agent's task list (`tasks.set`). Flat, dark backgrounds that survive video
+compression well. Shows no name.
 
-**Visual behavior:**
-- Blue (listening) -> light blue (actively listening) -> purple (thinking) -> yellow (waiting) -> green (speaking) -> red (interrupted) -> teal (follow-up)
-- Audio level reactive: pulses faster when the bot is speaking
-
-**Best for:** Simple visual presence, minimal branding.
+**Best for:** Most meetings; this is what you get without `--template`.
 
 **Query params:** `?ws=<url>`
 
 ---
 
-### 2. avatar — Circular Avatar with Voice States
+### ring — Neon Ring
+
+A glowing ring that pulses in the color of the current state, with the bot's name, a status text and
+the agent's task list.
+
+**Best for:** A simple look with the bot's name.
+
+**Query params:** `?ws=<url>&name=<bot_name>`
+
+---
+
+### orb — Animated Pulsing Orb
+
+Canvas-based animated orb that changes color for all 7 voice states.
+
+**Visual behavior:**
+- Blue (listening) -> light blue (actively listening) -> purple (thinking) -> yellow (waiting) -> green (speaking) -> red (interrupted) -> teal (follow-up)
+- Pulses faster when the bot is speaking
+- Shows the bot's name and the agent's task list
+
+**Best for:** Simple visual presence, minimal branding.
+
+**Query params:** `?ws=<url>&name=<bot_name>`
+
+---
+
+### avatar — Circular Avatar with Voice States
 
 Displays a circular image with the bot name below. Status text shows a human-readable state label ("Listening", "Thinking...", "Speaking", etc.).
 
@@ -51,7 +75,7 @@ Displays a circular image with the bot name below. Status text shows a human-rea
 
 ---
 
-### 3. dashboard — Meeting Monitor
+### dashboard — Meeting Monitor
 
 Two-column layout: participants (left) and live transcript (right).
 
@@ -68,7 +92,7 @@ Two-column layout: participants (left) and live transcript (right).
 
 ---
 
-### 4. blank — Minimal Placeholder
+### blank — Minimal Placeholder
 
 Bot name centered on a black background. No visual feedback for voice states. Plays audio via AgentCallAudio.
 
@@ -78,7 +102,7 @@ Bot name centered on a black background. No visual feedback for voice states. Pl
 
 ---
 
-### 5. voice-agent — Mic-Enabled Voice Agent Base
+### voice-agent — Mic-Enabled Voice Agent Base
 
 Auto-starts microphone on page load (`getUserMedia`). Shows mic status (listening/speaking/error). Includes basic energy-based interruption detection.
 
@@ -101,10 +125,10 @@ All 7 states used by the collaborative voice strategy:
 | `thinking` | Preparing response from context | 1-5s typically | Purple |
 | `waiting_to_speak` | Response ready, waiting for silence | Until silence | Yellow |
 | `speaking` | Outputting audio | Until done or interrupted | Green |
-| `interrupted` | Stopped mid-speech | Until evaluation done | Red |
+| `interrupted` | Stopped mid-speech | 3 s, then `listening` (or the next state) | Red |
 | `contextually_aware` | Follow-up window (no name needed) | 20 seconds | Teal |
 
-Templates that visualize voice states (`orb`, `avatar`) listen for `voice.state` WebSocket events and update their appearance accordingly.
+Templates that visualize voice states (`pattern`, `ring`, `orb`, `avatar`) listen for `voice.state` WebSocket events and update their appearance accordingly.
 
 ---
 
@@ -160,7 +184,7 @@ startMic();
 
 ### When You Do NOT Need Mic
 
-- Templates that only show visuals (`orb`, `avatar`, `blank`) -- audio comes from AgentCall's TTS pipeline
+- Templates that only show visuals (`pattern`, `ring`, `orb`, `avatar`, `blank`) -- audio comes from AgentCall's TTS pipeline
 - Pages that only play audio, not listen
 - `dashboard` template (observer only)
 
@@ -170,7 +194,8 @@ startMic();
 
 | Want to... | Use template |
 |---|---|
-| Simple visual presence | `orb` |
+| A good default | `pattern` |
+| Simple look with the bot's name | `ring` or `orb` |
 | Branded avatar with name | `avatar` |
 | Monitor meeting (debug) | `dashboard` |
 | Just need placeholder video | `blank` |
@@ -187,6 +212,6 @@ If the built-in templates do not fit your needs, create your own page:
 2. Read the `?ws=` query param and connect to the WebSocket — the backend appends this automatically when loading your page
 3. Handle events: `voice.state`, `tts.webpage_audio`, `tts.audio_clear`
 4. If building a voice agent: call `getUserMedia` on page load (see above)
-5. Host locally (`--ui-port 3000`) or publicly (`--webpage-url`)
+5. Host locally (`--ui-port 3000`) or publicly (`--webpage-url`). For local hosting, reference your files with **relative paths** (`app.js`, `fetch('data.json')`), not `/app.js`: the tunnel serves the page under a per-call prefix, and absolute paths miss it. Images, fonts and POST bodies pass through the tunnel unchanged.
 
 See the [Webpage Audio Guide](webpage-audio.md) for details on the `AgentCallAudio` player and audio event handling.

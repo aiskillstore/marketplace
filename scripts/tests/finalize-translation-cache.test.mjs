@@ -305,7 +305,9 @@ test('workflow DAG has one serialized finalizer and no fire-and-forget warm', ()
 
   assert.match(sync, /^  finalize-english-cache:/m);
   assert.match(sync, /vars\.CACHE_FINALIZER_AUTOMATION_ENABLED == 'true'/);
-  assert.match(sync, /synced_skill_count: \$\{\{ steps\.synced-plan\.outputs\.skill_count \}\}/);
+  // An all-quarantined push skips the slug plan and must still report zero.
+  assert.match(sync, /id: synced-plan\s+if: steps\.changes\.outputs\.skip_sync != 'true' && steps\.sync\.outputs\.synced_count != '0'/);
+  assert.match(sync, /synced_skill_count: \$\{\{ steps\.synced-plan\.outputs\.skill_count \|\| steps\.sync\.outputs\.synced_count \}\}/);
   assert.match(sync, /echo "skill_count=\$SLUG_COUNT" >> "\$GITHUB_OUTPUT"/);
   assert.match(
     sync,

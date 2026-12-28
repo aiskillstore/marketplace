@@ -542,7 +542,7 @@ test('recovery workflow is secret-minimal, bounded, and retains evidence for 90 
   assert.match(WORKFLOW, /permissions:\n  actions: read\n  contents: read/);
   assert.match(WORKFLOW, /github\.event\.workflow_run\.conclusion == 'cancelled'/);
   assert.match(WORKFLOW, /workflow_run\.event == 'workflow_run'.*workflow_run\.event == 'workflow_dispatch'/s);
-  assert.match(WORKFLOW, /runs-on: ubuntu-latest/);
+  assert.match(WORKFLOW, /runs-on:\n      group: ci-marketplace-main$/m);
   assert.match(WORKFLOW, /persist-credentials: false/);
   assert.doesNotMatch(WORKFLOW, /actions\/download-artifact@/);
   assert.match(WORKFLOW, /artifacts\?per_page=100/);

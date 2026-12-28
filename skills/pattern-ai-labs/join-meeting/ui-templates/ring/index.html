@@ -76,12 +76,14 @@ const states = {
 
 let currentState = 'listening';
 let phase = 0;
+let rafId = null;
 
 function getStateConfig() {
   return states[currentState] || states.listening;
 }
 
 function draw() {
+  rafId = null;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
   const cx = canvas.width / 2;
@@ -95,10 +97,9 @@ function draw() {
   let scale = 1;
   if (config.pulse) {
     scale = 1 + Math.sin(phase) * config.amount;
-    phase += config.speed;
+    phase = (phase + config.speed) % (Math.PI * 2);
   } else {
-    // Smoothly return to 1
-    phase *= 0.95;
+    phase = 0;
   }
 
   const radius = baseRadius * scale;
@@ -132,13 +133,17 @@ function draw() {
   ctx.arc(cx, cy, radius - 6, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Update status color to match ring
-  statusEl.style.color = `rgb(${r},${g},${b})`;
-
-  requestAnimationFrame(draw);
+  // Only keep a 60fps rAF loop running while the active state pulses.
+  if (config.pulse) {
+    rafId = requestAnimationFrame(draw);
+  }
 }
 
-draw();
+function scheduleDraw() {
+  if (rafId === null) {
+    rafId = requestAnimationFrame(draw);
+  }
+}
 
 // WebSocket
 const wsURL = params.get('ws');
@@ -168,16 +173,30 @@ const audioPlayer = new AgentCallAudio({
   }
 });
 
+// "Interrupted" is a short signal: after 3 s the label goes back to what the bot is doing now.
+const INTERRUPTED_MS = 3000;
+let interruptedTimer = null;
 function setState(state) {
-  currentState = state;
-  const config = states[state] || states.listening;
+  clearTimeout(interruptedTimer);
+  if (state === 'interrupted') {
+    interruptedTimer = setTimeout(() => setState(audioPlayer.isPlaying() ? 'speaking' : 'listening'), INTERRUPTED_MS);
+  }
+  currentState = Object.prototype.hasOwnProperty.call(states, state) ? state : 'listening';
+  const config = getStateConfig();
+  const [r, g, b] = config.color;
   statusEl.textContent = config.label;
+  statusEl.style.color = `rgb(${r},${g},${b})`;
+  scheduleDraw();
 }
+
+setState('listening');
 
 if (wsURL) {
   ws = new WebSocket(wsURL);
   ws.onmessage = (e) => {
-    const msg = JSON.parse(e.data);
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+    if (!msg || typeof msg !== 'object') return;
     const eventType = msg.event || msg.type;
 
     if (eventType === 'voice.state' && msg.state) {

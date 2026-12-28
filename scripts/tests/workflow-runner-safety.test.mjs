@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const CHECKER = join(REPO_ROOT, 'scripts', 'check-workflow-runner-safety.mjs');
@@ -32,6 +33,40 @@ function withWorkflow(source, callback) {
 test('all repository workflow event-to-runner boundaries satisfy the static safety policy', () => {
   const result = runChecker();
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+});
+
+test('pack contract checks keep the same inputs on isolated main pushes and hosted PRs', () => {
+  const load = (file) => parse(readFileSync(join(REPO_ROOT, '.github/workflows', file), 'utf8'));
+  const pr = load('test-pack-evaluator-bwrap.yml');
+  const main = load('test-pack-evaluator-bwrap-main.yml');
+  assert.deepEqual(Object.keys(pr.on).sort(), ['pull_request', 'workflow_dispatch']);
+  assert.deepEqual(main.on, { push: { branches: ['main'], paths: pr.on.pull_request.paths } });
+  for (const file of ['test-pack-evaluator-bwrap.yml', 'test-pack-evaluator-bwrap-main.yml']) {
+    assert.ok(main.on.push.paths.includes('.github/workflows/' + file));
+  }
+  assert.deepEqual(main.permissions, { contents: 'read' });
+  assert.deepEqual(main.env, pr.env);
+  assert.deepEqual(main.concurrency, pr.concurrency);
+  const { contract, userns } = pr.jobs;
+  assert.equal(userns.if, "github.event_name == 'workflow_dispatch'");
+  assert.equal(contract.if, "github.event_name != 'workflow_dispatch'");
+  assert.equal(contract['runs-on'], 'ubuntu-24.04');
+  const [checkout, run] = contract.steps;
+  assert.equal(checkout.with.ref, '${{ github.sha }}');
+  assert.equal(checkout.with['persist-credentials'], false);
+  assert.deepEqual(checkout.with['sparse-checkout'].trim().split('\n'), ['.github', 'scripts']);
+  assert.equal(contract.steps.length, 2);
+  const setup = main.jobs.contract.steps[1];
+  assert.match(setup.uses, /^actions\/setup-node@[a-f0-9]{40}$/);
+  assert.deepEqual(setup.with, { 'node-version': '22' });
+  assert.deepEqual(main.jobs, {
+    contract: {
+      name: contract.name,
+      'runs-on': { group: 'ci-marketplace-main' },
+      'timeout-minutes': 5,
+      steps: [checkout, setup, run],
+    },
+  });
 });
 
 test('malicious pull_request workflow cannot select self-hosted or privileged fork execution', () => {

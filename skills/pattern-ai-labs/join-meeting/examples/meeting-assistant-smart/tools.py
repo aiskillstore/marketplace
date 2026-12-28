@@ -90,7 +90,7 @@ async def calculate(query: str) -> str:
     Perform calculations, comparisons, or data analysis.
 
     This could be:
-      - Simple math: eval() with safety checks
+      - Simple math: a strict AST visitor allowing only numeric literals and arithmetic ops (never eval())
       - Spreadsheet operations: pandas DataFrame analysis
       - Financial calculations: margins, growth rates, projections
       - LLM-assisted: send to an LLM with "calculate" instruction
@@ -104,9 +104,9 @@ async def calculate(query: str) -> str:
 
     # ── Replace with real calculation logic ──
     #
-    # For simple math, you could use:
-    # import ast
-    # result = eval(compile(ast.parse(expression, mode='eval'), '', 'eval'))
+    # For simple math, use a safe AST arithmetic evaluator (e.g. `simpleeval`
+    # or walking ast.parse(..., mode='eval') allowing only ast.BinOp/ast.Constant)
+    # — never pass untrusted meeting speech to Python's eval()!
     #
     # For LLM-assisted calculation:
     # result = await llm.chat(f"Calculate: {query}. Show your work.")

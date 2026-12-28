@@ -11,6 +11,7 @@ MIB = 1024 * 1024
 ARCHIVE_SUFFIXES = {'.zip', '.tar', '.gz', '.tgz', '.bz2', '.tbz', '.tbz2', '.xz', '.txz', '.7z', '.rar', '.zst', '.z', '.jar', '.war', '.apk', '.iso'}
 ARCHIVE_SIGNATURES = (b'PK\x03\x04', b'PK\x05\x06', b'PK\x07\x08', b'\x1f\x8b', b'\x1f\x9d', b'BZh',
                       b'\xfd7zXZ\0', b'7z\xbc\xaf\x27\x1c', b'Rar!\x1a\x07', b'\x28\xb5\x2f\xfd')
+VIDEO_SUFFIXES = {'.mp4', '.webm', '.mov', '.mkv', '.avi'}
 OFFICE_SUFFIXES = {'.docx', '.docm', '.xlsx', '.xlsm', '.pptx', '.pptm', '.odt', '.ods', '.odp'}
 CREDENTIAL = re.compile(rb'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|\b(?:AKIA|ASIA)[A-Z0-9]{16}\b|\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}\b|'
                         rb'\b(?:Authorization\s*:\s*Bearer|X-Owner-Token\s*:)\s+[A-Za-z0-9._~+/-]{12,}|'
@@ -68,7 +69,7 @@ def checked_member(archive, member, selected_password):
     if member.flag_bits & 1 or member.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
         raise ValueError('archive member cannot be inspected')
     with archive.open(member) as handle:
-        value = read_limit(handle, 5 * MIB)
+        value = read_limit(handle, (20 if PurePosixPath(member.filename).suffix.lower() in VIDEO_SUFFIXES else 5) * MIB)
     if opaque(value, member.filename):
         raise ValueError('nested opaque archive needs separate review')
     check_secrets(value, selected_password)
@@ -76,7 +77,7 @@ def checked_member(archive, member, selected_password):
 
 def scan_archive(archive, selected_password):
     members = archive.infolist()
-    if len(members) > 400 or sum(member.file_size for member in members) > 40 * MIB:
+    if len(members) > 1500 or sum(member.file_size for member in members) > 40 * MIB:
         raise ValueError('archive exceeds local review limits')
     for member in members:
         checked_member(archive, member, selected_password)
