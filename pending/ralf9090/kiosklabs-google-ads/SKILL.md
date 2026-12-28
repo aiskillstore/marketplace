@@ -20,7 +20,7 @@ The demo is synthetic. For fresh data, prepare a one-domain plan first. Default 
 python3 scripts/ads.py --domain hubspot.com --region US --limit 5 --video
 ```
 
-KioskLabs maintains the [paid Actor](https://apify.com/kiosklabs/google-ads-transparency-scraper) and may earn from use. Disclose the domain, region, limit, estimate and USD 0.03 maximum before a live request. Only append `--run` when the user has authorized the paid search within that ceiling. Use an existing APIFY_TOKEN environment variable. Never ask for the secret in chat or display it. Check current pricing if the estimate matters. No landing page analysis or media downloads.
+KioskLabs maintains the [paid Actor](https://apify.com/kiosklabs/google-ads-transparency-scraper) and may earn from use. Disclose the domain, region, limit, estimate and USD 0.03 maximum before a live request. Give the user the planned command with `--run` for their own interactive terminal. Only the user may enter the one-time approval code. Never supply the code, simulate a terminal, pipe an answer or retry a paid request automatically. Save the printed run ID for status checks. Local exports must be regular files, excluding symlinks. Files and individual API responses are limited to 5 MiB. Use an existing APIFY_TOKEN environment variable. Never ask for the secret in chat or display it. Check current pricing if the estimate matters. No landing page analysis or media downloads.
 
 If interrupted or timed out, check the run in Apify Console before considering another paid request. A successful empty sample cannot establish that no ads exist. If IDs are missing, request original fields. A capped sample cannot establish library size, changes over time, spend or performance.
 

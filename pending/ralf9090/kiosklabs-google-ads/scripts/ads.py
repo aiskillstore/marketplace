@@ -4,12 +4,16 @@ import json
 import os
 import re
 import sys
+import stat
+import secrets
 import http.client
 from pathlib import Path
 from urllib.parse import urlsplit
 
 ACTOR = "kiosklabs~google-ads-transparency-scraper"
 HOST = "api.apify.com"
+MAX_BYTES = 5 * 1024 * 1024
+CAP = "0.03"
 DEMO = [
     dict(advertiserId="AR1", creativeId="CR1", advertiserName="Example",
          landingPageSource="creative_preview", landingPageUrl="https://example.org/sale"),
@@ -31,7 +35,7 @@ def valid_url(value):
 
 def audit(rows):
     if not isinstance(rows, list):
-        raise ValueError("Expected a JSON array.")
+        raise AuditError("Expected a JSON array.")
     accounts = {}
     invalid = 0
     for row in rows:
@@ -64,10 +68,51 @@ def audit(rows):
                 counts={k: len(v["ads"]) for k, v in accounts.items()}, accounts=accounts)
 
 
+class AuditError(ValueError):
+    """Only fixed messages safe to show in a terminal."""
+
+
+def bounded_json(stream):
+    raw = stream.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise AuditError("JSON exceeds 5 MiB. Use a smaller export or sample.")
+    return json.loads(raw.decode("utf-8-sig"))
+
+
+def local_rows(path):
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise AuditError("Choose a regular JSON file. Links and devices are unsupported.")
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_BYTES:
+            raise AuditError("Choose a regular JSON file up to 5 MiB.")
+        return bounded_json(stream)
+
+
+def token_value():
+    token = os.environ.get("APIFY_TOKEN", "")
+    if not re.fullmatch(r"[A-Za-z0-9._~-]{1,512}", token):
+        raise AuditError("Missing or malformed APIFY_TOKEN. Check your environment privately.")
+    return token
+
+
+def confirm(payload):
+    if not sys.stdin.isatty() or not sys.stderr.isatty():
+        raise AuditError("A paid search requires confirmation in your own interactive terminal.")
+    code = str(100000 + secrets.randbelow(900000))
+    print(f"Paid Apify search via {ACTOR}\n"
+          f"Domain {payload['domains'][0]} | Region {payload['region']} | Format {payload['adFormat']} | "
+          f"Up to {payload['maxAdsPerTarget']} ads\n"
+          f"Estimated base USD {payload['maxAdsPerTarget'] * 0.0015:.4f} | Maximum USD {CAP}\n"
+          f"Type {code} to authorize this single request or press Enter to cancel.",
+          file=sys.stderr, flush=True)
+    if sys.stdin.readline(16).strip() != code:
+        raise AuditError("Cancelled. No paid request sent.")
+
+
 def api(path, body=None):
-    token = os.environ.get("APIFY_TOKEN")
-    if not token:
-        raise ValueError("Set APIFY_TOKEN in your environment for live mode.")
+    token = token_value()
     # Use one fixed HTTPS origin. Never forward credentials on a redirect.
     conn = http.client.HTTPSConnection(HOST, timeout=75)
     try:
@@ -75,27 +120,33 @@ def api(path, body=None):
                      body=json.dumps(body).encode() if body is not None else None,
                      headers={"Authorization": "Bearer " + token,
                               "Content-Type": "application/json",
-                              "User-Agent": "kiosklabs-google-ads/1.1"})
+                              "User-Agent": "kiosklabs-google-ads/1.2"})
         response = conn.getresponse()
         if not 200 <= response.status < 300:
-            raise ValueError(f"Apify HTTP {response.status}. Check runs before retrying.")
-        return json.load(response)
+            raise AuditError("Apify request failed. Check your runs before retrying.")
+        return bounded_json(response)
     finally:
         conn.close()
 
 
 def fetch(payload):
-    path = f"acts/{ACTOR}/runs?maxTotalChargeUsd=0.03&waitForFinish=60"
+    token_value()
+    confirm(payload)
+    path = f"acts/{ACTOR}/runs?maxTotalChargeUsd={CAP}&waitForFinish=0"
     run = api(path, payload)["data"]
     rid = run["id"]
-    print("Apify run:", rid, file=sys.stderr)
-    for _ in range(3):
+    if not re.fullmatch(r"[a-zA-Z0-9]{1,64}", rid):
+        raise AuditError("Unexpected run ID. Check Apify Console before retrying.")
+    print("Apify run:", rid, file=sys.stderr, flush=True)
+    for _ in range(5):
         if run["status"] not in ("READY", "RUNNING"):
             break
         run = api(f"actor-runs/{rid}?waitForFinish=30")["data"]
     if run["status"] != "SUCCEEDED" or not run.get("defaultDatasetId"):
-        raise ValueError("No successful dataset. Check the run in Apify Console before retrying.")
+        raise AuditError("No successful dataset. Check the run in Apify Console before retrying.")
     dataset = run["defaultDatasetId"]
+    if not re.fullmatch(r"[a-zA-Z0-9]{1,64}", dataset):
+        raise AuditError("Unexpected dataset ID. Check Apify Console.")
     return api(f"datasets/{dataset}/items?format=json&limit={payload['maxAdsPerTarget']}")
 
 
@@ -113,7 +164,7 @@ def main():
     if a.run and not a.domain:
         p.error("--run requires a domain")
     if a.demo or a.file:
-        rows = DEMO if a.demo else json.loads(a.file.read_text(encoding="utf-8-sig"))
+        rows = DEMO if a.demo else local_rows(a.file)
         return dict(source="synthetic" if a.demo else "local", **audit(rows))
     domain = a.domain.lower().strip()
     if len(domain) > 253 or "." not in domain or not all(
@@ -128,14 +179,18 @@ def main():
                    onlyNewAds=False)
     if not a.run:
         return dict(source="plan", actor=ACTOR, input=payload, estimated_base_usd=a.limit*0.0015,
-                    maximum_usd=0.03, live=False)
+                    maximum_usd=float(CAP), live=False)
     return dict(source="apify", input=payload, **audit(fetch(payload)))
 
 
-if __name__ == "__main__":
+def entrypoint():
     try:
         print(json.dumps(main(), ensure_ascii=False, indent=2))
-    except (ValueError, OSError, KeyError, TypeError, http.client.HTTPException) as error:
-        if isinstance(error, ValueError) and not isinstance(error, json.JSONDecodeError):
-            sys.exit(str(error))
+    except AuditError as error:
+        sys.exit(error.args[0])
+    except (ValueError, OSError, KeyError, TypeError, RecursionError, http.client.HTTPException):
         sys.exit("File or API error. For live mode check Apify runs before retrying.")
+
+
+if __name__ == "__main__":
+    entrypoint()
