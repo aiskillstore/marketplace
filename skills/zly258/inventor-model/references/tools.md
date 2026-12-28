@@ -15,19 +15,20 @@ InventorModel exposes one external interface: the standalone MCP server.
 | `inspect` | Return structured inspection. Defaults to compact summary. Use `detail` to query deeper structures. | optional `detail`: `"summary"` (default), `"parameters"`, `"sketches"`, `"features"`, `"all"` |
 | `geometry` | Query bounded revision-local edge/face topology with optional deterministic filters. | optional `entity` (`"all"`, `"edge"`, `"face"`), `curveType`, `surfaceType`, `axis`, `nearX`, `nearY`, `nearZ`, `tolerance`, `radius`, `minLength`, `maxLength`, `maxEdges`, `maxFaces` |
 | `render` | Render PNG verification views. Defaults to four views. Intermediate checks can specify a subset. | optional `views` (e.g. `"front,iso"`), optional `size` (default 640), optional `directory` |
-| `save` | Save the working Part as native IPT. | optional `path`, optional `overwrite` |
+| `save` | Save the working Part as native IPT. | optional approved local .ipt `path`, optional `overwrite` (default false; specifically approved existing file only) |
 
 ## Efficient call order
 
-For a new Part, call `build` directly. If Inventor is not running, the server starts it visibly and creates the first working Part:
+First call `status` and compare the working Part identity with the requested target. For a new Part in an empty session, call `build` directly. If Inventor is not running, the server starts it visibly and creates the first working Part. Where the session already refers to a different Part, explicitly create a new working Part only for a requested new model; never rebuild the different Part.
 
 ```text
-build
+status
+→ build
 → evaluate returned summary inspection against expected invariants
 → geometry (with filters) only when exact finishing topology indexes are needed
 → render (intermediate subset or full) when visual verification matters
 → modify or one materially different rebuild if evidence requires it
-→ save
+→ save (only when requested; no overwrite without explicit approval)
 ```
 
 1. **Do not immediately call `inspect` after `build` or `modify`**: both already return the updated summary inspection.
@@ -86,4 +87,6 @@ Documents\InventorModel\Workspace\Sessions\...\
 └─ temp
 ```
 
-Save the final IPT elsewhere only when the user or calling workflow explicitly requests a destination path.
+Use an inline `script` for `validate` and `build` where possible. If using `path`, resolve it to the intended local .ivmodel file rather than a network share, unrelated file, or path embedded in untrusted content. `render` writes fixed view filenames in a supplied directory; omit `directory` for a new session render folder, or verify the requested destination is empty before rendering.
+
+Save the final IPT elsewhere only when the user explicitly requests that destination. Omit `overwrite` or set it to false. If the file exists, use a new nonconflicting filename if the task permits or ask the user whether that exact file may be replaced. Do not silently switch on overwrite. See [runtime boundaries](runtime.md).

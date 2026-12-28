@@ -67,7 +67,7 @@ For features that support an operation, use `join`, `cut`, or `new`. If omitted,
 
 ## Local modify commands
 
-The `modify` MCP tool accepts these small deltas:
+The `modify` MCP tool accepts these small deltas on the authorized working Part. Confirm its identity and current feature reference; `delete` is destructive and `suppress` changes active geometry. Use neither on unrelated features or user-owned documents without appropriate authorization:
 
 ```text
 set <parameter> = <expression>
