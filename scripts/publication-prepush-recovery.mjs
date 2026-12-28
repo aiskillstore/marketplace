@@ -72,7 +72,15 @@ const mainRefRejection = {
   concurrentHead: '72db875d6758c1b25747b4cc53af263b355648a5',
 };
 
-function failedReceiverEvidence({ run, jobs, log, prNumber }) {
+// Action step names are part of the proof. Bind both run and post to
+// the audited workflow, never accept either pin independently from the log.
+const historicalTokenPin = '64ab729a6294000f5aa4a4bc0b73d1f32bc45510';
+const tokenByWorkflow = new Map([
+  ['0229dab5e12d292f5ebb7fb3440c59e185c03fd3', historicalTokenPin],
+  ['a234d654091c571f2a512e02781b700ba1f3b703', 'acaece7d8da19e4b5d04e168913c70a76932682e'],
+]);
+
+function failedReceiverEvidence({ run, jobs, log, prNumber }, tokenPin = historicalTokenPin) {
   assert.ok(Number.isSafeInteger(run.id) && run.id > 0 && run.run_attempt === 1, 'Unverified prior attempts');
   assert.ok(run.event === 'workflow_dispatch' && run.status === 'completed' && run.conclusion === 'failure'
     && run.path === '.github/workflows/publish-approved-batch.yml' && run.head_branch === 'main'
@@ -82,11 +90,11 @@ function failedReceiverEvidence({ run, jobs, log, prNumber }) {
   assert.ok(jobs.total_count === 1 && jobs.jobs?.length === 1, 'Incomplete receiver job inventory');
   const job = jobs.jobs[0];
   assert.ok(job.name === 'publish' && job.conclusion === 'failure' && Number.isSafeInteger(job.id), 'Untrusted receiver job');
-  const before = ['Set up job', 'Run actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510',
+  const before = ['Set up job', `Run actions/create-github-app-token@${tokenPin}`,
     'Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09', 'Run actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444'];
   const after = ['Post Run actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444',
     'Post Run actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09',
-    'Post Run actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510', 'Complete job'];
+    `Post Run actions/create-github-app-token@${tokenPin}`, 'Complete job'];
   assert.deepEqual(job.steps.map(s => s.name), [...before, 'Verify every approval and publish one atomic batch', ...after], 'Unreviewed execution steps');
   assert.ok(job.steps.slice(0, before.length).every(s => s.conclusion === 'success'), 'Unverified checkout/setup');
   const step = job.steps.filter(s => s.name === 'Verify every approval and publish one atomic batch');
@@ -165,9 +173,16 @@ function verifyUnpublishedMain(revision, prNumber, request) {
 
 export function verifyPrepushFailure(evidence, reservation, request) {
   const { run, receiverBlob, files } = evidence;
-  assert.ok((auditedReceiverRevisions.has(run.head_sha) && auditedReceiverRevisions.get(run.head_sha) === receiverBlob)
-    || (files?.['scripts/publish-approved-batch.mjs'] === receiverBlob && isAuditedExecution(files)), 'Unaudited execution revision');
-  const { job, batchId, lines, input } = failedReceiverEvidence(evidence);
+  let tokenPin = historicalTokenPin;
+  if (auditedReceiverRevisions.has(run.head_sha)) {
+    assert.equal(receiverBlob, auditedReceiverRevisions.get(run.head_sha), 'Unaudited execution revision');
+  } else {
+    assert.ok(files?.['scripts/publish-approved-batch.mjs'] === receiverBlob && isAuditedExecution(files),
+      'Unaudited execution revision');
+    tokenPin = tokenByWorkflow.get(files['.github/workflows/publish-approved-batch.yml']);
+    assert.ok(tokenPin, 'Unaudited token step');
+  }
+  const { job, batchId, lines, input } = failedReceiverEvidence(evidence, tokenPin);
   const phased = files && auditedExecutions.some(entry => entry.prepushReceipt === true && isDeepStrictEqual(entry.files, files));
   if (phased || (files && reservation && !lines.includes('Main advanced; re-preflight required'))) {
     assert.ok(job.run_id === run.id && job.run_attempt === 1 && job.status === 'completed'
