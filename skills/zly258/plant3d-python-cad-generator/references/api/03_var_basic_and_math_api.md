@@ -206,19 +206,21 @@ def CSGCutOut(s, obj, D, kwdict):
 
 在设计支吊架（`supportssub`）与设备支座时，原厂并非每次手写 `BOX` 拼凑型钢，而是直接调用 `varmain/divsub/` 下预置的 8 种标准型钢截面拉伸函数与 4 种紧固件函数：
 
-### 2.1 标准型钢截面库（`cste_*.py`，默认沿 `+Z` 轴从 `0` 拉伸至 `L`）
+### 2.1 标准型钢截面库（`cste_*.py`，**原生沿 `+X` 轴从 `0` 拉伸至 `L`**）
+
+> **重要实测更正（2026-12 校验）**：原厂 `CSTE_H` / `CSTE_T` / `CSTE_RECT` / `CSTE_F` / `CSTE_Z` 内部调用 `BOX(s, L, W, H)` 时，其底层轴向映射为 **`L → Y`，`W → Z`，`H → X`**。因此默认生成后型钢长度沿 **`+X` 轴**（而非 `+Z` 轴）！若要作为**竖向立柱（沿 `+Z` 生长）**，须调用 **`.rotateY(-90.0)`**；若要向下悬伸（沿 `-Z`），则调用 `.rotateY(90.0)`。
 
 | 函数名 | 所属模块 | 完整参数签名 | 截面类型与参数物理意义 |
 | :--- | :--- | :--- | :--- |
-| **`CSTE_H`** | `varmain.divsub.cste_h` | `CSTE_H(s, W=70.0, H=50.0, T=8.0, L=-1.0, ID='CSTE_H', **kw)` | **H型钢 / 工字钢**：`W` 翼缘宽（沿 X），`H` 截面高（沿 Y，`[-H/2, H/2]`），`T` 翼缘与腹板厚，`L` 沿 `+Z` 拉伸长度 |
-| **`CSTE_U`** | `varmain.divsub.cste_u` | `CSTE_U(s, W=70.0, H=50.0, T=8.0, L=-1.0, ID='CSTE_U', **kw)` | **U型槽钢（Channel）**：`W` 槽高（沿 X，`[-W/2, W/2]`），`H` 腿宽（沿 Y，`[-H/2, H/2]`），`T` 壁厚，`L` 沿 `+Z` 拉伸长度 |
-| **`CSTE_C`** | `varmain.divsub.cste_c` | `CSTE_C(s, W=70.0, H=50.0, B=20.0, T=8.0, L=-1.0, ID='CSTE_C', **kw)` | **C型卷边槽钢**：`W` 槽高，`H` 腿宽，`B` 卷边宽，`T` 壁厚，`L` 沿 `+Z` 拉伸长度 |
-| **`CSTE_L`** | `varmain.divsub.cste_l` | `CSTE_L(s, W=70.0, H=50.0, T=8.0, L=-1.0, ID='CSTE_L', **kw)` | **L型不等边/等边角钢**：`W` 肢1宽，`H` 肢2宽（`H<=0` 时等于 `W`），`T` 肢厚，`L` 沿 `+Z` 拉伸长度 |
-| **`CSTE_T`** | `varmain.divsub.cste_t` | `CSTE_T(s, W=70.0, H=50.0, T=8.0, L=-1.0, ID='CSTE_T', **kw)` | **T型钢**：`W` 翼缘宽，`H` 腹板高（`H<=0` 时取 `W/2`），`T` 板厚，`L` 沿 `+Z` 拉伸长度 |
-| **`CSTE_O`** | `varmain.divsub.cste_o` | `CSTE_O(s, W=70.0, H=50.0, T=8.0, L=-1.0, ID='CSTE_O', **kw)` | **方管 / 矩形空心钢（RHS/SHS）**：`W` 高，`H` 宽，`T` 壁厚，`L` 沿 `+Z` 拉伸长度 |
-| **`CSTE_R`** | `varmain.divsub.cste_r` | `CSTE_R(s, D=114.3, L=100.0, OF=-1.0, ID='CSTE_R', **kw)` | **圆管型材（CHS）**：`D` 外径，`OF` 壁厚，`L` 沿 `+Z` 拉伸长度 |
-| **`CSTE_F`** | `varmain.divsub.cste_f` | `CSTE_F(s, W=70.0, T=8.0, L=-1.0, ID='CSTE_F', **kw)` | **扁钢（Flat Bar）**：`W` 扁钢宽，`T` 扁钢厚，`L` 沿 `+Z` 拉伸长度 |
-| **`CSTE_Z`** | `varmain.divsub.cste_z` | `CSTE_Z(s, W=70.0, H=50.0, T=8.0, L=-1.0, ID='CSTE_Z', **kw)` | **Z型钢**：`W` 总宽，`H` 腹板高，`T` 壁厚，`L` 沿 `+Z` 拉伸长度 |
+| **`CSTE_H`** | `varmain.divsub.cste_h` | `CSTE_H(s, W=70.0, H=50.0, T=8.0, L=-1.0, ID='CSTE_H', **kw)` | **H型钢 / 工字钢**：`W` 翼缘宽，`H` 截面高，`T` 翼缘与腹板厚，`L` 默认沿 **`+X`** 拉伸长度（竖立须 `.rotateY(-90.0)`） |
+| **`CSTE_U`** | `varmain.divsub.cste_u` | `CSTE_U(s, W=70.0, H=50.0, T=8.0, L=-1.0, ID='CSTE_U', **kw)` | **U型槽钢（Channel）**：`W` 槽高，`H` 腿宽，`T` 壁厚，`L` 拉伸长度 |
+| **`CSTE_C`** | `varmain.divsub.cste_c` | `CSTE_C(s, W=70.0, H=50.0, B=20.0, T=8.0, L=-1.0, ID='CSTE_C', **kw)` | **C型卷边槽钢**：`W` 槽高，`H` 腿宽，`B` 卷边宽，`T` 壁厚，`L` 拉伸长度 |
+| **`CSTE_L`** | `varmain.divsub.cste_l` | `CSTE_L(s, W=70.0, H=50.0, T=8.0, L=-1.0, ID='CSTE_L', **kw)` | **L型不等边/等边角钢**：`W` 肢1宽，`H` 肢2宽（`H<=0` 时等于 `W`），`T` 肢厚，`L` 拉伸长度 |
+| **`CSTE_T`** | `varmain.divsub.cste_t` | `CSTE_T(s, W=70.0, H=50.0, T=8.0, L=-1.0, ID='CSTE_T', **kw)` | **T型钢**：`W` 翼缘宽，`H` 腹板高（`H<=0` 时取 `W/2`），`T` 板厚，`L` 默认沿 **`+X`** 拉伸长度 |
+| **`CSTE_O`** | `varmain.divsub.cste_o` | `CSTE_O(s, W=70.0, H=50.0, T=8.0, L=-1.0, ID='CSTE_O', **kw)` | **方管 / 矩形空心钢（RHS/SHS）**：`W` 高，`H` 宽，`T` 壁厚，`L` 拉伸长度 |
+| **`CSTE_R`** | `varmain.divsub.cste_r` | `CSTE_R(s, D=114.3, L=100.0, OF=-1.0, ID='CSTE_R', **kw)` | **圆管型材（CHS）**：`D` 外径，`OF` 壁厚，`L` 拉伸长度 |
+| **`CSTE_F`** | `varmain.divsub.cste_f` | `CSTE_F(s, W=70.0, T=8.0, L=-1.0, ID='CSTE_F', **kw)` | **扁钢（Flat Bar）**：`W` 扁钢宽，`T` 扁钢厚，`L` 默认沿 **`+X`** 拉伸长度 |
+| **`CSTE_Z`** | `varmain.divsub.cste_z` | `CSTE_Z(s, W=70.0, H=50.0, T=8.0, L=-1.0, ID='CSTE_Z', **kw)` | **Z型钢**：`W` 总宽，`H` 腹板高，`T` 壁厚，`L` 默认沿 **`+X`** 拉伸长度 |
 
 ### 2.2 标准紧固件与法兰附件库（`varmain/divsub/`）
 
@@ -226,7 +228,7 @@ def CSGCutOut(s, obj, D, kwdict):
 | :--- | :--- | :--- | :--- |
 | **`NUT_BOLT_HEAD_6_001`** | `varmain.divsub.divutil` | `NUT_BOLT_HEAD_6_001(s, W=12.0, H=6.0, **kw)` | **带球面交集倒角的标准六角螺母/螺栓头毛坯**：用 3 个互成 `60°` 的 `BOX` 并集生成正六棱柱，再与外接 `SPHERE` 求交集（`.intersectWith()`）生成逼真的六角倒角！ |
 | **`CNUT6_001`** | `varmain.divsub.cnut6_001` | `CNUT6_001(s, D=8.0, W=0.0, H=0.0, ID='NUT', **kw)` | **带内孔倒角的标准六角螺母**：默认 `H = 0.75 * D`、`W = 1.5 * D`（对边宽），沿 `+X` 轴 `[0, H]`，两端自带端口点 `pointAt(0)` `(0,0,0)` 与 `pointAt(1)` `(H,0,0)` |
-| **`CBOLT6_001`** | `varmain.divsub.cbolt6_001` | `CBOLT6_001(s, D=8.0, L=30.0, W=0.0, H=0.0, P=0, **kw)` | **六角头螺栓**：由 `NUT_BOLT_HEAD_6_001` + 螺杆 `CYLINDER` + 末端倒角 `CONE` 组成，沿 `+X` 轴分布 |
+| **`CBOLT6_001`** | `varmain.divsub.cbolt6_001` | `CBOLT6_001(s, D=8.0, L=30.0, W=0.0, H=0.0, P=0, **kw)` | **六角头螺栓**：**原生严格沿 `+X` 轴生长**（六角头 `[0, headH]`，螺杆 `[headH, headH+L]`，默认 `headH = 0.65 * D`，例如 `D=16` 时 `10.4`、`D=20` 时 `13.0`）。**防坑**：沿 `+X` 穿法兰时**零旋转**（`.translate((-headH, y, z))`），误加 `.rotateY(90.0)` 会将 `+X` 转至 `-Z` 导致螺栓竖直向下悬垂在法兰外！地脚螺栓（头朝上、杆朝下）才用 `.rotateY(90.0).translate((x, y, base_t + headH))`。 |
 | **`CBOLT_001`** | `varmain.divsub.cbolt_001` | `CBOLT_001(s, D=8.0, L=30.0, **kw)` | **双端倒角全螺纹螺柱/吊杆（Stud / Threaded Rod）**：沿 `+X` 轴 `[0, L]`，两端带 `0.1*R` 锥形倒角 |
 
 ---
@@ -291,7 +293,7 @@ def CUSTOM_HBEAM_SUPP(s, D=114.3, H=500.0, W=100.0, **kw):
     R1 = D / 2.0
     # 1. 直接复用原厂 CSGC002 生成管卡抱箍
     oClamp = CSGC002(s, D=D, L=40.0, W=6.0, K=D + 80.0).rotateY(-90)
-    # 2. 直接复用原厂 CSTE_H 生成竖向 H 型钢立柱
+    # 2. 直接复用原厂 CSTE_H 生成竖向 H 型钢立柱（原生沿 +X，绕 Y 旋转 -90° 后沿 +Z 生长；若向下悬伸沿 -Z 则用 .rotateY(90)）
     col_H = max(H - R1 - 6.0, 50.0)
     oCol = CSTE_H(s, W=W, H=W, T=8.0, L=col_H).rotateY(90).translate((R1 + 6.0, 0.0, 0.0))
     # 3. 种子体素合并

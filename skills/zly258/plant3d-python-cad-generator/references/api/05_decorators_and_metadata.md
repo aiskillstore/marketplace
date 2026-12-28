@@ -81,7 +81,7 @@ _typeStrings = [None, 'ANGLE', 'BOOL', 'ENUM', 'INT', 'LENGTH', 'LENGTH0', 'STRI
 | 属性名 | XML 映射属性 (`<Script>`) | 必填/可选 | 合法取值与工程含义 |
 | :--- | :--- | :--- | :--- |
 | **`Group`** | `ScriptGroup.xml -> <Group>` | **必填** | Plant 3D 元件等级库分类名（合法枚举值见下表 1.3） |
-| **`Ports`** | `ConnPortNum="..."` | 强烈建议 | 连接端口数量字符串：`"0"`（纯设备）、`"1"`（支吊架/盲板/管帽/支管台）、`"2"`（直管/法兰/弯头/大小头/双通阀）、`"3"`（三通/三通阀/Y型过滤器）、`"4"`（四通/四通阀） |
+| **`Ports`** | `ConnPortNum="..."` | **必填（字符串）** | 连接端口数量**必须是字符串**：`"0"`（纯设备）、`"1"`（支吊架/盲板/管帽/支管台/人孔）、`"2"`（直管/法兰/弯头/大小头/双通阀）、`"3"`（三通/三通阀/Y型过滤器）、`"4"`（四通/四通阀）。**严禁传整数 `Ports=1`**（Plant 3D 2026 `PLANTREGISTERCUSTOMSCRIPTS` 在 `HG21519_2005.py` 等 7 个脚本实测报 `TypeError: activate()() takes at least 1 argument (0 given)`） |
 | **`TooltipShort`** | `variants.xml -> <ToolTipShortColl>` | **必填** | 组件简短显示名称（在 Spec Editor 与工具选项板中显示） |
 | **`TooltipLong`** | `variants.xml -> <ToolTipLongColl>` | **必填** | 组件详细功能描述 |
 | **`LengthUnit`** | `LengthUnit="..."` | **必填** | 脚本默认尺寸单位：`"mm"`（公制毫米）或 `"in"`（英制英寸） |
@@ -97,7 +97,8 @@ _typeStrings = [None, 'ANGLE', 'BOOL', 'ENUM', 'INT', 'LENGTH', 'LENGTH0', 'STRI
 | :--- | :--- | :--- |
 | **`"Support"`** | **管道支吊架**（管托、管卡、弹簧吊架、龙门架、耳轴、滚轮架；唯有设为 `"Support"` 才能被 Plant 3D Pipe Supports 模块识别并吸附管道） | `"1"` |
 | **`"Elbow"`** | 弯头、弯管、虾米腰弯头、带支座弯头 | `"2"` |
-| **`"Flange"`** | 对焊法兰、平焊法兰、松套法兰、盲板法兰、人孔 | `"1"` 或 `"2"` |
+| **`"Flange"`** | 对焊法兰、平焊法兰、松套法兰、盲板法兰 | `"1"` 或 `"2"` |
+| **`"Nozzle"`** | 设备管嘴、人孔/手孔（`ManHandWay`、`StraightNozzle`、`BentNozzle`，写入 `NOZZLE Catalog.acat`） | `"1"` 或 `"2"` |
 | **`"Tee"`** | 等径三通、异径三通、斜三通、Y型三通、弯头三通 | `"3"` |
 | **`"Cross"`** | 正四通、斜四通、异径四通 | `"4"` |
 | **`"Reducer"`** | 同心大小头、偏心大小头、天圆地方过渡件 | `"2"` |
@@ -109,6 +110,8 @@ _typeStrings = [None, 'ANGLE', 'BOOL', 'ENUM', 'INT', 'LENGTH', 'LENGTH0', 'STRI
 | **`"Coupling"`** / **`"Gasket"`** | 管箍、活接头、哈夫节、法兰垫片 | `"2"` |
 | **`"Filter"`** / **`"Instrument"`** | Y型过滤器、篮式过滤器、流量计、压力表、视镜 | `"1"`, `"2"`, `"3"` |
 | **`"Vessel"`** / **`"Equipment"`** / **`"Pump"`** | 容器裙座、支耳、鞍座、封头、筒体、离心泵（配合 `.peqx` 设备模板打包） | `"0"`, `"1"`, `"2"` |
+
+> **`CustomScripts` 辅助子包导入铁律**：`varmain.custom.dumpFile` 会以单文件 `exec_module` 加载目录下每个 `.py`（包括 `__init__.py`，且会赋予 `'__INIT__'` 等伪包名，导致 `if __package__:` 误判为真）。**禁止**在 `CustomScripts` 下的任何 `.py` 中使用相对导入（`from .xxx import ...`）或依赖 `if __package__:`，一律无条件使用绝对导入（如 `from p3d_cad_ext.csg_core import ...`）。
 
 #### （3）`@group(...)`、`@param(...)`、`@enum(...)` 参数类型与映射表
 

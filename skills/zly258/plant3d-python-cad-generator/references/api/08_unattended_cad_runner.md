@@ -1,30 +1,24 @@
-# 08 · 真机 AutoCAD Plant 3D 无人值守验收
+# 08 · 真机 AutoCAD Plant 3D 批量验收
 
-> ⚠️ **安全边界**：`unattended_runner.py` 会写入当前用户的 AutoCAD 注册表（`SECURELOAD=0`，并把 `ApplicationPlugins` 与工程目录注入 `TRUSTEDPATHS`），仅用于本地无人值守测试。共享机器、生产机器或受管终端请先征得同意，测试后按需恢复。
+> 安全边界：构件 Python 会执行实际代码。仅运行用户已审阅的脚本、依赖及已安装/受信任的插件。工具不修改全局安全系统变量或注册表，不批准未签名 DLL、不关用户已有 CAD、不伪造已保存状态。
 
 ## 一、入口
 
 ```bash
 python <skill_dir>/scripts/unattended_runner.py \
-  --scripts-dir pyscripts/custom_scripts \
-  --output-dir pyscripts/cad_renders --close-after
-
-# 项目内等价入口
-python tools/autocad_runner/unattended_runner.py ...
-python tools/unattended_plant3d_runner.py ...
+  --reviewed-scripts --scripts-dir pyscripts/custom_scripts \
+  --output-dir test_output/native-new-run --close-after
 ```
 
-`find_repo_root()` 会自底向上寻找包含 `plant3d_manifold/` 或 `pyscripts/` 的目录，因此从任意子目录启动都能定位工程根。
+项目入口 `tools/autocad_runner/unattended_runner.py` 或 `tools/unattended_plant3d_runner.py` 同样适用。必须由操作者完成源代码与依赖审阅，不能由 Agent 自动填确认参数。外部 DLL 路径需独立核对文件 SHA256，再明确传入 `--plugin-dll` / `--plugin-sha256`；默认使用正常安装并经 CAD 自身安全流程加载的插件。使用 CAD_EXE_PATH 覆盖安装程序路径时还需 `--cad-exe-sha256`。
 
-## 二、自动化机制
+## 二、自动化与隔离
 
-1. **注册表安全绕行**：扫描各版本 AutoCAD 配置，`SECURELOAD=0` + `TRUSTEDPATHS` 注入，消除「安全性 - 未签名的可执行文件 / 是否加载此插件」模态框。
-2. **模态看门狗（`ModalWatchdog`）**：Win32 API + TaskDialog/DirectUI 轮询；
-   - 安全弹窗 → `Alt+A` / `CommandLink-1001`「始终加载」；
-   - 「发生未处理异常」→「继续」；
-   - 「图形修复管理器 / 代理信息 / 缺失字体」→「关闭 / 确定 / 忽略」。
-3. **批处理下发**：发送 `PYBATCH_RUN`，逐个加载脚本、应用 `ShadedWithEdges`、全屏自适应，每个构件输出一张轴测图或四视图拼图。
-4. **异常回传**：脚本失败时从 `dev_reload.log` 抓取出错文件、函数、行号与堆栈，写入 `batch_report.json`。
+1. 启动新的 CAD 实例；若已有 CAD 进程，工具停止，先由用户保存和退出。输出须使用新的目录，不覆盖旧报告。
+2. 只读模态监视器仅查看本次启动 PID 的对话框标题，提示操作者处理；不发送按键、点击或自动签署/关闭安全和保存提示。
+3. 仅向新进程下发 `PYBATCH_RUN`，输入输出通过进程环境变量传递，等待完成标志与有效报告。CAD 仍遵循现有安全策略，遇安全提示由用户核实来源、签名和文件后亲自决定，不建议降低安全设置。
+4. `--close-after` 请求正常 QUIT；插件与调度器不会伪造保存，也不强制终止进程。超时、失败、保存提示未确认时留给用户检查。
+5. 不可信脚本不能在生产 CAD、含敏感数据的账户或工作区执行；Manifold 兼容执行环境也不是操作系统沙箱。离线预览及交付入口同样要求审阅脚本及依赖。
 
 ## 三、输出
 
@@ -38,8 +32,8 @@ python tools/unattended_plant3d_runner.py ...
 
 | 现象 | 原因 | 处理 |
 | :--- | :--- | :--- |
-| 启动即弹安全框 | `SECURELOAD` 未生效或被组策略覆盖 | 手工确认一次，或检查 `TRUSTEDPATHS` 写入的注册表根 |
-| 命令无响应 | 模态框未被看门狗识别 | 查看运行日志末尾的窗口标题，补充 `ModalWatchdog` 规则 |
+| 启动弹安全框 | CAD 正常安全策略 | 用户核实签名/文件来源并亲自决定，不能关闭策略或自动批准 |
+| 命令无响应 | 安全、保存、恢复或其他模态窗口 | 查看监控提示/宿主窗口，由操作者决定，超时不终止进程 |
 | 脚本报 `SyntaxError: from __future__` | 热重载拼接把 `__future__` 挤到非首行 | 删除脚本中的 `from __future__ import ...`（见铁律 4） |
 | 报「使用给定的参数无法生成几何图元」 | 脚本没跑起来或运行崩溃 | 看 `dev_reload.log` 堆栈，不是端口问题 |
 | 报「找不到表示指定的零件的符号」 | 几何失败后的块符号回退 | 先修几何 |
