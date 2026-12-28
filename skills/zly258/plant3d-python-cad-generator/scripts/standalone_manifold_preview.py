@@ -8,8 +8,8 @@
 **不提供 pythonocc-core / OCP 兜底**（本仓库已彻底去 OCC，红线一致）。
 
 用法：
-    python standalone_manifold_preview.py <脚本.py> --out-dir out/
-    python standalone_manifold_preview.py <脚本.py> --size 640 --no-csv --json
+    python standalone_manifold_preview.py --reviewed-script <脚本.py> --out-dir out/
+    python standalone_manifold_preview.py --reviewed-script <脚本.py> --size 640 --no-csv --json
 """
 
 import argparse
@@ -22,17 +22,15 @@ import sys
 
 
 def _bootstrap_paths(script_path=None):
-    """把当前目录、脚本所在目录及其祖先加入 sys.path，便于找到 plant3d_manifold。"""
-    candidates = [os.getcwd()]
-    if script_path:
-        candidates.append(os.path.dirname(os.path.abspath(script_path)))
-    current = os.path.abspath(os.path.dirname(__file__))
-    for _ in range(6):
-        candidates.append(current)
-        current = os.path.dirname(current)
-    for path in candidates:
-        if path and path not in sys.path:
-            sys.path.insert(0, path)
+    """Use only the known checkout root or normally installed runtime."""
+    from pathlib import Path
+    here = Path(__file__).resolve()
+    input_dir = Path(script_path).resolve().parent if script_path else None
+    excluded = {Path.cwd().resolve(), input_dir}
+    sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() not in excluded]
+    root = here.parents[3]
+    if (root / "P3dPyPad.sln").is_file() and (root / "plant3d_manifold" / "__init__.py").is_file():
+        sys.path.insert(0, str(root))
 
 
 def _detect_backend():
@@ -300,14 +298,15 @@ def _validate(shapes):
     boxes = []
     all_valid = True
     for shape in shapes:
-        if shape is None or shape.is_empty():
+        # Project backend returns ManifoldShape; mini backend returns Manifold.
+        solid = getattr(shape, "manifold", shape)
+        if solid is None or solid.is_empty() or solid.status() != _m.Error.NoError:
+            all_valid = False
             continue
-        try:
-            if shape.status() != _m.ManifoldError.NoError:
-                all_valid = False
-        except Exception:
-            pass
-        bb = shape.bounding_box()  # (minx,miny,minz,maxx,maxy,maxz)
+        bb = solid.bounding_box()
+        if not all(math.isfinite(float(x)) for x in bb) or solid.volume() <= 0:
+            all_valid = False
+            continue
         boxes.append([float(x) for x in bb])
     dangling = []
     for i in range(len(boxes)):
@@ -316,7 +315,7 @@ def _validate(shapes):
             gap = max(a[0] - b[3], b[0] - a[3], a[1] - b[4], b[1] - a[4], a[2] - b[5], b[2] - a[5])
             if gap > 2.0:
                 dangling.append([i, j, round(gap, 3)])
-    return {"valid": all_valid, "solid_count": len(boxes), "dangling": dangling,
+    return {"valid": all_valid and bool(boxes), "solid_count": len(boxes), "dangling": dangling,
             "bbox": boxes[0] if boxes else None}
 
 
@@ -405,8 +404,11 @@ def main(argv=None):
     parser.add_argument("--size", type=int, default=640)
     parser.add_argument("--no-csv", action="store_true", help="跳过 CSV 全量规格回归")
     parser.add_argument("--json", action="store_true", help="只输出 JSON 报告")
+    parser.add_argument("--reviewed-script", action="store_true", help="用户已审阅输入脚本及依赖，允许实际运行 Python")
     args = parser.parse_args(argv)
 
+    if not args.reviewed_script:
+        parser.error("实际执行 Python；请先审阅脚本和依赖，再明确指定 --reviewed-script")
     script = os.path.abspath(args.script)
     _bootstrap_paths(script)
     backend = _detect_backend()
@@ -493,7 +495,7 @@ def main(argv=None):
             print("  %dpx -> %s" % (px, path))
         if report.get("csv_failed"):
             print("  CSV 失败行:", json.dumps(report["csv_failed"][:5], ensure_ascii=False))
-    return 0 if report.get("valid") and not report.get("dangling") else 1
+    return 0 if report.get("valid") and not report.get("dangling") and not report.get("csv_failed") else 1
 
 
 if __name__ == "__main__":

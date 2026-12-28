@@ -187,6 +187,11 @@ python tools/audit_libraries.py --repo .
 6. **无 DN 豁免清单**：仅 `SHXI_CV`、`SHXI_FL`、`SHXI_FLT` 允许 `NominalDiameter <= 0`；其余脚本的 Port 1/2+ 必须具有正值通径。
 7. **GF / Hershey 保护**：`rebuild_libraries.py` 不修改/不破坏 GF 与 Hershey 库，由 `audit_libraries.py` 统一校验（`GF_BallValve_Pneumatic_PPA` 为已知单行白名单豁免）。
 
+### 6.4 2026-12-28 新增踩坑：Nozzle / ManHandWay 与商业库元数据完整性
+1. **人孔/手孔归属 `NOZZLE Catalog.acat`**：设备人孔/手孔（如 `HG/T 21515~21535-2005`）必须按 `Group="Nozzle"`、`PnPClassName="Nozzle"`、`chain=["PipeRunComponent", "Nozzle"]`、`PartSubType="ManHandWay"`、`EndType="BV"`、`PartCategory=None`、`ContentIsoSymbolDefinition=NULL`、`ConnectionPortCount=1` 发布；**严禁**写成 `Group="Support"` 或填 `TYPE=SUPPORT,SKEY=SKID`。原厂设备管嘴固定读 `CPak Common\NOZZLE Catalog.acat`（`ContentType='Equipment'`），项目常规 `.pspc` 等级库没有 `Nozzle` 表（如需独立 `.pspc` 供规格查看器测试，必须以 `NOZZLE Catalog.acat` 作为 `schema_donor` 以具备 `Nozzle` 表与 `Nozzle_PNP` 视图）。
+2. **独立执行机构（`ACTUATOR_*`，`DN=0, OD=0`）**：若受库结构限制暂存于 `Valve` 表，须显式写 `PressureClass='N/A'` 与 `ComponentDesignation='ACTUATOR'`，避免与带通径阀门混淆或留空导致属性/BOM 缺失。
+3. **非紧固件元数据非空门禁**：建库/审计时必须核查非 `BoltSet` / `Gasket` 行的 `CompatibleStandard`、`DesignStd`、`PressureClass` 与 `MatchingPipeOd` 全部非空（已实测踩坑：`P3dPyPadGF` 全量缺标准、`HG21526_2005` 缺 `MatchingPipeOd`、`P3dPyPadValves` 41 条执行机构缺 `PressureClass`）。
+
 ---
 
 ## 7. Plant 3D 2026 真机连接、紧固件与插件 API 避坑（2026-12-25 增补）

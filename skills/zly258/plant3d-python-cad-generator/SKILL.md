@@ -1,7 +1,12 @@
 ---
 name: plant3d-python-cad-generator
 description: AutoCAD Plant 3D 参数化自定义构件（支吊架、管件、阀门、执行机构、非标设备组件）Python 脚本生成与分析专家技能。当用户需要根据 DXF 图纸、标准图集截图、尺寸表、CSV 规格表或自然语言需求编写 AutoCAD Plant 3D 自定义脚本（基于 PnP3dACPAdapter.arx / varmain.primitiv / varmain.var_basic / aqa.math）、规范交付同名脚本/CSV/四档图片（以及在用户明确要求时一并交付规范命名的元件库 .pcat/.acat 与等级库 .pspc/.pspx）、调试 PLANTREGISTERCUSTOMSCRIPTS / TESTACPSCRIPT 报错、或排查 DEV_PROXY 热重载注入导致的 SyntaxError 时使用。
+license: GPL-3.0
 ---
+
+## 执行安全边界
+
+生成脚本与执行脚本必须分离。Plant 3D 和 Manifold 兼容环境会执行实际 Python，不是操作系统沙箱；在用户亲自审阅源代码、导入依赖及插件来源并明确授权前，只能做静态审查。离线预览/交付工具要求 `--reviewed-script`，真机批量工具要求 `--reviewed-scripts`，Agent 不得把这些确认参数当成默认自动步骤。外部插件需独立核对来源、签名及 SHA256；不改变 CAD 的安全策略，不自动批准对话框，不关闭已有 CAD 或伪造保存状态。
 
 # AutoCAD Plant 3D 参数化 Python 脚本开发与架构师指南
 
@@ -31,7 +36,7 @@ description: AutoCAD Plant 3D 参数化自定义构件（支吊架、管件、�
 | `NAME_32.png`、`NAME_64.png`、`NAME_200.png` | 对应像素正方形、RGB 无 alpha、白底、同一轴测方向、着色实体带轮廓线，按脚本 ACI `setColor` 着色（未设色用默认灰） |
 | `NAME_640.png` | 640×640、RGB 无 alpha、白底黑线 HLR 消隐图，含尺寸线、箭头和真实参数名，禁止用具体数值替代参数名 |
 
-先读 `references/api/07_manifold_offline_verification.md`。在项目根目录执行 `python skills/plant3d-python-cad-generator/scripts/deliver.py 路径/NAME.py`。只用项目渲染器，禁止手绘、AI 代画、同图缩放冒充 HLR、漏图或用批测截图充数。打开 `NAME_200.png` 和 `NAME_640.png` 核对颜色、朝向、标注与遮挡。
+先读 `references/api/07_manifold_offline_verification.md`。在项目根目录执行 `python skills/plant3d-python-cad-generator/scripts/deliver.py --reviewed-script 路径/NAME.py`。只用项目渲染器，禁止手绘、AI 代画、同图缩放冒充 HLR、漏图或用批测截图充数。打开 `NAME_200.png` 和 `NAME_640.png` 核对颜色、朝向、标注与遮挡。
 
 ### 2. 按需必交产物（仅当用户明确要求交付元件库或等级库时）
 
@@ -82,7 +87,7 @@ description: AutoCAD Plant 3D 参数化自定义构件（支吊架、管件、�
 | `05_decorators_and_metadata.md` | `@activate/@group/@param/@enum` 语法、`varmain/custom.py` 逆序栈机理、合法 `Group` 枚举、参数类型映射、解析器死线规则 |
 | `06_ports_and_interactive_grips.md` | `s.setPoint` 单/双/三端口与外法向、`Ask4Dist=True` + `s.setLinearDimension` 握点规范；**等级库没有 S0，S1 在 `EngineeringItems` 上，`PartPort` 从 S2 起，单口零件没有 `PartPort` 行** |
 | `07_manifold_offline_verification.md` | `plant3d_manifold` 离线沙箱（`run_script_in_sandbox`）、`validate.validate_script` 五条判定与"悬空/焊合"口径、预览与 HLR 渲染、CSV 与 `.acat/.peqx` 元数据、`.peqx` 设备包细则 |
-| `08_unattended_cad_runner.md` | 真机 AutoCAD 无人值守验收：注册表绕行（`SECURELOAD=0`/`TRUSTEDPATHS`）、模态看门狗、`PYBATCH_RUN`、异常堆栈回传 |
+| `08_unattended_cad_runner.md` | 真机 AutoCAD 隔离批量验收：现有安全策略、只读模态监视、`PYBATCH_RUN`、异常堆栈回传 |
 | `10_catalog_and_spec_generation.md` | **元件库 `.pcat` / 等级库 `.pspc/.pspx` 完整生成规范**：文件角色、SQLite 表与字段字典（`RepositoryDescriptor/PnPBase/EngineeringItems/Port/PartPort/PnPRowRelations`）、全员 `<Class>_PNP` 视图检查、CSV Schema（`PartNumber`+`DataSource`）、发布门禁与 2026-12-24 新增踩坑（`Nipple_PNP` 缺失、`setColor`、桥架 UP/DOWN 方向） |
 | `13_p3d_cad_ext_api.md` | **`p3d_cad_ext` 纯 Python 增强造型库（35 个导出符号）**：部署位置规范、三层接口字典（`csg_core` / `primitives_ext` / `advanced_shapes`）、明亮真实工程材质 ACI 色板、`P3D_EXT_SHOWCASE` 综合案例与双端（Plant 3D + pygui）兼容性说明 |
 

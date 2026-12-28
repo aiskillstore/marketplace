@@ -56,4 +56,4 @@ o_lever = JBT93_SPANNER(
 1. **表 4 `D=200` B 型勘误**：JB/T 93—202X 征求意见稿表 4 中 `D=200` B 型方孔列 `S1` 印为 `44`（而同轮毂外径 `d3=34`、`d4=40`，不可能容纳 44 mm 方孔；对照表 3 `D=200` 同尺寸轮毂 `d1=34/d2=40` 对应 `S1=14`）。`JBT93_HANDWHEEL_FLAT.csv` 中 `JBT93_FLAT_B_D200` 已校正 `S_HOLE=14` 并在 `DataSource` 注明溯源。
 2. **表 5 D 型空白行**：原表 5 中 `D=200` 与 `D=450` 两行未给出有效轮毂/轮辐参数，CSV 仅收录全部 7 档有效直径（10 种方孔组合），不编造空缺规格。
 3. **V3 门禁合规**：4 个脚本均仅使用原生白名单体素（`CYLINDER`/`CONE`/`BOX`/`TORUS`/`SPHERE`），根体严格轴对齐，所有孔洞刀具均为一次性临时对象并立即 `.erase()`，绝不将永久实体用作布尔刀具。
-4. **本地出图与真机验收**：在已安装 `plant3d_manifold` 的本地项目中，运行 `python skills/plant3d-python-cad-generator/scripts/deliver.py <路径>/JBT93_*.py` 生成四档交付图（`_32/_64/_200/_640.png`）并完成真机 G4–G6 验收。
+4. **本地出图与真机验收**：在已安装 `plant3d_manifold` 的本地项目中，运行 `python skills/plant3d-python-cad-generator/scripts/deliver.py --reviewed-script <路径>/JBT93_*.py` 生成四档交付图（`_32/_64/_200/_640.png`）并完成真机 G4–G6 验收。

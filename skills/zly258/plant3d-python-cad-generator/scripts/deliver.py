@@ -1,4 +1,5 @@
 """Render and verify a Plant 3D six-file component delivery from the repository root."""
+import argparse
 import ast
 import csv
 from pathlib import Path
@@ -6,10 +7,12 @@ import re
 import sys
 from tempfile import TemporaryDirectory
 
-from PIL import Image
 
 
-def deliver(path):
+def deliver(path, *, reviewed_script=False):
+    if not reviewed_script:
+        raise ValueError("Review Python source and dependencies before actual execution")
+    from PIL import Image
     path = path.resolve()
     stem = path.stem
     if path.suffix != ".py" or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", stem):
@@ -61,9 +64,22 @@ def deliver(path):
     print(path.name, table.name, *(Path(p).name for p in paths.values()))
 
 
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reviewed-script", action="store_true", help="Operator reviewed source and dependencies")
+    parser.add_argument("scripts", nargs="+", type=Path)
+    args = parser.parse_args(argv)
+    if not args.reviewed_script:
+        parser.error("Input Python is executable; review source/dependencies before confirming")
+    excluded = {Path.cwd().resolve(), *(path.resolve().parent for path in args.scripts)}
+    sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() not in excluded]
+    root = Path(__file__).resolve().parents[3]
+    if (root / "P3dPyPad.sln").is_file() and (root / "plant3d_manifold" / "__init__.py").is_file():
+        sys.path.insert(0, str(root))
+    for path in args.scripts:
+        deliver(path, reviewed_script=True)
+    return 0
+
+
 if __name__ == "__main__":
-    sys.path.insert(0, str(Path.cwd()))
-    if not sys.argv[1:]:
-        raise SystemExit("Usage: deliver.py NAME.py [NAME2.py ...]")
-    for arg in sys.argv[1:]:
-        deliver(Path(arg))
+    sys.exit(main())
