@@ -121,6 +121,61 @@ function commitPartialReauditHistory(root, pendingDir, newRef = '2'.repeat(40)) 
   return { baseCommit, mergeCommit, changedFiles };
 }
 
+function crlfSubmission(root) {
+  git(root, 'init', '-q');
+  git(root, 'config', 'user.email', 'test@example.com');
+  git(root, 'config', 'user.name', 'Test');
+  git(root, 'config', 'core.autocrlf', 'false');
+  git(root, 'commit', '--allow-empty', '-qm', 'base');
+  const reportOnlyBaseCommit = git(root, 'rev-parse', 'HEAD');
+  const dir = 'pending/owner/skill';
+  const script = `${dir}/Start.cmd`;
+  const contents = '@echo off\r\necho café\r\n';
+  write(root, `${dir}/.gitattributes`, '*.cmd text eol=crlf\n');
+  write(root, script, contents);
+  write(root, `${dir}/plain.txt`, 'unchanged\n');
+  addSkill(root, dir);
+  git(root, 'add', '.');
+  git(root, 'commit', '-qm', 'reviewed submission');
+  const reportOnlyMergeCommit = git(root, 'rev-parse', 'HEAD');
+  const changedFiles = git(root, 'ls-files').split('\n');
+  // Force a real checkout rather than relying on bytes left by git add.
+  write(root, script, '');
+  git(root, 'restore', '--source=HEAD', '--worktree', '--', script);
+  assert.equal(git(root, 'show', `HEAD:${script}`), '@echo off\necho café');
+  assert.equal(readFileSync(join(root, script), 'utf8'), contents);
+  const resolve = () => resolveApprovedSubmission({
+    repositoryRoot: root, changedFiles, reportOnlyBaseCommit, reportOnlyMergeCommit,
+  });
+  return { resolve, dir, script, contents };
+}
+
+test('exact preflight accepts the committed text eol=crlf checkout', () => withRepository(root => {
+  const { resolve, dir } = crlfSubmission(root);
+  assert.equal(resolve().skills[0].treeHash, calculateCanonicalTreeHash(root, dir));
+}));
+
+test('exact preflight rejects content-only drift in a CRLF checkout', () => withRepository(root => {
+  const { resolve, script, contents } = crlfSubmission(root);
+  write(root, script, contents.replace('off', 'on'));
+  assert.throws(resolve, /current pending subtree blob or mode drifted .*Start\.cmd/);
+}));
+
+test('exact preflight rejects mode-only drift in a CRLF checkout', () => withRepository(root => {
+  const { resolve, script } = crlfSubmission(root);
+  chmodSync(join(root, script), 0o755);
+  assert.throws(resolve, /current pending subtree blob or mode drifted .*Start\.cmd/);
+}));
+
+test('exact preflight rejects mixed or undeclared line ending changes', () => withRepository(root => {
+  const { resolve, dir, script, contents } = crlfSubmission(root);
+  write(root, script, contents.replace('\r\n', '\n'));
+  assert.throws(resolve, /current pending subtree blob or mode drifted .*Start\.cmd/);
+  write(root, script, contents);
+  write(root, `${dir}/plain.txt`, 'unchanged\r\n');
+  assert.throws(resolve, /current pending subtree blob or mode drifted .*plain\.txt/);
+}));
+
 test('calculates a canonical skill hash from immutable Git blobs', () => withRepository((root) => {
   addSkill(root, 'skills/owner/skill', { slug: 'owner-skill', withReference: true });
   git(root, 'init', '-q');

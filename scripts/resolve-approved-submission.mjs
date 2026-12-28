@@ -275,6 +275,34 @@ function assertSameCommittedTree(pendingDir, expectedEntries, actualEntries, lab
   }
 }
 
+function matchesCheckoutBytes(repositoryRoot, path, object, actual) {
+  const blob = gitBuffer(repositoryRoot, ['cat-file', 'blob', object]);
+  if (actual.equals(blob)) return true;
+
+  // Only admit the exact LF -> CRLF checkout of an explicitly marked text
+  // payload. Keep report identity byte-exact; never invoke clean/smudge filters
+  // or let unstaged/staged attributes redefine the reviewed conversion.
+  if (path.endsWith('/skill-report.json') || actual.length <= blob.length
+    || blob.includes(0) || blob.includes(13)) return false;
+  const attributes = gitBuffer(repositoryRoot, [
+    'check-attr', '--source=HEAD', '-z', 'text', 'eol', 'filter', 'ident', 'working-tree-encoding', '--', path,
+  ]).toString('utf8').split('\0');
+  // With -z, Git emits one (path, attribute, value) triple per attribute.
+  const [text, eol, ...transforms] = attributes.filter((_, index) => index % 3 === 2);
+  if (text !== 'set' || eol !== 'crlf' || transforms.length !== 3
+    || transforms.some(value => value !== 'unspecified')) {
+    return false;
+  }
+
+  // Compare bytes, not decoded strings: every LF must gain exactly one CR.
+  let offset = 0;
+  for (const byte of blob) {
+    if (byte === 10 && actual[offset++] !== 13) return false;
+    if (actual[offset++] !== byte) return false;
+  }
+  return offset === actual.length;
+}
+
 function assertExactCurrentTree(repositoryRoot, pendingDir, mergeEntries) {
   const currentMainEntries = gitTreeManifest(repositoryRoot, 'HEAD', pendingDir);
   assertSameCommittedTree(pendingDir, mergeEntries, currentMainEntries, 'current main');
@@ -289,7 +317,7 @@ function assertExactCurrentTree(repositoryRoot, pendingDir, mergeEntries) {
     const stat = lstatSync(absolutePath);
     const mode = (stat.mode & 0o111) === 0 ? '100644' : '100755';
     const expected = currentMainEntries.get(path);
-    if (mode !== expected.mode || !readFileSync(absolutePath).equals(gitBuffer(repositoryRoot, ['cat-file', 'blob', expected.object]))) {
+    if (mode !== expected.mode || !matchesCheckoutBytes(repositoryRoot, path, expected.object, readFileSync(absolutePath))) {
       fail(`${pendingDir} current pending subtree blob or mode drifted after the reviewed merge: ${path}`);
     }
   }
