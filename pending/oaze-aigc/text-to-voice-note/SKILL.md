@@ -1,5 +1,5 @@
 ---
-name: text_to_voice_note
+name: text-to-voice-note
 description: Muse 专用文字转语音条 skill，安装即用。用户没有 Fish Audio key 时 Muse 带他自助注册：用户只做最简单的操作（填邮箱、点验证码、复制 key），其余 Muse 全包；注册后试听选音色、设为默认，之后说「发语音」直接出语音条。触发词「发个语音条」「文字转语音」「用语音回复我」「帮我开通语音」。Use when the user wants voice notes / TTS, or to set up Fish Audio voice from scratch.
 ---
 
