@@ -71,7 +71,7 @@ def compare(online=False, budget=None):
         spec=dict(**SPEC, quantity=1, input="text"),
         models=[],
         excluded=[],
-        note="Estimates per clip from example output tokens. Audio settings may vary. No account access or billing. Only seedance-2.0-mini has a single-clip adapter tested with real media. Other models are comparison only.",
+        note="Estimates per clip from example output tokens. Audio settings may vary. No account access or billing. Only seedance-2.0-mini can prepare a one-clip scope. New paid orders are blocked in this build.",
     )
     if not online:
         return result

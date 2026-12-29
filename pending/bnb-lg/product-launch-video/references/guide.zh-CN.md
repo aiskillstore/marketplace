@@ -12,23 +12,21 @@
 
 解压后把 `product-launch-video` 整个目录复制到一个客户端的技能目录，保留内部相对路径。Codex 的项目目录为 `.agents/skills/`，Claude Code 为 `.claude/skills/`，Cursor 为 `.cursor/skills/`，OpenCode 为 `.opencode/skills/`。不要覆盖同名旧版本。尚未逐个验证宿主的自动调用。可以直接让 Agent 加载该目录，并执行下面的命令。
 
-在技能目录工作。需要 Python 3.11 或 3.12、FFmpeg（含 libx264、AAC）、ffprobe 和 fontconfig。Linux x86-64 已验证，macOS 的渲染安装待独立复测。普通示例无需 C++。海报模板使用的 `orbit` 玻璃材质需要可信的 C++17 编译器。首次安装依赖会从软件源下载软件，之后可断网渲染。
+在技能目录工作。需要 Python 3.11 或 3.12、FFmpeg（含 libx264、AAC）、ffprobe 和 fontconfig。Linux x86-64 已验证，macOS 的渲染安装待独立复测。普通示例无需 C++。海报模板的 `orbit` 玻璃材质需要先核对内置 C++17 源码，再在每次分镜和渲染命令中显式加入 `--allow-native-glass`。不用本机编译时，改用 `art=signal`。在已验证的 Linux x86-64、glibc 2.28+、CPython 3.12 上，按[哈希锁定安装步骤](setup.md)准备 5 个依赖包，核对后从本地安装到新环境。其他平台的 requirements.txt 只限定版本范围，需另行审查和锁定。以下命令在依赖已安装的环境中运行。
 
 ```sh
 python3 --version
 ffmpeg -version
 ffprobe -version
 D="$(mktemp -d)"
-python3 -m venv "$D/venv"
-. "$D/venv/bin/activate"
-python3 -m pip install -r requirements.txt
+python3 -B checks/test_offline.py -v
 P="$D/film"
 python3 scripts/new_project.py --template software.zh --out "$P"
 python3 scripts/launch.py --brief "$P/brief.json" --out "$P/board" --proof --width 960 --portrait
 printf '%s\n' "$P/board/storyboard.png"
 ```
 
-临时目录适合试跑。正式项目请将 D 换成尚未使用的持久目录。先打开分镜确认，再编辑 `brief.json`。每轮使用新输出目录。成片导出命令如下。
+临时目录适合试跑。正式项目请将 D 换成尚未使用的持久目录。先打开分镜确认，再编辑 `brief.json`。每轮使用新输出目录，父目录必须可信，路径中不要有符号链接或 `..`。在 POSIX 系统下，新目录仅对所有者开放。共享目录和额外 ACL 需单独检查。成片导出命令如下。
 
 ```sh
 python3 scripts/launch.py --brief "$P/brief.json" --out "$P/v1" --width 1920 --portrait
@@ -49,26 +47,28 @@ printf '%s\n' "$P/v1/final.mp4"
 
 ## 需要生成一段镜头时
 
-先看[完整接口及安全说明](leaplark.md)。脚本目前只允许 LeapLark 的 Seedance 2.0 Mini，单条 4 秒、480p、16:9、静音。准备不含隐私的英文提示词文件。第一行只构造请求，第二行匿名联网核对官方文档、模型及报价，两行都不会下单。
+先看[完整接口及安全说明](leaplark.md)。当前版本只为 LeapLark 的 Seedance 2.0 Mini 创建单镜头报价，单条 4 秒、480p、16:9、静音。准备不含隐私的英文提示词文件。第一行只构造请求，第二行匿名联网核对官方文档、模型及报价，两行都不会下单。
 
 ```sh
 python3 scripts/leaplark.py --prompt-file examples/shot.txt
 python3 scripts/leaplark.py --check-price --prompt-file examples/shot.txt
 ```
 
-需要比较预算时，在分镜完成后用 `python3 scripts/budgets.py --check-price` 读取可比模型的公开报价。列明规格、数量、预计输出量、每百万单价、预计总价和上限。模型各自按官方示例计量，预估与实际账单分开。当前只有 Seedance 2.0 Mini 可执行付费任务，其他型号用于估价，不能擅自替换用户指定型号。
+需要比较预算时，在分镜完成后用 `python3 scripts/budgets.py --check-price` 读取可比模型的公开报价。列明规格、数量、预计输出量、每百万单价、预计总价和上限。模型各自按官方示例计量，预估与实际账单分开。当前只有 Seedance 2.0 Mini 能建立单镜头报价范围，其他型号用于估价，不能擅自替换用户指定型号。
 
 | 你的要求 | 执行方式 |
 | --- | --- |
 | 本地动效或已有授权素材 | 视频 API 费用为零。只做分镜、询价、安装、明确不花钱时均不下单 |
 | “现在生成一段，预算约 0.10 美元” | `inline-budget`，把预算当上限。匹配范围内不再问第二次 |
 | “现在用 Seedance 2.0 Mini 生成一段” | `inline-model`，无需再选。保留已给预算，未给预算则只允许一条，以上述实时估价为上限 |
-| 明确要生成，但没有指定模型或预算 | `reviewed`，先列出两种本地方案和付费方案，等明确选择并批准 |
+| 明确要生成，但没有指定模型或预算 | `reviewed`，先列出两种本地方案和付费方案，等明确选择。当前版本不要求批准付款 |
 | 超限、需要加钱、模型不支持、币种不清或授权范围变化 | 停下说明差异，获得新的明确决定。不能自动换型号、追加任务或充值 |
 
 用户明确要直接生成时，分镜只需内部规划，不必另等审片。只指定模型且未给预算时，若单条估价高于 0.10 美元，先询问上限。这是保守防误扣阈值，不是模型标价。
 
-真实提交通过[接口说明](leaplark.md)的作用范围摘要绑定提示词、项目文件、分镜、模型、规格、数量、单价和最高支出。批准范围有变化即失效。需要核实账户余额、权限和可执行的消费上限，脚本不能代替账户验证。仅由可信密钥管理器向执行进程提供 `LEAPLARK_API_KEY`，不要放进对话、参数、录屏、仓库或日志。余额不足时可用现成视频、保留程序画面，或由你决定是否充值。
+在未录屏的私人终端用 `python3 scripts/leaplark.py --inspect-prompt --prompt-file "$P/shot.txt"` 离线查看确切请求正文、目的地和请求摘要。工具拒绝将预览重定向到日志。它不能识别商业秘密，请先删除未公开产品名称、个人资料和保密信息。联网查询只用固定域名与系统受信任证书。检测到代理或证书覆盖时先停下，遵守现有网络策略。
+
+[报价摘要](leaplark.md)绑定提示词、项目文件、分镜、模型、规格、数量、单价和上限。摘要可防止无意变更，无法认证谁批准了请求。此独立版本无法验证平台针对该请求的美元硬限额和独立授权，**会在读取密钥或发起新订单前停止**。仍可核价、使用已有授权素材和本地动效。不再追问同一预算，不能手工绕过、自动充值或重复下单。仅在恢复已受理任务时，由可信管理器向进程注入原凭据。不要把密钥放进聊天、参数、录屏、仓库或日志。
 
 在仓库外保留唯一专用任务目录。若只有提交记录但未取得任务号，先对账，不能重新提交。已有任务号时只用 `--resume --out "$JOB_DIR"` 查询原任务。成功后检查 `visual.mp4`，再放进发布片。用量折算和账单净额分开记录。任务记录仅供内部使用。
 

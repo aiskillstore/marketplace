@@ -2,8 +2,9 @@
 """Seed a new editable project. No network, credentials or package modifications."""
 
 from pathlib import Path
-import argparse, json, shutil
+import argparse, json, os, shutil
 import timeline
+from private_output import private_directory
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
 
@@ -15,7 +16,7 @@ def create(template, out):
     assets = set(shot[k] for shot in brief["shots"] for k in ("media", "after") if k in shot)
     if "logo" in brief:
         assets.add(brief["logo"])
-    out.mkdir(parents=True, exist_ok=False)
+    private_directory(out)
     for rel in sorted(assets):
         if Path(rel).name != rel:
             raise ValueError("Invalid example asset path")
@@ -25,12 +26,14 @@ def create(template, out):
 
 
 if __name__ == "__main__":
+    os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument(
         "--template", choices=sorted(x.stem for x in EXAMPLES.glob("*.json")), required=True
     )
     args = parser.parse_args()
-    if args.out.exists():
-        parser.error("Pick a new project path")
-    print(create(args.template, args.out))
+    try:
+        print(create(args.template, args.out))
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
