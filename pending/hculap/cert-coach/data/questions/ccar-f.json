@@ -1,0 +1,1153 @@
+{
+ "exam": "ccar-f",
+ "code": "CCAR-F",
+ "name": "Claude Certified Architect – Foundations",
+ "guide": {
+  "edition": "Version 1.2, December 2026",
+  "url": "https://cc.sj-cdn.net/instructor/34hhd92iyp94a0gtbr15cy5jk/public/1796944047/Claude+Certified+Architect+-+Foundations+Exam+Guide+%28v1.2%29.pdf"
+ },
+ "mock": "https://szymonpaluch.com/claude-certified-architect-practice-exam",
+ "minutes": 120,
+ "questions": [
+  {
+   "id": "b168b4",
+   "n": 1,
+   "domain": 1,
+   "task": "1.1",
+   "scenario": "Customer Support Resolution Agent",
+   "stem": "A customer support resolution agent built with the Claude Agent SDK reaches backend systems through custom MCP tools (get_customer, lookup_order, process_refund, escalate_to_human). The engineering team wrote a wrapper loop that ends the conversation whenever the assistant's text matches a closing phrase like \"let me know if there's anything else.\" Production logs show that in 11% of sessions the loop terminates while a tool_use block is still pending, so the refund is never actually executed. What is the correct way to drive the agentic loop?",
+   "options": [
+    "Terminate only when stop_reason is end_turn; when it is tool_use, execute the requested tool, append the tool_result to the messages, and continue.",
+    "Expand the regex allowlist of closing phrases with every polite sign-off the model might emit before it ends its turn.",
+    "Add a max-iteration cap to the wrapper loop and stop the loop once the assistant produces two consecutive text-only responses.",
+    "Run a lightweight intent classifier on each assistant message in the wrapper loop to decide whether the turn represents a genuine completion."
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "The agentic loop must be driven by the API's stop_reason signal, not by parsing natural-language content. tool_use means the model wants a tool run, so you execute it, append the tool_result, and iterate; end_turn means that it has finished its turn. Matching closing phrases (B) is exactly the brittle text-parsing that caused the bug and will still misfire. An iteration cap plus consecutive text heuristic (C) can truncate legitimate multi-step work and still ignores stop_reason. A classifier (D) is over-engineering that reintroduces natural-language inference where a deterministic protocol field already gives the answer. Today's API docs list more values: the loop also ends on max_tokens or refusal, which your code handles separately, and pause_turn means sending the conversation back so that the model can continue.",
+   "sources": []
+  },
+  {
+   "id": "f8d167",
+   "n": 2,
+   "domain": 1,
+   "task": "1.4",
+   "scenario": "Customer Support Resolution Agent",
+   "stem": "When the support agent invokes escalate_to_human, human agents report they must re-read the entire raw conversation to understand each case, and average handle time for escalated tickets has risen. What should the agent do at the moment of escalation to fix this?",
+   "options": [
+    "Attach the full untrimmed transcript of the conversation to the escalate_to_human call so the human agent picking up the ticket has complete information on the whole case.",
+    "Enable extended thinking on the escalation turn so the model reasons longer about the case before it hands it off to the human agent.",
+    "Escalate earlier in ambiguous cases so human agents receive the escalated tickets before much of the conversation has had time to accumulate.",
+    "Produce a structured handoff summary so the human sees the issue, verified identifiers, tool results and account state, actions tried, and the recommended next step."
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "Effective human handoff requires a structured summary that front-loads exactly what the human needs: the problem, confirmed identifiers, what was tried, and a recommendation. That is what removes the re-reading burden and shortens handle time. Dumping the full transcript (A) is the current failure mode — it forces the human to reconstruct the case themselves. Extended thinking (B) improves the model's own reasoning but produces no artifact for the human. Escalating earlier (C) changes when tickets arrive, not the missing information problem, and would likely lower first-contact resolution.",
+   "sources": []
+  },
+  {
+   "id": "e6b8ca",
+   "n": 3,
+   "domain": 1,
+   "task": "1.5",
+   "scenario": "Customer Support Resolution Agent",
+   "stem": "Company policy states that any refund above $500 must be approved by a manager rather than auto-issued. The support agent, however, has autonomously called process_refund for amounts over $500 in several audited cases. What is the best way to guarantee the policy holds?",
+   "options": [
+    "Add a PreToolUse interception hook on process_refund that blocks any call with an amount over $500 and redirects the flow to escalate_to_human.",
+    "Add a line to the system prompt instructing the agent to always escalate refunds over $500 instead of processing them.",
+    "Remove process_refund from the agent's toolset entirely so every refund is handled by a human.",
+    "Fine-tune the model on historical tickets so it learns the $500 threshold from past manager approvals."
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "A policy violation that must never occur calls for an interception (PreToolUse) hook that deterministically blocks the disallowed process_refund call and redirects to escalation. The hook enforces the threshold regardless of what the model decides. A prompt instruction (B) is advisory and is precisely what the audited violations bypassed. Removing the tool (C) throws away all legitimate sub-$500 automation and tanks first-contact resolution. Fine-tuning (D) is heavy, slow, and still probabilistic — it cannot promise the hard $500 boundary is never crossed.",
+   "sources": []
+  },
+  {
+   "id": "6d2686",
+   "n": 4,
+   "domain": 1,
+   "task": "1.5",
+   "scenario": "Customer Support Resolution Agent",
+   "stem": "get_customer and lookup_order call two different backend systems that return dates in different formats (ISO vs. US) and amounts with inconsistent currency notation. Logs show the model occasionally misreads these heterogeneous fields, e.g., treating a refund amount in the wrong units. What is the most robust remedy?",
+   "options": [
+    "Instruct the model in the system prompt to normalize all ISO and US dates and currency values before reasoning about them.",
+    "Add a PostToolUse hook that normalizes each tool's raw output into one canonical schema before it is appended to the context.",
+    "Increase the context window so the model has more room to keep the varied date and currency formats straight.",
+    "Spin up a dedicated formatting subagent that the coordinator calls after every backend lookup returns."
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "A PostToolUse hook is the designed mechanism for normalizing heterogeneous tool output into a consistent schema before it ever reaches the model, eliminating the ambiguity deterministically. Asking the model to normalize in-prompt (A) leaves the same error-prone inference in place — the source of the current misreads. A larger context window (C) addresses volume, not format inconsistency, and does nothing for unit confusion. A separate formatting subagent (D) adds a full round-trip and orchestration overhead for a transformation a hook performs inline and reliably.",
+   "sources": []
+  },
+  {
+   "id": "8a770d",
+   "n": 5,
+   "domain": 1,
+   "task": "1.6",
+   "scenario": "Customer Support Resolution Agent",
+   "stem": "The coordinator has already run get_customer and confirmed the account, then spawns subagents to check order history and refund eligibility in parallel. Those subagents return results that contradict the confirmed account — some even re-run get_customer and pick a different customer match. What is the correct fix?",
+   "options": [
+    "Enlarge the shared context window so the order-history and refund-eligibility subagents can see the coordinator's earlier turns.",
+    "Store the confirmed customer record in a global variable that the SDK automatically injects into every subagent the coordinator spawns.",
+    "Instruct each subagent to call get_customer itself at the start of its task so it independently establishes the customer account.",
+    "Pass the confirmed customer record explicitly in each Task prompt, since subagents do not inherit the coordinator's context."
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "Subagents run with their own fresh context and do not inherit the coordinator's conversation, so any prior findings they must use have to be passed explicitly in the Task prompt. Handing each subagent the confirmed customer record eliminates the contradictions and the redundant lookups. Enlarging a \"shared\" context window (A) misdescribes the architecture — there is no shared window to grow across the hub-and-spoke boundary. There is no SDK mechanism that auto-injects a global variable into subagents (B); it is a plausible-sounding non-feature. Having each subagent re-run get_customer (C) is exactly what produced the divergent matches and duplicates work. In current Claude Code versions the Task tool is called Agent, and one kind of subagent, a fork, does inherit the conversation.",
+   "sources": []
+  },
+  {
+   "id": "92822e",
+   "n": 6,
+   "domain": 2,
+   "task": "2.1",
+   "scenario": "Customer Support Resolution Agent",
+   "stem": "process_refund handles both full order refunds and small partial goodwill credits. Logs show the agent issues full refunds when only a partial credit was warranted in 17% of cases because it cannot tell from the single tool which behavior it is invoking. What is the best fix?",
+   "options": [
+    "Raise the agent's context window so the entire refund policy document fits alongside the whole support conversation.",
+    "Split process_refund into process_full_refund and process_partial_credit, each with a description that states when to use it.",
+    "Add three few-shot examples of partial-credit conversations to the system prompt while keeping the single process_refund tool for both of its behaviors.",
+    "Set tool_choice to \"any\" so the model is compelled to select a tool on every refund turn of the support conversation."
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "When one tool conflates two distinct behaviors, the reliable fix is to split it into separately named tools whose descriptions encode clear boundaries, making the choice explicit at selection time. Option A adds context but leaves the overloaded tool ambiguous, so the same misclassification persists. Option C helps at the margins but few-shot prompt examples cannot substitute for a tool interface that still exposes one undifferentiated action. Option D only guarantees that some tool is called, not that the correct refund behavior is chosen, and does nothing about the underlying overloading.",
+   "sources": []
+  },
+  {
+   "id": "17b55b",
+   "n": 7,
+   "domain": 2,
+   "task": "2.2",
+   "scenario": "Customer Support Resolution Agent",
+   "stem": "When the customer database is briefly unreachable, get_customer returns a plain empty result, and the agent tells the customer \"I can't find any account with that information\" and closes the case. Real accounts are being turned away during transient outages. What should the MCP tool return instead?",
+   "options": [
+    "Automatically retry get_customer in a tight loop until the customer database responds again, however long the outage takes.",
+    "Increase the get_customer connection timeout so slow customer database responses are no longer cut off during the brief outages.",
+    "A structured error whose errorCategory (e.g. transient) and isRetryable metadata separate an access failure from a valid empty result.",
+    "Treat every non-successful get_customer response as an escalation trigger and route all of them to escalate_to_human."
+   ],
+   "answer": [
+    2
+   ],
+   "explanation": "The root cause is that an access failure is being conveyed as a valid empty result, so the agent draws the wrong conclusion; the tool must emit structured error metadata (errorCategory, isRetryable) that separates 'lookup failed' from 'no such customer.' Option A retries blindly with no bound and still lacks the semantics to tell the two conditions apart. Option B may reduce some timeouts but does not fix the core ambiguity when a failure does occur. Option D over-escalates by treating validation and business outcomes identically to infrastructure faults, defeating the resolution target and burying real transient errors.",
+   "sources": []
+  },
+  {
+   "id": "e52532",
+   "n": 8,
+   "domain": 2,
+   "task": "2.2",
+   "scenario": "Customer Support Resolution Agent",
+   "stem": "For refunds above the agent's $500 authority, process_refund correctly declines, but it returns a generic isError response. Logs show the agent then retries the same $640 refund three times before eventually giving a confusing reply. How should the tool signal this condition?",
+   "options": [
+    "Have the agent retry the declined refund with exponential backoff, since repeated attempts eventually succeed for most declined refunds.",
+    "Raise the agent's $500 refund authority limit above $640 so the process_refund call for this refund no longer fails.",
+    "Instruct the agent in the system prompt to never retry a declined process_refund call for the same refund request more than once.",
+    "Return a structured error with errorCategory \"business\" and isRetryable false, so the agent stops retrying and escalates."
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "A policy-limit rejection is a business error that is deterministically non-retryable; encoding errorCategory \"business\" with isRetryable false tells the agent that retrying is pointless and that escalation is the correct next step. Option A applies retry logic meant for transient faults to a permanent business rule, wasting calls and never succeeding. Option B changes policy to dodge the control rather than handling the boundary the business intends to enforce. Option C is a prompt-only patch that leaves the error semantically indistinguishable from a retryable one, so behavior stays fragile compared with programmatic metadata the agent can act on reliably.",
+   "sources": []
+  },
+  {
+   "id": "ae3361",
+   "n": 9,
+   "domain": 5,
+   "task": "5.1",
+   "scenario": "Customer Support Resolution Agent",
+   "stem": "In longer billing-dispute conversations, the agent uses progressive summarization to keep the history compact. Testers find that after several turns it quotes the wrong refund amount and an incorrect order date, even though those values appeared earlier. What is the best remedy?",
+   "options": [
+    "Keep a persistent 'case facts' block (order id, amount, dates, customer expectation) outside the summarized history, re-injected verbatim each turn.",
+    "Switch these long billing-dispute conversations to a model with a larger context window so that no progressive summarization of the history is needed.",
+    "Call get_customer and lookup_order again on every turn of the conversation to refetch the refund amount and order date.",
+    "Enable extended thinking on each turn of the conversation before the model quotes the refund amount or the order date."
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "Progressive summarization compresses away precise numbers, dates, and stated expectations, so the fix is to keep those exact values in a persistent case-facts block that lives outside the summarized transcript and is re-supplied unchanged. Option B only delays the same information loss once conversations grow, and does not protect the specific fields. Option C is wasteful and can still be re-summarized away, plus it re-incurs latency and error surface each turn. Option D improves reasoning but cannot recover facts that summarization has already discarded from context.",
+   "sources": []
+  },
+  {
+   "id": "e82d02",
+   "n": 10,
+   "domain": 5,
+   "task": "5.2",
+   "scenario": "Customer Support Resolution Agent",
+   "stem": "A customer gives only the name \"Maria Garcia.\" get_customer returns three distinct matching accounts. Logs show the agent proceeds with the most recently active match, and in several cases it has processed refunds against the wrong customer's order. What is the correct behavior?",
+   "options": [
+    "Continue with the most recently active of the three matching accounts, since it is the most likely current customer.",
+    "Pick the match with the highest fuzzy name-similarity score among the three accounts and proceed with it.",
+    "Escalate every multiple-match case returned by get_customer straight to a human agent for handling.",
+    "Ask the customer for an additional identifier (order number, email, or ZIP) to disambiguate before taking any account action."
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "When multiple customer records match, the agent must not guess; requesting an additional identifier resolves the ambiguity and prevents acting on the wrong account. Option A guesses on recency and is exactly the behavior producing misdirected refunds. Option B guesses on name similarity, which cannot distinguish two people with the same name. Option C needlessly hands off a case the agent can resolve itself with one clarifying question, undermining the first-contact-resolution target when disambiguation is straightforward.",
+   "sources": []
+  },
+  {
+   "id": "dd564a",
+   "n": 11,
+   "domain": 3,
+   "task": "3.1",
+   "scenario": "Code Generation with Claude Code",
+   "stem": "Your team standardized naming and error-handling conventions by adding them to ~/.claude/CLAUDE.md on the tech lead's machine. Everything works for the lead, but three newly onboarded engineers who cloned the repo report that Claude Code ignores the conventions entirely, even though `git status` shows a clean checkout. What is the most effective fix?",
+   "options": [
+    "Add an @import to the repo-root CLAUDE.md pointing at ~/.claude/CLAUDE.md so the tech lead's personal file is pulled in for everyone",
+    "Have each newly onboarded engineer run /memory after cloning the repo to force-reload the user-scoped memory files",
+    "Move the conventions into the project-scoped .claude/CLAUDE.md (or repo root) so they are committed to version control and load for every clone",
+    "Convert the naming and error-handling conventions into a skill under .claude/skills/ so they activate on demand for all users"
+   ],
+   "answer": [
+    2
+   ],
+   "explanation": "The CLAUDE.md hierarchy loads user-scoped instructions from ~/.claude/CLAUDE.md, which is personal to a machine and is NOT shared through version control — the classic 'new teammate didn't get the instructions' symptom. Committing the conventions to the project-scoped .claude/CLAUDE.md (or repo root) makes them load for every clone, so C is correct. An @import to ~/.claude/CLAUDE.md (A) fails because that file doesn't exist on the teammates' machines. Running /memory (B) only inspects already-loaded memory files; it cannot pull in instructions that were never in a shared scope. A skill (D) is on-demand rather than always-loaded, so it wouldn't provide the persistent conventions the team wants.",
+   "sources": []
+  },
+  {
+   "id": "9ff5ca",
+   "n": 12,
+   "domain": 3,
+   "task": "3.2",
+   "scenario": "Code Generation with Claude Code",
+   "stem": "Your team's /investigate-flaky skill greps the entire test suite, reads dozens of files, and prints verbose exploration before it answers. Developers notice that after running it, the main session is cluttered with raw output and Claude's subsequent answers in that session degrade in quality. What is the best fix?",
+   "options": [
+    "Add a step to CLAUDE.md instructing Claude to summarize the /investigate-flaky skill's output before continuing the session",
+    "Set `context: fork` in the skill's SKILL.md frontmatter so its exploration runs in isolation and only the result returns",
+    "Increase the main session's context window so the accumulated exploration output no longer causes the answers to degrade",
+    "Restrict the skill with an allowed-tools list so it reads fewer of the test suite's files during exploration"
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "Skills support `context: fork` in their SKILL.md frontmatter precisely to isolate verbose, exploratory work in a separate context and return only the distilled result, keeping the main session clean — so B is correct. A CLAUDE.md instruction to summarize (A) is a prompt-only measure that runs after the pollution already occurred and is unreliable. A larger context window (C) still leaves the irrelevant exploration output in the main conversation. An allowed-tools list (D) only pre-approves the listed tools; it removes none and limits no reading, so the verbose output would still land in the main context.",
+   "sources": []
+  },
+  {
+   "id": "26605e",
+   "n": 13,
+   "domain": 3,
+   "task": "3.2",
+   "scenario": "Code Generation with Claude Code",
+   "stem": "A team's `.claude/skills/dep-audit/` skill is meant to be run manually before releases, but Claude keeps auto-invoking it mid-session whenever dependency files come up, dumping roughly 4,000 lines of resolution output into unrelated refactoring sessions. The team still wants engineers to be able to run `/dep-audit` explicitly. What is the most effective fix?",
+   "options": [
+    "Call `/compact` automatically at the end of the skill so the audit output is condensed before the refactoring work continues",
+    "Set `disable-model-invocation: true` in the skill's SKILL.md frontmatter so it runs only when a user explicitly invokes `/dep-audit`",
+    "Delete the skill's `description` frontmatter so Claude can no longer match it to dependency topics in the conversation",
+    "Move the audit instructions into CLAUDE.md so they load once at session startup instead of triggering mid-session"
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "`disable-model-invocation: true` is the frontmatter switch designed for exactly this: it removes the skill from Claude's automatic invocation while keeping explicit `/dep-audit` slash invocation available, so release engineers keep the workflow and refactoring sessions stay clean. `/compact` (A) reacts only after the 4,000 lines have already polluted and degraded the session, and compaction can discard needed detail. Deleting the description (C) is a hack — the description also documents the skill for humans and tooling, and gutting metadata to suppress triggering is not the supported mechanism. Moving the instructions into CLAUDE.md (D) changes where guidance loads but makes the verbose audit part of every session's baseline context, worsening rather than fixing the problem.",
+   "sources": []
+  },
+  {
+   "id": "36b03c",
+   "n": 14,
+   "domain": 3,
+   "task": "3.2",
+   "scenario": "Code Generation with Claude Code",
+   "stem": "A shared `generate-docs` skill should read source and write Markdown into `docs/`. To protect the source files, the team put `allowed-tools: Read, Glob, Write` in its SKILL.md frontmatter. Since then the skill has still run `Edit` and shell `rm` on source files. Why were those two tools still available, and how can the skill exclude them?",
+   "options": [
+    "Prompt text overrides the field; repeat the list of permitted tools in the skill body so that Claude follows it",
+    "The skill ran outside plan mode; require plan mode so that a human approves a plan before the skill does its work",
+    "The field only pre-approves the listed tools; name Edit and Bash in `disallowed-tools` to deny calls to them",
+    "The field is read only from CLAUDE.md; move it there so that the restriction loads at the start of every session"
+   ],
+   "answer": [
+    2
+   ],
+   "explanation": "`allowed-tools` lets Claude use the listed tools without asking for permission. It takes no other tool away, so Edit and Bash stay callable under the session's permission settings, which is what happened here. `disallowed-tools` is the field that denies calls to the tools it lists while the skill is active (C). The exam guide describes `allowed-tools` as a restriction, so know both readings; Claude Code's documentation says unlisted tools can still be called. Repeating the list in the skill body (A) is an instruction the model may ignore, and the field was not overridden: it never restricted anything. Plan mode (B) presents a plan for approval; once the plan is approved, the session's permissions still govern Edit and Bash. `allowed-tools` belongs in the skill's frontmatter, and CLAUDE.md (D) is context, not a place for tool settings.",
+   "sources": []
+  },
+  {
+   "id": "1edd87",
+   "n": 15,
+   "domain": 3,
+   "task": "3.2",
+   "scenario": "Code Generation with Claude Code",
+   "stem": "A shared `/scaffold-component` skill expects a component-name argument, but telemetry shows teammates invoke it with no argument or a malformed one about a third of the time, producing empty or misnamed scaffolds. What is the most effective way to reduce these malformed invocations?",
+   "options": [
+    "Add an `argument-hint` to the skill's SKILL.md frontmatter so the expected argument and format show at invocation",
+    "Document the skill's correct usage in the project CLAUDE.md so the guidance is always loaded into the model's context",
+    "Rename the skill to `/scaffold-component-with-name` so the required component-name argument is implied by the name",
+    "Have the skill body instruct Claude to ask the teammate for the component name whenever the name argument is missing"
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "`argument-hint` is the frontmatter field designed precisely to surface the expected argument and format at the moment of invocation, guiding the caller before a malformed run happens. Documenting usage in CLAUDE.md (option B) helps the model but does not present the hint to the human at invocation time, where the mistake occurs. Renaming (option C) is a cosmetic nudge that neither shows the format nor prevents empty calls. A body instruction to ask when missing (option D) is a runtime fallback that adds a round-trip and still does not communicate the expected format up front — the direct, purpose-built fix is `argument-hint`.",
+   "sources": []
+  },
+  {
+   "id": "31afb9",
+   "n": 16,
+   "domain": 3,
+   "task": "3.5",
+   "scenario": "Code Generation with Claude Code",
+   "stem": "A developer needs three changes that all touch the shared `PaymentStatus` enum and the several functions that switch on it. They sent each change as a separate sequential message; after the third message the project no longer compiles because the earlier edits did not anticipate the later ones. What is the best way to structure the request?",
+   "options": [
+    "Run each of the three enum changes in its own fresh session so the changes stay cleanly isolated from each other",
+    "Enable plan mode and approve the three changes to the enum and its switch functions one at a time in sequence",
+    "Keep the three changes as sequential messages but have Claude re-read the shared enum at the start of each message",
+    "Batch the three interacting changes into one message so Claude edits the enum and all its switch sites together"
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "Fixes that interact — here all three touch one enum and its dependent switches — should be batched into a single message so the model reasons about them jointly and keeps the code internally consistent; only independent changes benefit from being sequenced separately. Separate fresh sessions (option A) make the interaction worse by discarding shared context each time. Plan mode approvals (option B) still process the edits one at a time, reproducing the same ordering problem. Re-reading the enum each message (option C) treats a coordination problem as a memory problem; the real fix is to let the model see all three interacting edits at once.",
+   "sources": []
+  },
+  {
+   "id": "759838",
+   "n": 17,
+   "domain": 4,
+   "task": "4.1",
+   "scenario": "Code Generation with Claude Code",
+   "stem": "Asking Claude to \"make the input validation more robust and idiomatic\" yields inconsistent output across runs: sometimes it adds zod, sometimes hand-written checks, sometimes nothing meaningful. The team wants the validation style to come out consistent. What is the most effective refinement?",
+   "options": [
+    "Expand the request into a longer, more detailed prose description of what \"robust\" and \"idiomatic\" mean",
+    "Provide 2-3 concrete input-to-output examples showing the exact validation style and library you want",
+    "Fine-tune a model on the team's existing validation code so it internalizes the house style",
+    "Add a standing CLAUDE.md rule stating that validation should always be robust and idiomatic"
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "For ambiguous, style-sensitive tasks, concrete input/output examples communicate the target far more reliably than prose and generalize across cases — a few examples pin down the exact pattern the vague adjectives left open. More detailed prose (option A) still leaves \"robust\" and \"idiomatic\" open to interpretation, which is the source of the variance. Fine-tuning (option C) is heavy over-engineering for what a few examples in the prompt solve. A CLAUDE.md rule (option D) restates the same vague adjectives as an always-loaded instruction without demonstrating the concrete format, so the inconsistency persists.",
+   "sources": []
+  },
+  {
+   "id": "421c90",
+   "n": 18,
+   "domain": 5,
+   "task": "5.4",
+   "scenario": "Code Generation with Claude Code",
+   "stem": "During a 200-file framework migration carried out in one long session, logs show Claude re-migrating files it already converted and skipping others as the conversation grows. What technique best keeps the migration on track?",
+   "options": [
+    "Switch to a larger-context model so the whole 200-file list stays in the context window for the full migration session",
+    "Run `/compact` frequently during the 200-file migration to keep the long conversation history short",
+    "Track migrated vs pending files in a scratchpad manifest updated after each file, so progress outlives the context",
+    "Do the entire 200-file migration in a single large message to avoid state loss between conversation turns"
+   ],
+   "answer": [
+    2
+   ],
+   "explanation": "For large, long-running tasks the durable pattern is an external scratchpad or manifest that tracks state on disk, so progress is authoritative regardless of what falls out of the conversation window. A larger window (option A) still degrades over a 200-file span and does not give a reliable record of what is done. `/compact` (option B) shrinks history but can summarize away exactly the per-file progress you need, and it does not create a checkable record. A single massive message (option D) is impractical at this scale and still offers no crash-safe record of completed work — the manifest provides both tracking and recovery.",
+   "sources": []
+  },
+  {
+   "id": "0bcbee",
+   "n": 19,
+   "domain": 5,
+   "task": "5.4",
+   "scenario": "Code Generation with Claude Code",
+   "stem": "To rename a widely-used internal API, Claude must first locate every call site across a large monorepo. Doing this discovery inline reads dozens of files and floods the main session with search output before any edits begin, and the later edits then start to wander. What is the best approach?",
+   "options": [
+    "Delegate discovery to an Explore subagent that returns only a call-site summary, so the main context stays on the edits",
+    "Read every candidate file in the monorepo into the main session first so all call sites are visible before editing begins",
+    "Run `/compact` after each search of the monorepo so the accumulated search output is repeatedly condensed",
+    "Move to a larger-context model so the exploration output no longer competes with the rename edits in the main session's window"
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "Verbose discovery over a large codebase should be delegated to a subagent so the exploration happens in an isolated context and only a distilled summary of call sites returns — the main session stays focused on performing the rename. Reading every file into the main session (option B) is exactly the flooding behavior causing the edits to wander. Repeated `/compact` (option C) is a lossy patch applied after the noise already accumulated and interrupts the flow. A bigger window (option D) still suffers attention dilution from the raw search output; isolating the discovery is what preserves the working context.",
+   "sources": []
+  },
+  {
+   "id": "461884",
+   "n": 20,
+   "domain": 5,
+   "task": "5.4",
+   "scenario": "Code Generation with Claude Code",
+   "stem": "Midway through a coherent multi-hour refactor, the session approaches its context limit. The history is full of superseded intermediate diffs, but the current task and goal are unchanged and the latest file states are still valid. What should the developer do to keep going without losing the thread?",
+   "options": [
+    "Start a brand-new session with no prior context and re-describe the task",
+    "Fork the session to branch off a divergent line of work",
+    "Request a larger context window and continue as-is",
+    "Run `/compact` to condense the accumulated history into a summary while continuing the same task"
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "When the task is a single coherent thread and only the accumulated intermediate history is bloating the context, `/compact` condenses that history into a summary so work can continue seamlessly on the same task. Starting fresh (option A) is the move when prior tool results are stale or the task changes — neither applies here, and it discards still-valid state. Forking (option B) is for pursuing a divergent branch, not for continuing one coherent line. A larger window (option C) postpones the limit without addressing the superseded-diff clutter; compaction removes the dead weight while preserving the goal.",
+   "sources": []
+  },
+  {
+   "id": "d542a5",
+   "n": 21,
+   "domain": 5,
+   "task": "5.1",
+   "scenario": "Code Generation with Claude Code",
+   "stem": "In a long debugging session Claude repeatedly runs the full test suite; each run dumps roughly 2,000 lines of passing-test noise into the context. Over time Claude starts overlooking the failing-test details and the constraints stated at the start of the session. What is the best fix?",
+   "options": [
+    "Switch the long debugging session to a larger-context model so all of the accumulated test output fits comfortably in the window",
+    "Trim each run's output to its failing-test lines before it accumulates and summarize the key constraints at the top, so neither gets buried",
+    "Enable extended thinking so Claude reasons harder over the full accumulated output of the long debugging session",
+    "Instruct Claude to re-read the entire session history, each test run included, at the start of every turn"
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "The failure is context degradation from unbounded verbose tool output plus lost-in-the-middle placement of the key constraints; the fix is to trim tool outputs to the relevant fields before they accumulate and to keep the critical summary up front where attention is strongest. A larger window (option A) still lets 2,000 lines per run bury the failing details and dilute attention — capacity is not the problem, signal-to-noise is. Extended thinking (option C) makes the model reason harder over the same noisy context without removing the noise. Re-reading the whole history each turn (option D) amplifies the very clutter that is drowning the failing-test details.",
+   "sources": []
+  },
+  {
+   "id": "d440a1",
+   "n": 22,
+   "domain": 1,
+   "task": "1.3",
+   "scenario": "Multi-Agent Research System",
+   "stem": "The synthesis subagent's reports read as generic overviews: in 30% of runs they omit the specific figures and named sources the web-search subagent surfaced. Tracing shows the Task prompt sent to the synthesis subagent contains only the report topic and formatting instructions. What is the best fix?",
+   "options": [
+    "Increase the coordinator's context window so more of the web-search and document-analysis findings stay resident across delegations",
+    "Embed the web-search and document-analysis findings verbatim in the synthesis Task prompt, since subagents do not inherit the conversation",
+    "Add a 'recall the earlier research' instruction to the system prompt that the synthesis subagent uses when writing each report",
+    "Give the synthesis subagent its own web-search tool so it can re-gather the missing figures and named sources itself"
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "Subagents do not inherit the coordinator's conversation context; in a hub-and-spoke topology the coordinator must pass prior findings explicitly in the Task prompt, so embedding the web-search and document-analysis results verbatim is the fix. A larger context window (A) does not cross the process boundary into a freshly spawned subagent. Instructing it to 'recall' earlier research (C) fails because the subagent starts with no prior turns to recall. Giving it its own search tool (D) is wrong scope and over-engineering — it duplicates work and diverges from the evidence already gathered. In current Claude Code versions the Task tool is called Agent, and one kind of subagent, a fork, does inherit the conversation.",
+   "sources": []
+  },
+  {
+   "id": "ef47d7",
+   "n": 23,
+   "domain": 1,
+   "task": "1.3",
+   "scenario": "Multi-Agent Research System",
+   "stem": "The coordinator dispatches three independent regional web-search subagents (EU, US, APAC), but issues each Task call only after the previous subagent returns. End-to-end research latency is about 3x the slowest single search. What change most reduces latency?",
+   "options": [
+    "Emit all three Task calls in a single assistant response so the subagents execute concurrently",
+    "Merge the three regional searches into one subagent that loops over regions internally",
+    "Add a fixed iteration cap so the coordinator stops waiting after a set number of rounds",
+    "Set tool_choice to 'any' so the coordinator selects tools faster"
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "Parallel subagents are launched by issuing multiple Task calls in one assistant response; because the three regional searches are independent, doing so collapses their latency to roughly the slowest single search. Merging into one looping subagent (B) removes the parallelism and the per-region differentiation. An iteration cap (C) does not address latency and risks dropping regions entirely. tool_choice 'any' (D) governs which tool the model picks, not whether subagents run concurrently. In current Claude Code versions the Task tool is called Agent.",
+   "sources": []
+  },
+  {
+   "id": "b229b2",
+   "n": 24,
+   "domain": 1,
+   "task": "1.2",
+   "scenario": "Multi-Agent Research System",
+   "stem": "A newly configured coordinator answers research questions directly from its own knowledge instead of delegating; its attempts to invoke subagents never appear in the trace. The subagent definitions exist and work when tested standalone. What is the root cause?",
+   "options": [
+    "The subagents were registered at user scope while the coordinator runs at project scope",
+    "The coordinator's model is too small to plan multi-agent delegation",
+    "The coordinator's allowedTools list omits 'Task', so it cannot spawn subagents",
+    "tool_choice is forced to a specific tool, blocking delegation"
+   ],
+   "answer": [
+    2
+   ],
+   "explanation": "To spawn subagents the coordinator's allowedTools must include 'Task'; when it is absent the coordinator has no delegation mechanism and silently answers on its own, exactly as observed. Scope mismatch (A) is not the gating mechanism for spawning and the subagents work standalone. Model size (B) does not explain a total absence of delegation attempts — the capability is simply not exposed. A forced tool_choice (D) would produce visible forced tool calls, not silent non-delegation. The exam guide requires 'Task' in `allowedTools`, so know both readings: in today's Agent SDK the tool is called Agent, `allowedTools` only pre-approves calls, and what takes delegation away is `Agent` in `disallowedTools`, or a `tools` list without `Agent`.",
+   "sources": []
+  },
+  {
+   "id": "afac7c",
+   "n": 25,
+   "domain": 1,
+   "task": "1.6",
+   "scenario": "Multi-Agent Research System",
+   "stem": "For open-ended briefs like 'assess the competitive landscape for X', the coordinator runs a fixed three-step chain (search then summarize then format). Reviewers note the reports consistently miss emerging subtopics that only surface mid-investigation. What orchestration change best fits this workload?",
+   "options": [
+    "Add few-shot examples of good competitive-landscape reports to the final formatting step of the fixed three-step chain",
+    "Raise the temperature of the synthesis subagent in the fixed chain to encourage broader coverage of each research brief",
+    "Keep the fixed search, summarize and format chain but add a second formatting pass at the end of it",
+    "Switch to dynamic decomposition, with the coordinator spawning follow-up subtasks from what earlier findings reveal"
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "Open-ended investigation calls for dynamic decomposition, where the coordinator spawns follow-up subtasks in response to what earlier findings reveal; a fixed chain suits only predictable, well-defined multi-aspect work and structurally cannot chase subtopics it did not pre-plan. Few-shot formatting examples (A) and a second formatting pass (C) improve presentation, not investigative coverage. Raising temperature (B) adds randomness, not the adaptive depth that surfaces emerging subtopics.",
+   "sources": []
+  },
+  {
+   "id": "95c2ec",
+   "n": 26,
+   "domain": 1,
+   "task": "1.7",
+   "scenario": "Multi-Agent Research System",
+   "stem": "After the shared search and document-analysis phase completes, stakeholders want two report variants from the same evidence — a one-page executive brief and a technical deep-dive — without re-running the costly searches. What is the best way to produce both?",
+   "options": [
+    "Continue the same session, generate the brief, then ask for the deep-dive in the next turn",
+    "Fork the session at the end of the research phase into two branches, one per report variant",
+    "Start two fresh sessions and re-run the search subagents for each",
+    "Increase the context window so both reports fit in one generation"
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "fork_session creates divergent branches that share all prior state, so forking after the research phase lets each branch produce one variant from the same gathered evidence without re-searching. Continuing one session (A) entangles both outputs in a single history and biases the deep-dive on the already-generated brief. Two fresh sessions (C) wastefully re-run the expensive searches. A bigger context window (D) is unrelated to branching divergent outputs.",
+   "sources": []
+  },
+  {
+   "id": "ceabbd",
+   "n": 27,
+   "domain": 1,
+   "task": "1.2",
+   "scenario": "Multi-Agent Research System",
+   "stem": "Logs show the document-analysis subagent attempting to invoke the web-search subagent directly to fill gaps, producing routing errors and duplicated searches. How should the topology be corrected?",
+   "options": [
+    "Route all requests via the coordinator: subagents return gaps and it dispatches any follow-up web searches",
+    "Let the document-analysis and web-search subagents call each other but add a lock to prevent duplicate searches",
+    "Merge the document-analysis and web-search subagents into one general subagent that handles both kinds of work",
+    "Give each of the subagents the complete tool set so that none of them needs to call another subagent directly"
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "The correct topology is hub-and-spoke: subagents report findings and gaps back to the coordinator, which dispatches any follow-up work — peer-to-peer subagent calls are the defect. Adding a lock (B) legitimizes and entrenches the wrong topology. Merging the two subagents (C) collapses the intended specialization and differentiation. Giving every subagent the full tool set (D) over-provisions tools, degrades tool selection, and still bypasses the coordinator's orchestration.",
+   "sources": []
+  },
+  {
+   "id": "3f4409",
+   "n": 28,
+   "domain": 1,
+   "task": "1.7",
+   "scenario": "Multi-Agent Research System",
+   "stem": "A weekly market report is produced by --resume of a named coordinator session. This week the report cites last week's prices as current, because the resumed session replays cached web-search tool results. What is the best fix?",
+   "options": [
+    "Fork the prior coordinator session so the stale results are copied into a new branch for this week's market report",
+    "Keep using --resume on the named coordinator session but instruct the coordinator to ignore its old tool outputs",
+    "Increase the coordinator's context window so both the old and the new web-search results coexist in it",
+    "Start a fresh session, inject a summary of the prior conclusions, and re-run the searches so prices are current"
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "When prior tool results are stale, the right move is to start fresh with an injected summary of the earlier conclusions and re-run the searches, so the report is grounded in current data rather than replayed cached results. Forking (A) copies the stale tool outputs into the new branch, preserving the problem. Prompt-based suppression under --resume (B) is unreliable and the outdated results still occupy context. A larger window (C) keeps the stale data resident, compounding the confusion.",
+   "sources": []
+  },
+  {
+   "id": "29d0d4",
+   "n": 29,
+   "domain": 1,
+   "task": "1.3",
+   "scenario": "Multi-Agent Research System",
+   "stem": "The coordinator's agentic loop sometimes stops before the report subagent has run: it ends whenever the latest assistant text contains the phrase 'research complete'. Intermittently the synthesis subagent uses that phrase mid-analysis, halting the workflow. How should loop termination be driven?",
+   "options": [
+    "Add a minimum iteration count to the agentic loop before the coordinator is allowed to stop it",
+    "Use a stricter regex on the assistant text that also requires the word 'final' alongside 'research complete'",
+    "Continue while stop_reason is tool_use (appending each tool result) and stop only on end_turn",
+    "Have a classifier judge from the latest assistant text whether the research report is truly finished"
+   ],
+   "answer": [
+    2
+   ],
+   "explanation": "The agentic loop must be driven by the API's stop_reason — continue and append the tool result while stop_reason is tool_use, and treat end_turn as the normal finish — never by parsing the model's natural-language text. A minimum iteration count (A) masks the bug with an arbitrary floor. A stricter regex (B) still parses assistant text and remains brittle. A classifier (D) is over-engineering for a deterministic termination signal the API already provides. Today's API docs list more values: the loop also ends on max_tokens or refusal, which your code handles separately, and pause_turn means sending the conversation back so that the model can continue.",
+   "sources": []
+  },
+  {
+   "id": "02c769",
+   "n": 30,
+   "domain": 2,
+   "task": "2.3",
+   "scenario": "Multi-Agent Research System",
+   "stem": "The synthesis subagent is initialized with the full registry of 18 tools shared across the system (web_search, fetch_url, parse_pdf, extract_tables, generate_chart, render_report, and others). Traces show that in 22% of runs it issues a fresh web_search or parse_pdf call instead of combining the findings the coordinator already passed in its prompt, adding 6-9 s of latency per run. What is the most effective fix?",
+   "options": [
+    "Restrict the synthesis subagent to the tools its role needs, so search and parsing tools are not options",
+    "Increase the synthesis subagent's context window so all of the prior findings fit and it stops re-fetching them",
+    "Add a system-prompt line that instructs the synthesis subagent to never call web_search or parse_pdf itself",
+    "Force the synthesis subagent's tool_choice to \"any\" so the model commits to exactly one deliberate tool call per turn"
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "Over-provisioning tools degrades selection: a role with 18 tools available will occasionally pick search or parse tools it should not touch. Scoping the synthesis subagent to only the tools its role needs removes the wrong options entirely and is the governing fix. A larger context window (B) is irrelevant — the findings already fit; the model is choosing to re-fetch, not overflowing. A prompt prohibition (C) is non-deterministic (the 22% proves prompt-only guardrails leak). Forcing tool_choice \"any\" (D) makes it worse by mandating a tool call every turn when synthesis often needs none.",
+   "sources": []
+  },
+  {
+   "id": "f314da",
+   "n": 31,
+   "domain": 2,
+   "task": "2.3",
+   "scenario": "Multi-Agent Research System",
+   "stem": "The document-analysis subagent must call classify_document before running any field extraction, because the extraction schema depends on the detected type. Relying on a prompt instruction, it skips classification in 9% of runs and extracts against the wrong schema. The coordinator invokes it once per document, and the required first step is always the same. What is the best fix?",
+   "options": [
+    "Set tool_choice to \"any\" so the document-analysis subagent is required to use some tool on the opening turn",
+    "Force tool_choice to {\"type\":\"tool\",\"name\":\"classify_document\"} on the first turn so classification always runs first",
+    "Strengthen the subagent's system prompt with an emphatic \"ALWAYS classify before extracting\" line plus two worked examples",
+    "Add an interception hook that inspects each field extraction call and blocks it whenever no classification has run yet"
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "When a specific tool must run first deterministically, forcing tool_choice to that named tool on the opening turn is the direct API mechanism and guarantees classify_document executes before any extraction. Setting tool_choice \"any\" (A) forces a tool but not which one, so the model could still call an extraction tool. A stronger prompt (C) is exactly the non-deterministic approach that already failed 9% of the time. An interception hook (D) would work but is heavier cross-tool policy machinery for a single fixed first-step ordering that the forced tool_choice already guarantees at the API level. Newer models such as Claude Opus 5.6 and Claude Sonnet 5.6 reject a forced tool_choice with a 400 error; there the docs advise leaving it on \"auto\", asking for the tool in the user message and checking the response for its tool_use block. The key assumes a model that accepts a forced tool_choice, such as Claude Haiku 5.5.",
+   "sources": []
+  },
+  {
+   "id": "f77292",
+   "n": 32,
+   "domain": 2,
+   "task": "2.3",
+   "scenario": "Multi-Agent Research System",
+   "stem": "The document-analysis subagent handles mixed inputs: some are PDFs requiring parse_pdf, and some are already plain-text snippets that need no tool at all. It is currently configured with tool_choice \"any\". Logs show it calling parse_pdf on plain-text inputs — returning garbage — in 18% of cases. What is the best fix?",
+   "options": [
+    "Force tool_choice to the parse_pdf tool so parsing behavior is deterministic",
+    "Keep \"any\" but add a preprocessing stage that strips plain-text inputs out before dispatch",
+    "Set tool_choice to \"auto\" so the model can respond directly when no tool is required",
+    "Add more few-shot examples of plain-text inputs to the subagent's prompt"
+   ],
+   "answer": [
+    2
+   ],
+   "explanation": "tool_choice \"any\" forces at least one tool call on every input, so plain-text snippets get needlessly routed through parse_pdf. \"auto\" lets the model choose to use no tool when none applies, which is exactly the flexibility this mixed-input role needs. Forcing parse_pdf (A) makes the wrong behavior mandatory. A preprocessing stage (B) addresses the symptom at the wrong layer and adds a component when a one-line config change suffices. Few-shot examples (D) cannot override the hard constraint that \"any\" mandates a tool call regardless.",
+   "sources": []
+  },
+  {
+   "id": "96957e",
+   "n": 33,
+   "domain": 2,
+   "task": "2.1",
+   "scenario": "Multi-Agent Research System",
+   "stem": "The web-search subagent is equipped with two tools, search_web and search_academic, each carrying a one-line description (\"search the web\" / \"search academic sources\"). It routes queries to the wrong tool in 31% of cases — for example, sending peer-reviewed-literature queries to search_web. What is the best first step?",
+   "options": [
+    "Consolidate search_web and search_academic into a single unified search tool for the web-search subagent",
+    "Add a separate router model that classifies each incoming query and selects the right search tool programmatically",
+    "Set a forced tool_choice so the web-search subagent always uses the same designated search tool for all queries",
+    "Expand both tool descriptions with input formats, example queries, source coverage, and boundaries between them"
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "Tool descriptions are the primary tool-selection mechanism, so the first move is to enrich them: state input formats, give example queries, spell out source coverage, and draw explicit boundaries between the two. Consolidating (A) destroys the useful distinction the two tools provide — here differentiating is the fix, not merging. A dedicated router model (B) over-engineers a problem that a description edit resolves. A static forced tool_choice (C) cannot work when the correct tool legitimately varies per query.",
+   "sources": []
+  },
+  {
+   "id": "ffea4e",
+   "n": 34,
+   "domain": 5,
+   "task": "5.6",
+   "scenario": "Multi-Agent Research System",
+   "stem": "The synthesis subagent merges findings from the web-search and document-analysis subagents into a unified narrative but drops the record of which source each claim came from. The report-generation subagent can then no longer attach citations, and 40% of the report's sentences ship uncited. What is the best fix?",
+   "options": [
+    "Have the report-generation subagent re-run web_search to find a supporting source for each uncited sentence in the report",
+    "Add a citation post-processor after report generation that guesses the most likely source for each uncited sentence",
+    "Preserve claim-to-source mappings through synthesis, each claim carrying its source(s) into report generation",
+    "Instruct the synthesis subagent to insert \"(source)\" placeholders that a human fills in after the report is generated"
+   ],
+   "answer": [
+    2
+   ],
+   "explanation": "Provenance must be preserved through synthesis, not reconstructed afterward: each synthesized claim should carry its originating source(s) forward so report generation can cite the actual origin. Re-running web_search (A) invents new sources that may not be what the claim was actually based on. A guessing post-processor (B) fabricates provenance. Placeholder markers (D) defer the problem to humans and leave the report uncited by default. Carrying claim-source mappings end to end is the governing principle.",
+   "sources": []
+  },
+  {
+   "id": "ea2f15",
+   "n": 35,
+   "domain": 5,
+   "task": "5.6",
+   "scenario": "Multi-Agent Research System",
+   "stem": "Two sources report different market-size figures for the same market — $4.2B (2021 data) versus $6.8B (2023 data). The synthesis subagent silently picks $6.8B and presents it as the single authoritative fact. Reviewers, seeing the discarded figure elsewhere, flag the report as unreliable. What is the best fix?",
+   "options": [
+    "Always keep the larger or more recent market-size figure and drop the other one before synthesis",
+    "Average the $4.2B and $6.8B figures into a single blended market-size number for the final report",
+    "Route every conflicting statistic, this one included, to a human reviewer before synthesis can continue",
+    "Annotate both figures with source and date, surfacing the time gap rather than a contradiction"
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "These figures are not actually contradictory — they are different years — so the fix is to annotate both with their source and date, which requires the pipeline to preserve publication/collection dates precisely so temporal change is not mistaken for conflict. Silently keeping one figure, even the more recent one (A), or averaging them (B) destroys provenance and can be flatly wrong. Human routing (C) is unnecessary overhead when the discrepancy is fully explained by date; escalation should be reserved for genuinely ambiguous conflicts, not every differing number.",
+   "sources": []
+  },
+  {
+   "id": "edd14d",
+   "n": 36,
+   "domain": 5,
+   "task": "5.1",
+   "scenario": "Multi-Agent Research System",
+   "stem": "The coordinator passes each subagent's output forward verbatim: the web-search subagent's full scraped page bodies — roughly 38k tokens — flow straight into the synthesis subagent's prompt. Synthesis quality has dropped and it now misses findings buried in the middle of the passed-in content (lost-in-the-middle). What is the best fix?",
+   "options": [
+    "Pass on only each subagent's relevant findings and lead the synthesis prompt with a key-facts summary under section headers",
+    "Move the synthesis subagent to a larger-context model so all 38k tokens of scraped page bodies fit comfortably",
+    "Keep passing the raw scraped pages but add a prompt instruction telling the synthesis subagent to focus on the important parts",
+    "Have the synthesis subagent re-fetch and re-summarize each scraped page itself before combining the findings"
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "Downstream context should be budgeted: trim verbose tool outputs to the relevant extracted fields before they accumulate, and counter lost-in-the-middle by placing the key summary first under clear section headers. A larger-context model (B) does not fix attention dilution — lost-in-the-middle persists at any window size when the prompt is full of low-signal bulk. A \"focus on important parts\" instruction (C) does not reduce the noise the model must still attend to. Re-fetching (D) duplicates work and re-introduces the same raw volume the trimming was meant to remove.",
+   "sources": []
+  },
+  {
+   "id": "f38f26",
+   "n": 37,
+   "domain": 1,
+   "task": "1.6",
+   "scenario": "Developer Productivity with Claude",
+   "stem": "A coordinator agent is asked to produce a migration plan for a 400,000-line legacy billing monolith. The engineer hard-codes an upfront decomposition into five subagent tasks (billing, invoicing, tax, reporting, auth). Production runs show the final plan omits an entire 'dunning' subsystem and a currency-conversion layer that no subagent was ever assigned. What is the most effective decomposition strategy?",
+   "options": [
+    "Raise the coordinator's maximum iteration count so it has more turns in which to notice the missing subsystems on its own",
+    "Map the repository's actual modules first, then spawn one subagent per discovered component so none is left unassigned",
+    "Expand the fixed list from five to twelve subagent tasks based on the engineer's own prior knowledge of the billing domain",
+    "Give the coordinator a larger context window so the entire 400,000-line monolith fits inside a single prompt"
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "For unfamiliar or legacy code you cannot know the true structure in advance, so any static decomposition guarantees blind spots — exactly the omitted 'dunning' and currency layers. The governing pattern is mapping-then-adaptive decomposition: discover the real module structure first, then decompose against what actually exists, which is why B is correct. A is wrong because more iterations do not change the coverage of a fixed assignment list. C is still a static decomposition bounded by incomplete prior knowledge — the missing subsystems were unknown, so listing more names from memory does not surface them. D confuses context size with decomposition; the failure is missed coverage, not insufficient window.",
+   "sources": []
+  },
+  {
+   "id": "919eeb",
+   "n": 38,
+   "domain": 1,
+   "task": "1.6",
+   "scenario": "Developer Productivity with Claude",
+   "stem": "The coordinator spawns a subagent with a single Task call to trace how a payment webhook propagates through the `orders` module. Logs show the subagent re-runs Grep to rediscover the entrypoint the coordinator had already located two turns earlier, and reaches a conclusion that contradicts the coordinator's established finding. What is the root cause?",
+   "options": [
+    "The subagent's allowedTools list is missing the Task tool, so it cannot delegate the payment webhook trace further",
+    "The Message Batches API strips prior turns, so the coordinator's multi-turn context was silently dropped",
+    "Subagents do not inherit the coordinator's conversation, so prior findings must be passed explicitly in the Task prompt",
+    "tool_choice was set to \"auto\" instead of forcing the Grep tool for the payment webhook trace"
+   ],
+   "answer": [
+    2
+   ],
+   "explanation": "In a hub-and-spoke design each subagent starts with a clean context and sees only what the coordinator writes into its Task prompt, so unless prior findings are passed in, the subagent rediscovers and can contradict them — making C correct. A is wrong because the Task tool governs spawning further subagents, not inheriting context. B is irrelevant: interactive delegation does not run through the Batches API. D is wrong because tool_choice controls which tool is invoked, not whether earlier conclusions are carried over. In current Claude Code versions the Task tool is called Agent, and one kind of subagent, a fork, does inherit the conversation.",
+   "sources": []
+  },
+  {
+   "id": "f39f8d",
+   "n": 39,
+   "domain": 1,
+   "task": "1.7",
+   "scenario": "Developer Productivity with Claude",
+   "stem": "An engineer runs `--resume` on a named exploration session from three days ago to continue a refactor. Since then a teammate moved several files and renamed a package. The resumed agent replays cached Read and Grep results from the old history and proposes edits against paths that no longer exist. What is the best way to continue the work?",
+   "options": [
+    "Use `--resume` but manually enlarge the context window so more of the stale session history is retained",
+    "`fork_session` from the three-day-old session to branch the refactor work onto a new line",
+    "Re-run the same session with `/compact` to shrink the stale tool outputs before editing",
+    "Start a fresh session and inject a short summary of the prior conclusions, discarding the stale tool results"
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "When prior tool results are stale, replaying them drives edits against a state of the world that no longer holds; the fix is to keep the conclusions but re-ground on the current tree — start fresh with an injected summary, so D is correct. A is wrong because retaining more stale history is the problem, not a lack of window. B still carries the stale Read/Grep results into the fork. C compacts (summarizes) the stale outputs rather than replacing them with fresh reads of the moved files, so the wrong paths persist.",
+   "sources": []
+  },
+  {
+   "id": "db87aa",
+   "n": 40,
+   "domain": 2,
+   "task": "2.4",
+   "scenario": "Developer Productivity with Claude",
+   "stem": "A security scan flags that the team's committed .mcp.json contains a hardcoded GitHub personal-access token used by an MCP server. The team wants the server config to stay shared and version-controlled, but each engineer (and CI) must supply their own credential without leaking it. What should they do?",
+   "options": [
+    "Encrypt the shared .mcp.json file and commit the encrypted blob to version control, decrypting it at each session start.",
+    "Reference the credential as ${GITHUB_TOKEN} in .mcp.json so each environment supplies its own value at load time.",
+    "Move the GitHub MCP server config to user-scoped ~/.claude.json so that the token lives on a single trusted machine.",
+    "Store the GitHub personal-access token in the project's CLAUDE.md so that it loads with memory and is easy to rotate."
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "MCP configuration supports ${ENV_VAR} expansion precisely so secrets stay out of version control while the config itself remains shared: writing ${GITHUB_TOKEN} lets each machine and CI job inject its own value at load time (B). Committing an encrypted blob (A) still ships a secret in the repo and adds key-management burden. Moving to user scope (C) sacrifices the requirement that the config stay shared and version-controlled. Putting the token in CLAUDE.md (D) commits the plaintext secret into VCS — the same leak, in a different file.",
+   "sources": []
+  },
+  {
+   "id": "9d8325",
+   "n": 41,
+   "domain": 2,
+   "task": "2.4",
+   "scenario": "Developer Productivity with Claude",
+   "stem": "The agent connects to a database MCP server to help engineers query a legacy schema. Traces show that before every real query it fires 6-10 exploratory tool calls (list_tables, describe_table, sample_rows) to rediscover what exists, adding seconds of latency and thousands of tokens per session. The schema changes rarely. What is the best way to reduce this overhead?",
+   "options": [
+    "Force tool_choice to \"any\" so the model commits to a productive database tool sooner in each engineer's session.",
+    "Raise the agent's context window so more of the exploratory list_tables and describe_table results fit without truncation.",
+    "Add a short-lived cache in front of the database query tool so the repeated exploratory probes return faster.",
+    "Expose the schema catalog as an MCP resource the agent reads once upfront, since the schema changes rarely."
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "MCP resources exist to expose content catalogs (schemas, indexes, file listings) that the agent can read directly, eliminating the exploratory tool calls used just to discover what is available (D). Because the schema is stable, a resource is read once and reused. tool_choice \"any\" (A) forces a tool but does nothing to remove the discovery calls. A larger window (B) accommodates the bloat rather than preventing it. A cache (C) speeds up the redundant probes but still incurs the round trips and token cost — the discovery pattern itself is the problem.",
+   "sources": []
+  },
+  {
+   "id": "ef510c",
+   "n": 42,
+   "domain": 2,
+   "task": "2.4",
+   "scenario": "Developer Productivity with Claude",
+   "stem": "The team added a code-intelligence MCP server that does semantic, cross-file symbol search over an indexed monorepo. In practice the agent almost always reaches for the built-in Grep tool instead, so it misses semantically related call sites that don't share literal text. The MCP tool's description currently reads only \"Search the code index.\" What is the most effective first step?",
+   "options": [
+    "Enrich the MCP tool's description with example queries and a note that its semantic, cross-file search finds what Grep misses.",
+    "Remove the built-in Grep tool from the agent's allowedTools so the code-intelligence MCP search tool is the only search option left.",
+    "Add a CLAUDE.md rule instructing the agent to never use the built-in Grep tool for code search in the monorepo.",
+    "Force tool_choice to the code-intelligence MCP search tool on every turn the agent takes in the monorepo."
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "Tool descriptions are the primary tool-selection mechanism, so a thin description (\"Search the code index\") loses to a well-understood built-in like Grep; enriching it with example queries and an explicit boundary (semantic vs literal matching) makes the agent prefer it where appropriate (A). Removing Grep entirely (B) is over-scoped — literal search is still the right tool for many tasks. A CLAUDE.md prohibition (C) fights good behavior with a blanket rule instead of clarifying when each tool wins. Forcing tool_choice every turn (D) breaks legitimate Grep and Read use and does not teach correct selection.",
+   "sources": []
+  },
+  {
+   "id": "23b847",
+   "n": 43,
+   "domain": 2,
+   "task": "2.5",
+   "scenario": "Developer Productivity with Claude",
+   "stem": "The agent is asked to rename a shared constant throughout a generated client file. Its Edit call fails with a non-unique-match error because the target string appears on many lines. Every occurrence must be updated in the same way. What is the best way to complete the change with Claude Code's built-in file tools?",
+   "options": [
+    "Switch to a Bash sed global substitution across the generated client file to bypass the Edit tool.",
+    "Retry the identical Edit call with tool_choice forced so it applies to the constant despite the ambiguity.",
+    "Delete the generated client file and have the agent regenerate it from scratch with the new constant.",
+    "Repeat the Edit call with replace_all set to true so that it updates every occurrence at once."
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "By default Edit needs `old_string` to appear exactly once. When every occurrence should change, setting `replace_all: true` updates them all in one call (D). If only one occurrence should change, the fix is a longer `old_string` with enough surrounding context to make it unique. The exam guide also names a fallback for when Edit cannot find a unique anchor: Read the full file, then Write it back; it works, but here it rewrites the whole file for a change Edit can make directly. A sed substitution (A) can change the text too, but it runs in the shell instead of the built-in file tools the question asks for. Forcing tool_choice (B) does not resolve the ambiguity, because the same call still matches many lines. Regenerating the file (C) can change far more than the constant and is more destructive than needed.",
+   "sources": []
+  },
+  {
+   "id": "c24ece",
+   "n": 44,
+   "domain": 3,
+   "task": "3.4",
+   "scenario": "Developer Productivity with Claude",
+   "stem": "An engineer asks the tool to determine which of 30 services emits a particular Kafka event. Answering requires grepping and reading across dozens of files, producing thousands of lines of intermediate tool output. Done inline, this verbose discovery floods the main session's context and later steps degrade from lost-in-the-middle effects. What is the best approach?",
+   "options": [
+    "Increase the main session's context window so that all of the thousands of lines of intermediate tool output fit inside it",
+    "Delegate discovery to an Explore subagent that returns only the finding, so verbose output stays out of the main context",
+    "Turn on plan mode so the tool plans its grep and read searches across the 30 services before it runs them",
+    "Disable Grep and instead Read each candidate service's files one by one, directly in the main session"
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "Verbose, exploratory discovery belongs in an isolated Explore subagent that reports back only the concise answer, so the main context stays clean and free of attention dilution — making B correct. A is wrong because a larger window still accumulates and dilutes attention rather than preventing the flood. C plans the searches but does not reduce the volume of intermediate output they generate. D is slower and still pours every file's contents into the main context, worsening the problem.",
+   "sources": []
+  },
+  {
+   "id": "77f95a",
+   "n": 45,
+   "domain": 3,
+   "task": "3.1",
+   "scenario": "Developer Productivity with Claude",
+   "stem": "A senior engineer added the team's coding-convention instructions to `~/.claude/CLAUDE.md`, and the tool follows them perfectly on her machine. A newly onboarded teammate clones the same repository, but the tool ignores those conventions for him. What is the correct fix?",
+   "options": [
+    "Move the conventions to the project's `.claude/CLAUDE.md`, since user-level memory is not shared via VCS",
+    "Add the coding conventions to the new teammate's own `~/.claude.json` MCP configuration so they load for him",
+    "Convert the coding conventions into a Skill so they load on demand whenever they are relevant to the task at hand",
+    "Register the conventions in a `.claude/config.json` commands array so they sync with the cloned repository"
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "`~/.claude/CLAUDE.md` is user-scoped memory that never travels with the repository, which is exactly why a fresh clone does not pick it up; project-level CLAUDE.md is shared through VCS, so A is correct. B misuses MCP config, which defines tool servers rather than conventions and is itself personal. C makes the always-on conventions on-demand and still requires committing something to be shared. D references a `.claude/config.json` commands array that does not exist.",
+   "sources": []
+  },
+  {
+   "id": "adbd0f",
+   "n": 46,
+   "domain": 3,
+   "task": "3.6",
+   "scenario": "Claude Code for Continuous Integration",
+   "stem": "A CI pipeline calls Claude Code to review each pull request, and a shell gate script greps stdout for the word \"CRITICAL\" to fail the build. The gate is flaky because Claude phrases severe findings differently each run — \"severe issue,\" \"major bug,\" \"critical defect.\" What is the most effective fix?",
+   "options": [
+    "Add a post-processing library with a synonym dictionary that normalizes the severity wording in stdout before the grep step runs",
+    "Run Claude with --output-format json and a --json-schema so findings are structured fields the gate reads deterministically",
+    "Instruct the prompt to \"always use the exact word CRITICAL for severe issues\" and rely on that wording when the gate greps stdout",
+    "Set the model temperature to 0 so the phrasing of severe findings stays stable from one CI run to the next"
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "CI consumers must read structured, machine-parseable output rather than parsing free-form natural language. Running with --output-format json and a --json-schema forces findings into typed fields (severity, file, line) the gate can evaluate deterministically, so key B is correct. A builds a brittle synonym-normalization layer that will always lag new phrasings and is unneeded once output is structured. C is a prompt-only instruction that offers no deterministic guarantee — the model can still deviate. D misunderstands temperature: even at 0 the output is prose, not a stable schema, and the gate remains fragile.",
+   "sources": []
+  },
+  {
+   "id": "60135d",
+   "n": 47,
+   "domain": 3,
+   "task": "3.6",
+   "scenario": "Claude Code for Continuous Integration",
+   "stem": "In the pipeline, the same Claude Code session that generates an implementation also performs the automated review step. It consistently rates its own output clean, yet human reviewers keep finding real bugs it missed. What is the most effective change?",
+   "options": [
+    "Run the review in a separate Claude Code instance that shares no context with the generating session",
+    "Enable extended thinking on the generating session before it reviews its own implementation in the pipeline",
+    "Instruct the generating session in its review prompt to \"review critically and assume the code contains bugs\"",
+    "Lower the review pass threshold so that more borderline findings surface in the same generating session"
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "A session that produced code carries the same assumptions that caused its defects, so self-review systematically misses them. An independent instance with no shared context reviews the diff fresh and catches issues the author blind spots hid, so key A is correct. B adds reasoning depth but keeps the identical context and biases, so the blind spots persist. C is a prompt nudge that cannot overcome the structural problem of reviewing one's own reasoning. D changes sensitivity, not perspective — the same session still fails to see the bugs it never flagged.",
+   "sources": []
+  },
+  {
+   "id": "b9ae8d",
+   "n": 48,
+   "domain": 3,
+   "task": "3.6",
+   "scenario": "Claude Code for Continuous Integration",
+   "stem": "Locally, the author's Claude generates tests that follow team conventions (naming, arrange-act-assert structure). In CI on a clean checkout, the generated tests ignore those conventions. The conventions are documented only in the author's ~/.claude/CLAUDE.md. What is the best fix?",
+   "options": [
+    "Pass the test conventions as a --system-prompt argument to Claude in the CI command on every pipeline run",
+    "Add the test conventions to the CI build server's own ~/.claude/CLAUDE.md so the CI runner picks them up on each run",
+    "Reproduce the author's local development machine environment inside the CI job that generates the tests",
+    "Move the conventions into the project's committed .claude/CLAUDE.md, which every checkout, local and CI, loads"
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "User-level ~/.claude/CLAUDE.md is personal and not shared through VCS, which is exactly why it is absent on a clean CI checkout. Moving the conventions into the project's committed .claude/CLAUDE.md makes them load for every clone, in CI and for every teammate, so key D is correct. A wires the guidance into a fragile command flag that lives outside the repo and drifts. B stashes instructions on one build server, still unversioned and invisible to teammates. C is disproportionate and does not address the real cause — the instructions simply are not in the shared project scope. This assumes a run without `--bare`. With `--bare`, the mode that today's docs recommend for scripted runs, CLAUDE.md is skipped, so there the conventions have to be passed in explicitly, for example with `--append-system-prompt`.",
+   "sources": []
+  },
+  {
+   "id": "1fbe04",
+   "n": 49,
+   "domain": 3,
+   "task": "3.6",
+   "scenario": "Claude Code for Continuous Integration",
+   "stem": "The project's always-loaded CLAUDE.md has grown to embed a long, detailed code-review rubric. That rubric is needed only by the review job, but it is now injected into every CI job — test generation, doc updates — inflating token cost and diluting the model's focus on those tasks. What is the best fix?",
+   "options": [
+    "Delete the review rubric from CLAUDE.md and inline its full text into each review command invocation",
+    "Split CLAUDE.md into two files, one with the rubric, and symlink the right one into place for each of the CI jobs",
+    "Move the rubric to its own file and pull it into the project's CLAUDE.md with an @path import to keep that file short",
+    "Move the review rubric into an on-demand Skill under .claude/skills that only the review job loads"
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "CLAUDE.md is always loaded, so anything job-specific placed there taxes every unrelated run. A Skill loads on demand only when its job invokes it, so moving the rubric into .claude/skills keeps it available to the review job while leaving CLAUDE.md lean for the rest — key D is correct. A loses versioned reuse and bloats the command definition. B is a fragile symlink hack that duplicates and desynchronizes the guidance. C makes the file shorter, but imported files are expanded and loaded together with the CLAUDE.md that references them, so every job still pays for the rubric.",
+   "sources": []
+  },
+  {
+   "id": "3c2f05",
+   "n": 50,
+   "domain": 4,
+   "task": "4.1",
+   "scenario": "Claude Code for Continuous Integration",
+   "stem": "The CI reviewer posts naming-convention and style comments, but developers report that roughly 60% of these particular comments are wrong or trivial. They have started ignoring the bot entirely — including its genuine security findings. What is the most effective response?",
+   "options": [
+    "Add a single global confidence threshold so only comments the model rates above 0.8 are posted to pull requests",
+    "Temporarily disable the naming-convention category, then rewrite its prompt with explicit categorical rules before re-enabling it",
+    "Route every CI reviewer comment through a human moderation queue before it is posted to the pull request",
+    "Train a sentiment classifier on developer reactions to bot comments and suppress whichever categories draw negative responses"
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "A single high-false-positive category erodes trust in the entire reviewer, so the governing principle is to remove the offending category from production and fix its prompt rather than paper over it. Temporarily disabling naming-convention comments stops the trust bleed immediately, and rewriting the category with explicit categorical criteria addresses the root cause before re-enabling it. A global confidence threshold (A) is the wrong instrument — self-reported confidence is poorly calibrated and would also suppress good findings from healthy categories. A human moderation queue (C) defeats the point of automation and does not fix the noisy prompt. A sentiment classifier (D) is heavy over-engineering that treats symptoms (developer annoyance) rather than the miscalibrated category definition.",
+   "sources": []
+  },
+  {
+   "id": "8f7894",
+   "n": 51,
+   "domain": 4,
+   "task": "4.2",
+   "scenario": "Claude Code for Continuous Integration",
+   "stem": "The CI reviewer handles clear-cut defects well but is inconsistent on genuinely ambiguous cases — for example, whether a bare `except:` is acceptable in a one-off script versus a shared library. Enumerating every possible scenario in the prompt is impractical. What is the best approach?",
+   "options": [
+    "Add two to four few-shot examples of representative ambiguous cases with the reasoning for each verdict",
+    "Write an exhaustive list in the project CLAUDE.md of every code pattern the reviewer sees and its correct verdict",
+    "Fine-tune a dedicated model on the team's full history of past review decisions for the CI reviewer",
+    "Lower the review bar so every borderline case is flagged and pushed to a human reviewer for a final verdict"
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "Few-shot examples are the right tool for ambiguous judgment because a small set of well-chosen cases with their reasoning lets the model generalize the underlying principle rather than memorize a lookup table. Two to four exemplars covering the representative ambiguous patterns teaches the script-versus-library distinction without enumerating everything. An exhaustive list (B) is the enumeration approach the stem already rejects as impractical and it still will not cover unseen cases. Fine-tuning (C) is disproportionate engineering for a prompt-level problem and is slow to iterate. Flagging every borderline case to humans (D) abandons the goal of useful automated feedback and floods reviewers with noise.",
+   "sources": []
+  },
+  {
+   "id": "926692",
+   "n": 52,
+   "domain": 4,
+   "task": "4.6",
+   "scenario": "Claude Code for Continuous Integration",
+   "stem": "In the pipeline, Claude Code generates test cases and then, within the same session, reviews those tests for quality. The review almost never finds problems, yet audits show 20% of the generated tests have weak or tautological assertions. What explains this and what is the fix?",
+   "options": [
+    "Enable extended thinking in the same session so the self-review reasons more carefully before approving the tests",
+    "Have the same session review the generated tests three times and take a majority vote on each test",
+    "Add more detailed quality criteria to the existing session's review prompt for the tests",
+    "A session is biased toward its own output; have a separate, independent Claude instance review the tests"
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "A session evaluating work it just produced is anchored to its own reasoning and tends to confirm rather than challenge it, which is why the self-review misses weak assertions the audit catches. An independent instance with no stake in the original generation reviews far more critically, so routing the tests to a fresh reviewer is the correct fix. Extended thinking (A) makes the same biased session think longer about the same conclusion; it does not remove the conflict of interest. Voting across three passes of the same session (B) compounds the shared bias instead of countering it. More detailed criteria (C) help at the margin but cannot overcome a reviewer predisposed to approve its own output.",
+   "sources": []
+  },
+  {
+   "id": "08264a",
+   "n": 53,
+   "domain": 4,
+   "task": "4.3",
+   "scenario": "Structured Data Extraction",
+   "stem": "Production logs show that 8% of extraction responses fail the downstream JSON.parse() step because Claude wraps its output in markdown code fences or prepends a sentence like \"Here is the extracted data:\". Prompt tweaks reduced but did not eliminate the failures. What is the most reliable fix?",
+   "options": [
+    "Add a stern system-prompt line (\"Return only valid JSON, no markdown, no commentary\") and set temperature to 0 to make formatting deterministic.",
+    "Define the target structure as a tool input_schema, force that tool via tool_choice, and read the structured JSON directly from the tool_use block.",
+    "Post-process every response with a regex that strips markdown fences and leading prose before calling JSON.parse().",
+    "Lower max_tokens so the model has no room to add explanatory prose around the JSON object."
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "The governing principle is that tool_use with a JSON schema is the most reliable way to obtain structured output because the model returns a JSON object in the tool_use block instead of free text, so there are no code fences or lead-in sentences to strip. Forcing the tool guarantees the structured path is taken, and `strict: true` on the tool makes its input follow the schema whenever the stop reason is tool_use. Prompt instructions plus temperature 0 (A) still rely on the model formatting free text and leave residual failures. Regex stripping (C) is a brittle patch that breaks on unexpected wrappers and does not address the root cause. Capping max_tokens (D) can truncate valid JSON and does not stop fence-wrapping. Newer models such as Claude Opus 5.6 and Claude Sonnet 5.6 reject a forced tool_choice with a 400 error; there the docs advise structured outputs for a fixed JSON shape.",
+   "sources": []
+  },
+  {
+   "id": "4b4c1b",
+   "n": 54,
+   "domain": 4,
+   "task": "4.3",
+   "scenario": "Structured Data Extraction",
+   "stem": "After migrating to tool_use with a strict JSON schema, JSON parse failures dropped to zero. However, reconciliation shows 6% of extracted invoices have line-item amounts that do not sum to the stated invoice total. What does this reveal about schema-based structured output?",
+   "options": [
+    "The schema is misconfigured; adding \"additionalProperties\": false will force the invoice line items to reconcile with the stated total.",
+    "tool_choice should be \"any\" rather than forced so the model can self-correct the line-item arithmetic before it returns the invoice data.",
+    "Schema enforcement removes syntax and type errors, not semantic ones, so a downstream arithmetic check must flag or retry mismatches.",
+    "max_tokens is too low, so the model omits some line items; raising it will make the line items add up to the stated total."
+   ],
+   "answer": [
+    2
+   ],
+   "explanation": "The principle is that a JSON schema guarantees structural and type validity but cannot enforce semantic correctness such as line items summing to a total. The correct response is a downstream business-rule validation step that recomputes the sum and flags or retries mismatches. Option A confuses a structural constraint (additionalProperties) with an arithmetic invariant it cannot express. Option B misuses tool_choice, which controls tool selection, not numeric correctness. Option D misattributes a semantic discrepancy to a token limit; truncation would cause parse or completeness failures, not silent miscalculation.",
+   "sources": []
+  },
+  {
+   "id": "1d6426",
+   "n": 55,
+   "domain": 4,
+   "task": "4.3",
+   "scenario": "Structured Data Extraction",
+   "stem": "For documents that lack a purchase-order number, audit logs show Claude inventing plausible-looking PO numbers about 11% of the time instead of signaling absence. Downstream systems then treat the fabricated values as real. What is the best schema-level fix?",
+   "options": [
+    "Add a required confidence float to every field so downstream code can discard PO numbers below a threshold.",
+    "Switch tool_choice to \"auto\" so the model can decline to call the extraction tool when the PO number is missing.",
+    "Add a few-shot example containing a correctly formatted PO number to anchor the expected pattern.",
+    "Make the po_number field nullable in the schema and instruct the model to return null when the value is not present in the source."
+   ],
+   "answer": [
+    3
+   ],
+   "explanation": "The principle is that making the field nullable gives the model a sanctioned way to represent absence, so it returns null instead of fabricating a value to satisfy a required field. The key can stay required while its value may be null; an optional field would also stop the fabrication, but the key would then be omitted rather than set to null. Pairing this with an explicit instruction to emit null when the data is absent directly addresses the hallucination. A confidence score (A) is poorly calibrated and does not stop the fabrication, only tries to filter it afterward. Setting tool_choice to \"auto\" (B) risks skipping extraction entirely for otherwise-complete documents. A few-shot example of a valid PO (C) reinforces the format but gives no path for the missing case, which is the actual problem.",
+   "sources": []
+  },
+  {
+   "id": "4c06e5",
+   "n": 56,
+   "domain": 4,
+   "task": "4.3",
+   "scenario": "Structured Data Extraction",
+   "stem": "The extraction schema uses an enum with six known values for document_type. A new vendor begins sending \"credit memo\" documents, which are not in the enum, and the model force-fits them to \"invoice\", corrupting downstream routing. What is the best design change?",
+   "options": [
+    "Add an \"other\" enum value plus an optional document_type_detail string that captures novel types verbatim.",
+    "Remove the enum constraint from the schema entirely and let the model emit any free-text string for document_type.",
+    "Fine-tune a dedicated document-type classifier and run it before the extraction step to assign the document type.",
+    "Brainstorm and then add every conceivable document type to the enum so that no future document falls outside it."
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "The principle is designing enums for extensibility with an \"other\" (or \"unclear\") escape value plus a free-text detail field, so unanticipated categories are surfaced rather than silently forced into a wrong bucket. This keeps the controlled vocabulary intact while capturing novel cases for review. Dropping the enum (B) sacrifices the validation and normalization that make the field useful downstream. A fine-tuned classifier (C) is heavy over-engineering when a schema change solves the problem. Enumerating every possible type (D) is impossible to complete and still breaks on the next truly novel document.",
+   "sources": []
+  },
+  {
+   "id": "705a08",
+   "n": 57,
+   "domain": 4,
+   "task": "4.4",
+   "scenario": "Structured Data Extraction",
+   "stem": "Extractions pass the JSON schema but sometimes violate a business rule (invoice_date later than due_date). The current recovery discards the result and re-runs the identical prompt from scratch; 40% of retries still fail the rule. What is the most effective retry strategy?",
+   "options": [
+    "Re-run the identical prompt from scratch up to five times and accept the first extraction result that happens to pass the business rule.",
+    "Append the failed extraction and its specific validation errors to a follow-up message, asking the model to correct only the offending fields.",
+    "Lower the temperature to 0 and then re-run the original extraction prompt from scratch exactly one more time.",
+    "Move all of the business-rule violations to the Message Batches API and reprocess them later in an overnight batch."
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "The validation-retry principle is to feed the model its own failed output plus the exact validation errors, so it can correct the specific fields rather than re-deriving everything blindly. This targeted feedback is far more likely to resolve a rule violation than repetition. Re-running the same prompt (A, C) provides no new information and mostly reproduces the same error. The Batch API (D) is for high-volume latency-tolerant work, not a corrective loop, and it does nothing to give the model the failure context it needs to fix the fields.",
+   "sources": []
+  },
+  {
+   "id": "b5a39a",
+   "n": 58,
+   "domain": 4,
+   "task": "4.4",
+   "scenario": "Structured Data Extraction",
+   "stem": "For scanned documents where the tax ID is physically cut off at the page edge and simply absent from the source text, the validation-retry loop retries five times and still fails, burning tokens on every attempt. What is the correct understanding of this situation?",
+   "options": [
+    "Raise the retry ceiling from five to ten; with enough attempts the model will eventually recover the cut-off tax ID.",
+    "Enable extended thinking so the model reasons more deeply about the scanned page and reconstructs the missing tax ID.",
+    "Retries fix format and structure but cannot recover data absent from the source, so detect the gap, return null, and route to human review.",
+    "Switch tool_choice to \"any\" so the model can select a different extraction tool, one that will locate the tax ID on the scanned document page."
+   ],
+   "answer": [
+    2
+   ],
+   "explanation": "The principle is that a validation-retry loop repairs formatting and structural mistakes but cannot conjure information that is not present in the source document. Recognizing absence, returning null, and escalating to a human is the correct terminal behavior, and it stops the wasteful token spend. Increasing retries (A) cannot recover data that was never in the input. Extended thinking (B) improves reasoning over available evidence but cannot invent an absent value without fabricating it. Changing tool_choice (D) alters which tool runs, not what text exists on the truncated page.",
+   "sources": []
+  },
+  {
+   "id": "c58f32",
+   "n": 59,
+   "domain": 4,
+   "task": "4.5",
+   "scenario": "Structured Data Extraction",
+   "stem": "A 50,000-document extraction batch completes and 300 requests returned errors. The team needs to reprocess only the failures and reliably match every result back to its source document. What is the correct approach?",
+   "options": [
+    "Give each request a custom_id for its source document so results can be matched by it, then submit a new batch of only the 300 failed ones.",
+    "Resubmit the entire 50,000-document extraction batch to the Batch API, since batches are atomic and cannot be reprocessed partially.",
+    "Rely on result ordering to match each document, since the Batch API guarantees that output order matches input order.",
+    "Convert the 300 failed requests to individual synchronous calls and use the response timestamps to align each result with its original source document."
+   ],
+   "answer": [
+    0
+   ],
+   "explanation": "The principle is that each Batch API request carries a caller-supplied custom_id, which is the correlation key for matching results back to sources and for selectively resubmitting only the failed items. Reprocessing the 300 failed custom_ids in a fresh batch is both cheap and precise. Resubmitting all 50,000 (B) wastes cost and time; batches are not atomic in that sense. Result ordering is not guaranteed (C), which is exactly why custom_id exists. Timestamp matching (D) is fragile and unnecessary when a deterministic custom_id mapping is available.",
+   "sources": []
+  },
+  {
+   "id": "c3d8f0",
+   "n": 60,
+   "domain": 4,
+   "task": "4.3",
+   "scenario": "Structured Data Extraction",
+   "stem": "The pipeline handles six document types, each with its own extraction tool. Even when the type is already known from the intake folder that routed the document, the caller still sends all six tools with tool_choice \"auto\", and in 9% of cases the model invokes the wrong extractor. What is the best fix?",
+   "options": [
+    "Keep tool_choice \"auto\" but add sentiment analysis of each document to help the model decide which of the six extractors fits best.",
+    "When the document type is known from routing, force its extractor with tool_choice {\"type\": \"tool\", \"name\": \"extract_invoice\"}.",
+    "Set tool_choice to \"any\" so the model is at least required to call some extraction tool for each routed document.",
+    "Merge all six extraction tools into one large extraction tool with a combined schema covering every document type."
+   ],
+   "answer": [
+    1
+   ],
+   "explanation": "The principle is that when the correct tool is already determined by upstream logic, you should force it with tool_choice {\"type\":\"tool\",\"name\":...} instead of asking the model to re-decide, which removes the selection error entirely. \"auto\" (A) reintroduces the very choice that is failing, and sentiment analysis is irrelevant over-engineering. \"any\" (C) still lets the model pick the wrong extractor among the six. Merging into one mega-tool (D) creates a bloated schema and does not use the routing information you already have, likely degrading extraction quality. Newer models such as Claude Opus 5.6 and Claude Sonnet 5.6 reject a forced tool_choice with a 400 error; there the docs advise leaving it on \"auto\", asking for the tool in the user message and checking the response for its tool_use block. The key assumes a model that accepts a forced tool_choice, such as Claude Haiku 5.5.",
+   "sources": []
+  }
+ ]
+}
