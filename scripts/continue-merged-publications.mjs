@@ -6,7 +6,7 @@ import { publicationValidatorRevision, assertPublicationReportNotHeld } from './
 import { recoveredPushSync } from './recovered-push-sync.mjs';
 import { publicationInScope } from './publication-scope.mjs';
 import { batchEvidenceReader, reconcilePrepushReservations, readPublicationJobLog } from './publication-prepush-recovery.mjs';
-import { partLimit, splitApproval, verifySplitCommits, partNumbers, completedPartReceipt, partIdentity } from './reviewed-publication-parts.mjs';
+import { readReservation, partLimit, splitApproval, verifySplitCommits, partNumbers, completedPartReceipt, partIdentity } from './reviewed-publication-parts.mjs';
 
 export const preflightContext = digest => `agentcrew/publication-preflight/${createHash('sha256')
   .update(`${digest}:${publicationValidatorRevision}`).digest('hex')}`;
@@ -53,20 +53,17 @@ export function batchIdentity(correlations) {
 // This continuation never merges PRs or interprets advisory audit risk fields.
 // Existing receiver remains the authority for immutable source/tree validation.
 export function chooseAttempt({ refs, statuses, digest, merge, now, prepushSafeRefs = [] }) {
-  const prefix = `refs/tags/agentcrew-dispatch-outbox/publication/${digest}/`;
   if (refs.length >= 8) return { wait: 'outbox attempt limit; inspection required', outcome: 'blocked' };
-  for (const ref of refs) {
-    if (!ref.ref.startsWith(prefix) || !/^\d{13}-[1-9]\d*$/.test(ref.ref.slice(prefix.length))
-      || ref.object.type !== 'commit' || ref.object.sha !== merge) throw new Error('Invalid publication outbox');
-  }
+  const attempts = refs.map(ref => readReservation(ref, digest, merge).attempt);
+  if (new Set(attempts).size !== refs.length) throw new Error('Ambiguous publication attempt');
   const context = `agentcrew/publication/${digest}`;
   // Any prior receiver reservation is authoritative. Failure may include partial
   // effects; automatic continuation must not invent a safe retry from it.
   if (statuses.some(s => s.context === context || s.context.startsWith(`agentcrew/publication-attempt/${digest}/`))) {
     return { wait: 'receiver has durable evidence; reconcile before replay', outcome: 'blocked' };
   }
-  const unresolved = refs.filter(r => !prepushSafeRefs.includes(r.ref));
-  const newest = Math.max(0, ...unresolved.map(r => Number(r.ref.slice(prefix.length).split('-')[0])));
+  const unresolved = attempts.filter((_, i) => !prepushSafeRefs.includes(refs[i].ref));
+  const newest = Math.max(0, ...unresolved.map(attempt => Number(attempt.split('-')[0])));
   if (newest > now - 15 * 60_000) return { wait: 'fresh dispatch awaiting receiver', outcome: 'waiting' };
   if (unresolved.length) return { wait: 'outbox has no verified pre-push proof', outcome: 'blocked' };
   return { attempt: `${now}-${refs.length + 1}` };

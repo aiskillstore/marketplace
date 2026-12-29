@@ -477,6 +477,16 @@ test('only a phase-aware audited receiver can certify an arbitrary pre-push fail
   assert.throws(() => reconcilePrepushReservations(x.input, x.io));
   x.input.statuses[0].description = 'Batch publication stopped before push';
   assert.equal(reconcilePrepushReservations(x.input, x.io).proofs[0].kind, 'stopped-before-push');
+  const ref = x.input.refs[0];
+  ref.ref = ref.ref.replace('/' + attempt, '/v2/' + merge + '/' + x.revision + '/' + attempt);
+  ref.object.sha = x.revision;
+  const result = reconcilePrepushReservations(x.input, x.io);
+  assert.deepEqual(result.prepushSafeRefs, [ref.ref]);
+  assert.ok(chooseAttempt({ ...x.input, ...result, now:1793986072800 }).attempt);
+  const wrong = structuredClone(x.input);
+  wrong.refs[0].object.sha = 'c'.repeat(40);
+  wrong.refs[0].ref = ref.ref.replace(x.revision, wrong.refs[0].object.sha);
+  assert.throws(() => reconcilePrepushReservations(wrong, x.io), /receiver revision/);
   x.compared.commits[0].commit.message = 'AgentCrew-Publication: submission-pr-11-published';
   assert.throws(() => reconcilePrepushReservations(x.input, x.io));
   const old = interruptedClaim();

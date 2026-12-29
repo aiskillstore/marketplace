@@ -650,3 +650,22 @@ for (const [scenario, target, message, failures, expectedCalls, resumes] of [
     }
   });
 }
+
+test('legacy and versioned claims share the attempt budget; an unresolved tag never expires into a retry', () => {
+  const digest='d'.repeat(64), merge='a'.repeat(40), anchor='b'.repeat(40);
+  const prefix='refs/tags/agentcrew-dispatch-outbox/publication/'+digest+'/';
+  const old={ref:prefix+'1796530000000-1',object:{type:'commit',sha:merge}};
+  const current={ref:prefix+'v2/'+merge+'/'+anchor+'/1796530000100-2',object:{type:'commit',sha:anchor}};
+  const state={digest,merge,refs:[old,current],statuses:[],now:1796531000100};
+  for(const safe of [[],[old.ref],[current.ref]]) {
+    assert.equal(chooseAttempt({...state,prepushSafeRefs:safe}).outcome,'blocked');
+  }
+  const safe=state.refs.map(r=>r.ref);
+  assert.equal(chooseAttempt({...state,prepushSafeRefs:safe}).attempt,'1796531000100-3');
+  assert.equal(chooseAttempt({...state,prepushSafeRefs:safe,statuses:[
+    {context:'agentcrew/publication/'+digest,state:'success'}]}).outcome,'blocked');
+  for(const ref of [current.ref.replace(merge,anchor),current.ref.replace(anchor,merge),
+    current.ref.replace('1796530000100-2','1796530000000-1')]){
+    assert.throws(()=>chooseAttempt({...state,refs:[old,{...current,ref}]}));
+  }
+});
