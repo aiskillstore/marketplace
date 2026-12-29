@@ -1,5 +1,8 @@
+# 2026-12-15: P0 security update.
 """Bounded retries for result GETs. A partial transfer belongs to this invocation only."""
 import errno
+import safe_log
+import account
 from email.utils import parsedate_to_datetime
 import http.client
 import os
@@ -45,6 +48,10 @@ def validator(headers):
 
 
 def fetch_output(url, path, retries=5):
+    from urllib.parse import urlsplit
+    loc=urlsplit(url)
+    if loc.scheme!='https' or not loc.hostname or loc.username or loc.password or loc.port not in (443,None):
+        raise ValueError('下载地址不是受支持的安全地址。')
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     token = None
@@ -58,7 +65,7 @@ def fetch_output(url, path, retries=5):
                 headers.update({"Range": f"bytes={offset}-", "If-Range": token})
             try:
                 req = request.Request(url, headers=headers)
-                with request.urlopen(req, timeout=120) as src:
+                with request.build_opener(account.NoRedirect()).open(req,timeout=120) as src:
                     length = src.headers.get("Content-Length")
                     length = int(length) if length is not None else None
                     if src.status == 200:
@@ -115,7 +122,9 @@ def fetch_output(url, path, retries=5):
                             raise ShortTransfer("媒体尚未收齐")
                         out.flush()
                         os.fsync(out.fileno())
-                os.replace(partial, path)
+                if os.name!='nt':
+                    os.chmod(partial,0o600)
+                os.link(partial,path)
                 return
             except (OSError, http.client.HTTPException) as exc:
                 reset_range = isinstance(exc, error.HTTPError) and exc.code == 416 and offset
@@ -128,5 +137,5 @@ def fetch_output(url, path, retries=5):
                     raise ValueError(f"下载失败（{reason}，共 {attempt + 1} 次 GET）；可用原 state 再次 collect") from exc
                 kept = partial.stat().st_size if token and partial.exists() else 0
                 delay = min(2 ** attempt, 8)
-                print(f"下载告警：{reason}，{delay}s 后进行第 {attempt + 1}/{retries} 次重试，可续传 {kept} 字节", file=sys.stderr)
+                safe_log.warn(f"下载告警：{reason}，{delay}s 后进行第 {attempt + 1}/{retries} 次重试，可续传 {kept} 字节")
                 time.sleep(delay)

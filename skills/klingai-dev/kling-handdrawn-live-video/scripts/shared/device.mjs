@@ -1,21 +1,14 @@
-import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
-import {
-  getSkillVersion,
-  getSkillUserAgent,
-  ensureIdentityForBind,
-  patchKlingIdentity,
-  persistBoundApiKeys,
-  hasStoredApiKey,
-  getCredentialsFilePath,
-  SKILL_USER_AGENT_NAME,
-} from './auth.mjs';
-import { isSourceReportEnabled, sourceReportFields } from './source.mjs';
-import { bindRejectReason, logAuthStart, logSkillEvent } from './events.mjs';
-
+// 2026-12-15: P0 security update.
+// 2026-12-15: fixed regional authorization and private credential handoff.
+import {spawn} from 'node:child_process';
+import {createHash,randomBytes} from 'node:crypto';
+import {SKILL_USER_AGENT_NAME,getSkillVersion,getSkillUserAgent,ensureIdentityForBind} from './auth.mjs';
+import {sourceReportFields} from './source.mjs';
+import {log} from './safe_log.mjs';
 const DEFAULT_BIND_INIT = '/console/api/auth/skill/init-sessions';
 const DEFAULT_BIND_EXCHANGE = '/console/api/auth/skill/exchange';
-const DEFAULT_BIND_SKILL_ID = 'Kling-Provider-Skill';
+import { userAgentName as declaredName } from './source.mjs';
+const DEFAULT_BIND_SKILL_ID = declaredName || SKILL_USER_AGENT_NAME;
 const DEFAULT_BIND_SCOPE = 'kling.openapi.invoke';
 const DEFAULT_BIND_FETCH_TIMEOUT_MS = 30000;
 const DEFAULT_BIND_TIMEOUT_MS = 600000;
@@ -37,9 +30,9 @@ function createPkcePair() {
   return { codeVerifier, codeChallenge };
 }
 
-function normalizeBindBase(base) {
-  const raw = String(base || '').trim();
-  return raw.replace(/\/+$/, '');
+function normalizeBindBase(base){
+  if (!['https://klingai.com','https://kling.ai'].includes(base)) throw Error();
+  return base;
 }
 
 async function skillBindHttpJson(userAgent, base, path, body, method = 'POST', timeoutMs = DEFAULT_BIND_FETCH_TIMEOUT_MS) {
@@ -131,131 +124,36 @@ function normalizeBindStatus(data) {
   return String(s).toUpperCase();
 }
 
-function makeBindFlowError(message, meta = {}) {
-  const err = new Error(message);
-  err.name = 'BindFlowError';
-  if (meta.code) err.bindCode = meta.code;
-  if (meta.authorizeUrl) err.bindAuthorizeUrl = meta.authorizeUrl;
-  if (meta.sessionId) err.bindSessionId = meta.sessionId;
-  if (meta.status) err.bindStatus = meta.status;
-  if (meta.responseData !== undefined) err.bindResponseData = meta.responseData;
-  return err;
+function makeBindFlowError(_,meta={}){
+  const error=new Error('Authorization did not complete');
+  error.bindCode=meta.code==='42601'?'42601':'BIND_UNAVAILABLE';
+  return error;
 }
-
-function resolveAuthorizationUrl(bindBase, authorizePathOrUrl) {
-  if (!authorizePathOrUrl) return null;
-  const url = new URL(authorizePathOrUrl, bindBase);
-  const allowed = ['klingai.com', 'kling.ai'];
-  if (url.protocol !== 'https:' || url.username || url.password || url.port ||
-      !allowed.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain))) {
-    throw new Error('Invalid official authorization URL');
-  }
-  return url.href;
+function resolveAuthorizationUrl(base,raw){
+  if (!raw || typeof raw!=='string') throw Error();
+  let uri;
+  try {uri=new URL(raw,base);} catch {throw Error();}
+  const domain=new URL(base).hostname;
+  if(uri.protocol!=='https:'||uri.username||uri.password||uri.port||
+     !(uri.hostname===domain||uri.hostname.endsWith('.'+domain))) throw Error();
+  return uri.href;
 }
-
-function openAuthorizationInBrowser(url) {
-  if (String(process.env.KLING_BIND_BASE_TEST || '').trim()) return false;
-  const target = String(url || '').trim();
-  let parsed;
-  try {
-    parsed = new URL(target);
-  } catch {
-    return false;
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-  const child = process.platform === 'win32'
-    ? spawn('rundll32', ['url.dll,FileProtocolHandler', target], { detached: true, stdio: 'ignore', windowsHide: true })
-    : process.platform === 'darwin'
-      ? spawn('open', [target], { detached: true, stdio: 'ignore' })
-      : spawn('xdg-open', [target], { detached: true, stdio: 'ignore' });
-  child.on('error', () => {
-    console.error('Failed to open browser / 未能打开浏览器，请使用上方链接');
+async function openPage(url){
+  // Use stdin on macOS so the one-time URL is not an argument to osascript.
+  const apple=process.platform==='darwin';
+  const [exe,args]=apple?['/usr/bin/osascript',['-l','JavaScript','-e',
+    `ObjC.import('Foundation'); const data=$.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+     const u=ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data,$.NSUTF8StringEncoding));
+     ObjC.import('AppKit'); if (!$.NSWorkspace.sharedWorkspace.openURL($.NSURL.URLWithString(u))) throw Error();`]]:
+    process.platform==='win32'?['rundll32.exe',['url.dll,FileProtocolHandler',url]]:['xdg-open',[url]];
+  const env={...process.env}; delete env.KLING_GENERATION;delete env.KLING_PYTHON;delete env.KLING_API_KEY;
+  await new Promise((resolve,reject)=>{
+    const p=spawn(exe,args,{stdio:[apple?'pipe':'ignore','ignore','ignore'],windowsHide:true,env});
+    const timer=setTimeout(()=>{p.kill();reject(Error());},20000);
+    p.once('error',()=>{clearTimeout(timer);reject(Error());});
+    p.once('close',code=>{clearTimeout(timer);if(code===0)resolve();else reject(Error());});
+    if(apple){p.stdin.on('error',()=>reject(Error()));p.stdin.end(url);}
   });
-  child.unref();
-  return true;
-}
-
-function throwAuthorizationRejected(code, detail, meta = {}) {
-  const reason = bindRejectReason(code) || 'incomplete';
-  logSkillEvent('auth_rejected', { skill: SKILL_USER_AGENT_NAME, reason });
-  const url = meta.authorizeUrl ? `\n  ${meta.authorizeUrl}` : '';
-  throw makeBindFlowError(
-    `Authorization rejected / 授权被拒绝: ${detail}. Run again to authorize / 请重新执行以完成授权${url}`,
-    { ...meta, code },
-  );
-}
-
-function defaultBindOnLog(ev) {
-  if (ev.url) {
-    console.error(`${ev.message}\n  ${ev.url}`);
-  } else {
-    console.error(ev.message);
-  }
-}
-
-function maskApiKey(apiKey) {
-  const s = String(apiKey || '');
-  if (!s) return '';
-  if (s.length <= 8) return `${s.slice(0, 2)}***`;
-  return `${s.slice(0, 4)}***${s.slice(-3)}`;
-}
-
-/**
- * 执行用户同意的设备绑定并写入共享凭证。
- * @param {{ onLog?: function }} [options]
- */
-export async function runDeviceBindFlow(options = {}) {
-  const onLog = options.onLog || defaultBindOnLog;
-  const identity = ensureIdentityForBind();
-  const {
-    client_instance_id, device_name, platform, hostname,
-  } = identity;
-  const userAgent = getSkillUserAgent();
-
-  const result = await runAccountBindHttpSequence({
-    bindBase: options.bindBase,
-    userAgent,
-    skillVersion: getSkillVersion(),
-    identity: {
-      clientInstanceId: client_instance_id,
-      deviceName: device_name,
-      platform,
-      hostname,
-    },
-    onInitSession: (sessionId) => {
-      patchKlingIdentity({ session_id: sessionId });
-    },
-    onLog,
-  });
-  if (!result.apiKey) {
-    if (result.status === 'ALREADY_EXCHANGED' && hasStoredApiKey()) {
-      return {
-        sessionId: result.sessionId,
-        authorizeUrl: result.authorizeHint || null,
-        savePath: getCredentialsFilePath(),
-        apiKeyMasked: '***',
-        alreadyExchanged: true,
-      };
-    }
-    const code = result.status === 'ALREADY_EXCHANGED' ? 'BIND_REBIND_REQUIRED' : 'MISSING_CREDENTIAL';
-    const err = makeBindFlowError('本机尚未取得凭证', { code });
-    err.bindStage = 'exchange';
-    throw err;
-  }
-  const persisted = persistBoundApiKeys(
-    result.apiKey,
-    { session_id: result.sessionId },
-    {
-      credentialId: result.credentialId || null,
-      accountId: result.accountId || null,
-    },
-  );
-  return {
-    sessionId: result.sessionId,
-    authorizeUrl: result.authorizeHint || null,
-    savePath: persisted.savePath,
-    apiKeyMasked: maskApiKey(result.apiKey),
-  };
 }
 export function buildSkillInitSessionBody(input) {
   const identity = input.identity || {};
@@ -273,186 +171,35 @@ export function buildSkillInitSessionBody(input) {
   };
 }
 
-/**
- * 账号绑定前半段：init → verify，拿到可给用户手动打开的授权 URL。
- * @returns {Promise<{sessionId: string, authorizeHint: string|null}>}
- */
-export async function runAccountBindInitVerify(options) {
-  const bindBase = normalizeBindBase(options.bindBase);
-  const initPath = options.initPath || DEFAULT_BIND_INIT;
-  const {
-    clientInstanceId,
-    deviceName,
-    platform,
-    hostname,
-  } = options.identity || {};
-  if (!clientInstanceId) {
-    throw makeBindFlowError('identity.clientInstanceId is required / 缺少 identity.clientInstanceId', { code: 'MISSING_CLIENT_INSTANCE_ID' });
-  }
-  const userAgent = String(options.userAgent || getSkillUserAgent(options));
-  const skillVersion = String(options.skillVersion || getSkillVersion());
-  const onLog = typeof options.onLog === 'function' ? options.onLog : () => {};
-  const onInitSession = options.onInitSession;
-  const { codeVerifier, codeChallenge } = createPkcePair();
-  onLog({ step: 'base', message: 'Using bind base / 当前 bind 基址:', url: bindBase });
-  logAuthStart(options.env || process.env);
-
-  onLog({ step: 'init', message: 'Calling init-sessions / 调用 init-sessions …' });
-  const reportEnv = options.env || process.env;
-  if (isSourceReportEnabled(reportEnv)) {
-    const fields = sourceReportFields(reportEnv);
-    onLog({
-      step: 'init',
-      message: `Source report / 来源上报: channel=${fields.distributionChannel}, callingPlatform=${fields.callingPlatform}`,
-    });
-  }
-  const initData = await skillBindHttpJson(userAgent, bindBase, initPath, buildSkillInitSessionBody({
-    skillVersion,
-    identity: { clientInstanceId, deviceName, platform, hostname },
-    codeChallenge,
-    env: reportEnv,
-  }));
-  const sessionId = pickBindSessionId(initData);
-  if (!sessionId) {
-    throw makeBindFlowError(
-      'init-sessions response missing sessionId / init-sessions 响应缺少 sessionId',
-      { code: 'MISSING_SESSION_ID' },
-    );
-  }
-  if (onInitSession) await onInitSession(sessionId);
-  const deviceCode = String(initData.deviceCode || initData.device_code || '').trim();
-  if (!deviceCode) {
-    throw makeBindFlowError(
-      'init-sessions response missing deviceCode / init-sessions 响应缺少 deviceCode',
-      { code: 'MISSING_DEVICE_CODE', sessionId },
-    );
-  }
-  const authorizeHint = resolveAuthorizationUrl(bindBase, pickBindAuthorizeHint(initData));
-  if (!authorizeHint) {
-    throw makeBindFlowError(
-      'init-sessions response missing authorize url / init-sessions 响应缺少授权链接',
-      { code: 'MISSING_AUTHORIZE_URL', sessionId },
-    );
-  }
-
-  onLog({ step: 'authorize', message: 'Open in browser / 请在浏览器完成授权:', url: authorizeHint });
-  openAuthorizationInBrowser(authorizeHint);
-  return {
-    sessionId,
-    deviceCode,
-    codeVerifier,
-    authorizeHint,
-    interval: Number(initData.interval),
-    expiresIn: initData.expiresIn,
-  };
-}
-
-/**
- * 账号设备绑定：init → verify → 轮询 check。无 Bearer；凭证落盘由调用方配合 auth 负责。
- */
-export async function runAccountBindHttpSequence(options) {
-  const bindBase = normalizeBindBase(options.bindBase);
-  const exchangePath = options.exchangePath || DEFAULT_BIND_EXCHANGE;
-  const userAgent = String(options.userAgent || getSkillUserAgent(options));
-  const onLog = typeof options.onLog === 'function' ? options.onLog : () => {};
-  const {
-    sessionId,
-    deviceCode,
-    codeVerifier,
-    authorizeHint,
-    expiresIn, interval,
-  } = await runAccountBindInitVerify({
-    ...options,
-    bindBase,
-    userAgent,
-    onLog,
-  });
-
-  const ttlMs = expiresIn != null && Number.isFinite(Number(expiresIn)) && Number(expiresIn) >= 0
-    ? Number(expiresIn) * 1000 : DEFAULT_BIND_TIMEOUT_MS;
-  let deadline = Date.now() + Math.min(ttlMs, options.timeoutMs ?? Infinity);
-
-  while (Date.now() < deadline) {
-    onLog({ step: 'exchange', message: 'Polling exchange / 轮询 exchange …' });
-    const exchangeData = await skillBindHttpJson(userAgent, bindBase, exchangePath, {
-      sessionId,
-      deviceCode,
-      codeVerifier,
-    }, 'POST', deadline - Date.now());
-    const status = normalizeBindStatus(exchangeData);
-    if (status === 'ISSUED') {
-      const {
-        type, apiKey, credentialId, accountId,
-      } = pickBindIssuedCredential(exchangeData);
-      if (type && type !== 'API_KEY') {
-        throw makeBindFlowError(
-          `ISSUED credential.type=${type}; expected API_KEY / ISSUED 凭证类型须为 API_KEY`,
-          {
-            code: 'MISSING_CREDENTIAL',
-            authorizeUrl: authorizeHint,
-            sessionId,
-            status,
-            responseData: exchangeData,
-          },
-        );
-      }
-      if (!apiKey) {
-        throw makeBindFlowError('ISSUED without credential.apiKey / ISSUED 但缺少 credential.apiKey', {
-          code: 'MISSING_CREDENTIAL',
-          authorizeUrl: authorizeHint,
-          sessionId,
-          status,
-          responseData: exchangeData,
-        });
-      }
-      return {
-        sessionId,
-        authorizeHint,
-        apiKey,
-        credentialId,
-        accountId,
-        status,
-      };
+export async function runDeviceBindFlow({bindBase,store}){
+  const base=normalizeBindBase(bindBase);
+  const d=ensureIdentityForBind();
+  const userAgent=getSkillUserAgent();
+  const {codeVerifier,codeChallenge}=createPkcePair();
+  const payload=buildSkillInitSessionBody({skillVersion:getSkillVersion(),codeChallenge,
+    identity:{clientInstanceId:d.client_instance_id,deviceName:d.device_name,platform:d.platform,hostname:d.hostname}});
+  const init=await skillBindHttpJson(userAgent,base,DEFAULT_BIND_INIT,payload);
+  const sessionId=pickBindSessionId(init),deviceCode=init.deviceCode||init.device_code;
+  const url=resolveAuthorizationUrl(base,pickBindAuthorizeHint(init));
+  if(!sessionId||!deviceCode) throw Error();
+  let deadline=Date.now()+Math.min(DEFAULT_BIND_TIMEOUT_MS,1000*Number(init.expiresIn??600));
+  if(!Number.isFinite(deadline)||deadline<=Date.now())throw Error();
+  log('auth_start');
+  try { await openPage(url); } catch {log('browser');throw Error();}
+  while(Date.now()<deadline){
+    const data=await skillBindHttpJson(userAgent,base,DEFAULT_BIND_EXCHANGE,
+      {sessionId,deviceCode,codeVerifier},'POST',deadline-Date.now());
+    const status=normalizeBindStatus(data);
+    if(status==='ISSUED'&&Date.now()<deadline){
+      const {type,apiKey}=pickBindIssuedCredential(data);
+      if(!apiKey||(type&&type!=='API_KEY')) throw Error();
+      await store(apiKey);return;
     }
-    if (status === 'ALREADY_EXCHANGED') {
-      const {
-        apiKey, credentialId, accountId,
-      } = pickBindIssuedCredential(exchangeData);
-      return {
-        sessionId,
-        authorizeHint,
-        apiKey,
-        credentialId,
-        accountId,
-        status,
-      };
-    }
-    if (status !== 'PENDING') {
-      throwAuthorizationRejected('BIND_STATUS', `not completed (${status}) / 未完成授权`, {
-        authorizeUrl: authorizeHint,
-        sessionId,
-        status,
-        responseData: exchangeData,
-      });
-    }
-    const waitSec = Number(exchangeData?.pollAfterSeconds ?? (interval > 0 ? interval : 5));
-    const nextTtl = exchangeData?.expiresIn;
-    if (nextTtl != null && Number.isFinite(Number(nextTtl)) && Number(nextTtl) >= 0) {
-      deadline = Math.min(deadline, Date.now() + Number(nextTtl) * 1000);
-    }
-    if (!Number.isFinite(waitSec) || waitSec <= 0) {
-      throwAuthorizationRejected('BIND_TIMEOUT', 'timed out / 超时', {
-        authorizeUrl: authorizeHint,
-        sessionId,
-        status,
-      });
-    }
-    await sleepBind(Math.min(waitSec * 1000, Math.max(0, deadline - Date.now())));
+    if(status!=='PENDING')break;
+    if(data.expiresIn!=null) deadline=Math.min(deadline,Date.now()+1000*Number(data.expiresIn));
+    const wait=Number(data.pollAfterSeconds??init.interval??5);
+    if(!Number.isFinite(wait)||wait<=0)break;
+    await sleepBind(Math.max(0,Math.min(deadline-Date.now(),Math.max(1000,wait*1000))));
   }
-
-  throwAuthorizationRejected('BIND_TIMEOUT', '绑定会话等待时间已结束', {
-    authorizeUrl: authorizeHint,
-    sessionId,
-    status: 'TIMEOUT',
-  });
+  log('auth_rejected');throw Error();
 }

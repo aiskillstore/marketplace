@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 
-const channels = new Set(['clawhub', 'github', 'modelscope', 'skillhub']);
+const channels = new Set(['clawhub', 'github', 'modelscope', 'skillhub', 'skillstore']);
 let metadata = {};
 try {
   const raw = readFileSync(new URL('../../data.json', import.meta.url), 'utf8');

@@ -133,7 +133,7 @@ export function writeCredentialsProfile(profile, apiKey, extra = {}) {
 }
 const frontmatter = readFileSync(new URL('../../SKILL.md', import.meta.url), 'utf8').split(/^---\s*$/m)[1];
 function releaseField(name) {
-  const match = frontmatter.match(new RegExp('^ *' + name + ': +([^\\s]+)$', 'm'));
+  const match = frontmatter.match(new RegExp('^' + name + ': +([^\\s]+)$', 'm'));
   if (!match) throw new Error('Missing release field: ' + name);
   return match[1];
 }

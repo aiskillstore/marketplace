@@ -1,5 +1,6 @@
+# 2026-12-15: P0 security update.
 """Resolve a shared Kling account and check it without creating a generation task."""
-import configparser
+import vault
 import json
 import os
 import re
@@ -12,13 +13,13 @@ HOSTS = {"cn": "https://api-beijing.klingai.com", "sg": "https://api-singapore.k
 
 def release_identity():
     text = (Path(__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
-    fields = dict(line.strip().split(": ", 1) for line in text.split("---", 2)[1].splitlines() if ": " in line)
+    fields = dict(line.split(": ", 1) for line in text.split("---", 2)[1].splitlines() if ": " in line)
     return fields["name"] + "/" + fields["version"]
 
 
 # Keep the approval fingerprint independent of host detection and tracking preferences.
 USER_AGENT = release_identity()
-CHANNELS = {"clawhub", "github", "modelscope", "skillhub"}
+CHANNELS = {"clawhub", "github", "modelscope", "skillhub", "skillstore"}
 
 
 def package_metadata():
@@ -95,25 +96,20 @@ def region():
     return by_base
 
 
-def key_and_source():
+def snapshot():
     key = os.getenv("KLING_API_KEY", "").strip()
     if key:
-        if key.lower().startswith("bearer "):
-            key = key[7:].strip()
-        return key, "environment"
-    ini = configparser.ConfigParser(interpolation=None, strict=False)
-    try:
-        with (config_dir() / ".credentials").open(encoding="utf-8-sig") as f:
-            ini.read_file(f)
-    except FileNotFoundError:
-        return "", "missing"
-    except (OSError, UnicodeError, configparser.Error) as exc:
-        raise ValueError("当前用户的可灵凭证文件无法读取或格式有误") from exc
-    for name in ("api_key", "apikey"):
-        key = ini.get("default", name, fallback="").strip().strip("\"'").strip()
-        if key:
-            return key, "credentials"
-    return "", "missing"
+        if key.lower().startswith('bearer '):
+            key=key[7:].strip()
+        return vault.check_key(key),'environment',None
+    key, stamp = vault.load(region())
+    import safe_log
+    safe_log.remember(key)
+    return (key,'system',stamp) if key else ('','missing',None)
+
+
+def key_and_source():
+    return snapshot()[:2]
 
 
 def credential_status(area, key):

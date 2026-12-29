@@ -18,7 +18,7 @@ def release_identity():
 
 # Keep the approval fingerprint independent of host detection and tracking preferences.
 USER_AGENT = release_identity()
-CHANNELS = {"clawhub", "github", "modelscope", "skillhub"}
+CHANNELS = {"clawhub", "github", "modelscope", "skillhub", "skillstore"}
 
 
 def package_metadata():

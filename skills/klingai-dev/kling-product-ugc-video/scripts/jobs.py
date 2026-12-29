@@ -72,6 +72,10 @@ def assign_task(path, state, row):
     return state
 
 
+import trial_pricing
+import model_policy
+
+
 def submit_once(api, route, key, body, args, region):
     path = Path(args.state)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -80,15 +84,28 @@ def submit_once(api, route, key, body, args, region):
     with state_lock(path):
         if path.exists():
             raise FileExistsError(path)
-        state = {"region": region, "action": args.action, "review_id": args.submit_approved, "status": "submission_unknown",
+        state = {"region": region, "action": args.action, "route": route, "model": route.rsplit("/",1)[-1], "review_id": args.submit_approved, "status": "submission_unknown",
                  "created_ms": time.time_ns() // 1_000_000, "external_task_id": uuid.uuid4().hex,
                  "payload_sha256": fingerprint, "credential_sha256": account}
+        import once_gate
+        once_gate.commit(path, region, key, route)
         save(path, state, create=True)
+        import purchase
+        purchase.capture(args,path,state,key)
         body.setdefault("options", {})["external_task_id"] = state["external_task_id"]
         try:
             row = api(region, route, key, body)
             if not isinstance(row, dict) or not row.get("id"):
                 raise ValueError("未返回任务号")
+        except model_policy.ApiRejected as exc:
+            state.update(status="rejected", rejection_code=exc.code)
+            save(path, state)
+            raise
+        except trial_pricing.BillingNotice as exc:
+            state.update(status="rejected", billing_reason=exc.info["billing_reason"])
+            save(path, state)
+            purchase.notice(path,state,exc)
+            raise
         except Exception as exc:
             # Preserve the receipt even if the connection failed after the server accepted the POST.
             raise ValueError(f"提交结果待核对（{exc}）；请先用 collect --state {path} 查询原单") from exc

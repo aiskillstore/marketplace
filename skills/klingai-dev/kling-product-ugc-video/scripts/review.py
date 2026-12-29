@@ -7,6 +7,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import account
 import jobs
+import purchase
 
 
 def asset_label(media_type, label, source):
@@ -37,9 +38,9 @@ def cancel(filename):
     return {"status": "cancelled", "generation_tasks": 0}
 
 
-def handle(args, body, assets, route, api):
+def handle(args, body, assets, route, api, *, info, credentials):
     state = Path(args.state).resolve()
-    region = account.region()
+    region, key, source = credentials
     settings = body["settings"]
     is_image = args.action == "image"
     contents = body.get("contents", [])
@@ -57,12 +58,20 @@ def handle(args, body, assets, route, api):
     }
     if not is_image:
         preview["duration_seconds"] = settings.get("duration", "接口默认（未指定）")
+    preview.update(info)
+    preview["needs_bind"] = not bool(key)
+    if purchase.quote(args):
+        preview["quote"]=purchase.quote(args)
+        if "estimate" in preview and not getattr(args,"estimate",None):
+            preview["estimate"]=preview["quote"]["estimated_credits"]+" "+preview["quote"]["pool"]+"积分，"+preview["quote"]["basis"]
     if args.dry_run:
         return preview
 
-    key, _ = account.key_and_source()
+    if region != account.region() or (key, source) != account.key_and_source():
+        raise ValueError("账号或区域已变化，请重新预览。")
     key_hash = hashlib.sha256(key.encode()).hexdigest() if key else None
-    fingerprint = digest([account.USER_AGENT, str(state), region, route, args.action, body, assets, preview["estimate"]])
+    fingerprint = digest([account.USER_AGENT, str(state), region, route, info["requested_model"], source, args.action, body, assets, preview["estimate"]])
+    fingerprint=digest([fingerprint,preview.get("quote"),getattr(args,"_review_scope",None)])
     path = preview_path(state)
     state.parent.mkdir(parents=True, exist_ok=True)
     with jobs.state_lock(path):
@@ -84,7 +93,7 @@ def handle(args, body, assets, route, api):
         if not same_request or saved.get("id") != args.submit_approved or account_changed:
             raise ValueError("预览已失效或与本次请求不符。请重新展示完整预览，等待用户确认。")
         if not key:
-            raise ValueError("请先绑定可灵账号，再继续这次确认过的生成。")
+            raise ValueError("请先绑定可灵账号，再重新预览并确认生成。")
         saved["used"] = True
         jobs.save(path, saved)
         return jobs.submit_once(api, route, key, body, args, region)

@@ -2,14 +2,12 @@
 name: kling-interactive-blocking-board
 description: "根据剧本与场景图或布局说明，梳理每场开场时的在场人物、空间位置与朝向，生成可拖拽编辑的本地俯视排演板。支持按场次移动人物、调整坐站与朝向、管理未入场角色和群演，并导出站位 JSON 与可直接用于分镜的开场走位句。适用于分镜前的站位设计、排演沟通和局部调整；还可按确认后的站位另行生成静态排演参考图。"
 license: Apache-2.0
-metadata:
-  version: 2.1.2
-  display_name: "视频人物站位编排（可拖拽）"
-  display_name_en: "Interactive Blocking Board"
-  distribution_channel: "github"
-  tags: "github, actor-blocking, filmmaking"
-  summary: "根据剧本与场景布局生成可拖拽的开场站位排演板，支持调整人物位置、坐站与朝向，导出站位数据和分镜走位句。"
+metadata: {"version": "2.1.2", "display_name": "视频人物站位编排（可拖拽）", "display_name_en": "Interactive Blocking Board", "distribution_channel": "skillstore", "tags": "skillstore, actor-blocking, filmmaking", "summary": "根据剧本与场景布局生成可拖拽的开场站位排演板，支持调整人物位置、坐站与朝向，导出站位数据和分镜走位句。"}
+version: 2.1.2
 ---
+
+> 图片或视频付费操作前，先按[资源包选择与原单恢复](references/api-packages.md)核对区域、额度和授权。此规则优先于下文的推荐示例，额度足够时跳过购买引导，查单只读。
+
 
 # 视频人物站位编排（可拖拽）
 
@@ -37,7 +35,7 @@ Interactive Blocking Board
 
 1. 运行普通预览命令。它会给出实际模型、完整提示词、参考素材、任务数、区域、分辨率、画幅及本次 review_id。纯本地检查用 `--dry-run`。一场一图一条 state；多场展示逐项预览和总任务数。
 2. 将**全部提示词、将传出的素材、模型/画幅、任务数与预计消耗**给用户。按当时账号计价；拿不到单价时注明预计 1 次图片任务、金额待控制台账单。等用户明确确认本次预览再提交。修改模型、站位、素材或画幅后重新预览确认。
-3. 需使用云端时用 `auth` 检查账号，支持宿主注入 KLING_API_KEY 或共享绑定凭证。需要绑定时用 `bind` 走官方浏览器授权。区域 KLING_REGION 为 cn 或 sg；不在聊天里收集密钥。首次绑定或切换账号后重新预览并等待确认。绑定/业务请求用包标识 kling-interactive-blocking-board、版本及 GitHub 分发渠道，可识别时附运行宿主；可用 DO_NOT_TRACK=1 关闭可选来源标记。
+3. 需使用云端时用 `auth` 检查账号，支持宿主注入 KLING_API_KEY 或共享绑定凭证。需要绑定时用 `bind` 走官方浏览器授权。区域 KLING_REGION 为 cn 或 sg；不在聊天里收集密钥。首次绑定或切换账号后重新预览并等待确认。绑定/业务请求用包标识 kling-interactive-blocking-board、版本及 Skillstore 分发渠道，可识别时附运行宿主；可用 DO_NOT_TRACK=1 关闭可选来源标记。
 4. 按原命令加 `--submit-approved REVIEW_ID` 提交一次。中断先按同一 state 续查，避免重复计费。用实际返回的结果交付图片并说明任务号、模型、实际张数及计费依据。核对在场人数、坐站、朝向和图文一致性；需重新付费时再次确认。
 
 ```bash

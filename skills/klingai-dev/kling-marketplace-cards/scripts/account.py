@@ -12,13 +12,13 @@ HOSTS = {"cn": "https://api-beijing.klingai.com", "sg": "https://api-singapore.k
 
 def release_identity():
     text = (Path(__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
-    fields = dict(line.strip().split(": ", 1) for line in text.split("---", 2)[1].splitlines() if ": " in line)
+    fields = dict(line.split(": ", 1) for line in text.split("---", 2)[1].splitlines() if ": " in line)
     return fields["name"] + "/" + fields["version"]
 
 
 # Keep the approval fingerprint independent of host detection and tracking preferences.
 USER_AGENT = release_identity()
-CHANNELS = {"clawhub", "github", "modelscope", "skillhub"}
+CHANNELS = {"clawhub", "github", "modelscope", "skillhub", "skillstore"}
 
 
 def package_metadata():

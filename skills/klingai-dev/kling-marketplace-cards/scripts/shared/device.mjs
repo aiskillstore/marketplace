@@ -15,7 +15,7 @@ import { bindRejectReason, logAuthStart, logSkillEvent } from './events.mjs';
 
 const DEFAULT_BIND_INIT = '/console/api/auth/skill/init-sessions';
 const DEFAULT_BIND_EXCHANGE = '/console/api/auth/skill/exchange';
-const DEFAULT_BIND_SKILL_ID = 'Kling-Provider-Skill';
+const DEFAULT_BIND_SKILL_ID = 'kling-marketplace-cards';
 const DEFAULT_BIND_SCOPE = 'kling.openapi.invoke';
 const DEFAULT_BIND_FETCH_TIMEOUT_MS = 30000;
 const DEFAULT_BIND_TIMEOUT_MS = 600000;
