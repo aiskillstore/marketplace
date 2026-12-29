@@ -228,7 +228,9 @@ def pointer(x, y, scale=1):
 CJK = s.Typeface.MakeFromFile(str(A / "NotoSansSC.ttf"))
 
 
-def init(plan, media):
+def init(plan, media, allow_native_glass=False):
+    global NATIVE_GLASS
+    NATIVE_GLASS = allow_native_glass is True
     global B, SCENES, ACC, INK, PAPER, TEXT, BASE, MUTE, SWATCH, DARK, ZH, MEDIA, ON_ACC
     B = plan["brand"]
     SCENES = plan["shots"]
@@ -506,6 +508,7 @@ def orbit(t, x, y, r):
         0.42 + 0.79 * t,
         2 if sc > 0.82 else 1,
         int(ACC, 16),
+        allow_native_glass=NATIVE_GLASS,
     )
     img = s.Image.fromarray(rgba, colorType=s.ColorType.kRGBA_8888_ColorType)
     C.drawImageRect(img, R(a, b, w, h), AA)
