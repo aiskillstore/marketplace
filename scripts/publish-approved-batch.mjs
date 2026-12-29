@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { publicationIdentity, chooseAttempt, batchIdentity, preflightContext, maxBatchSkills, publicationFiles, pushCoversSkills } from './continue-merged-publications.mjs';
+import { publicationIdentity, chooseAttempt, batchIdentity, preflightContext, retryableSourcePreflight, maxBatchSkills, publicationFiles, pushCoversSkills } from './continue-merged-publications.mjs';
 import { resolveApprovedSubmission, PublicationValidationError } from './resolve-approved-submission.mjs';
 import { recoveredPushSync } from './recovered-push-sync.mjs';
 import { batchEvidenceReader, reconcilePrepushReservations, readPublicationJobLog, stoppedBeforePush } from './publication-prepush-recovery.mjs';
@@ -13,6 +13,17 @@ import { artifactSlugs } from './reconcile-submission-sync.mjs';
 export { batchIdentity } from './continue-merged-publications.mjs';
 
 const repository = 'aiskillstore/marketplace';
+// Re-read on receipt: the planner's decision is not authority to replay
+// a parent, a future part, or any attempt with possible publication writes.
+export function assertPartAvailable(statuses, refs, digest, requestedDigest, now) {
+  const history = statuses.filter(s => s.context === preflightContext(digest));
+  if (refs.length || statuses.some(s => s.context === `agentcrew/publication/${digest}`
+    || s.context.startsWith(`agentcrew/publication-attempt/${digest}/`))
+    || (history.length && (digest !== requestedDigest || !retryableSourcePreflight(history, now)))) {
+    throw new Error(`Existing receipt for ${digest}; reconcile before replay`);
+  }
+}
+
 export function validateBatchPlans(rows) {
   const roots = new Set();
   for (const { plan } of rows) for (const skill of plan.skills) {
@@ -188,7 +199,8 @@ export async function main() {
     verifyPartTrees(approval, plan, base);
     const statuses = all(`commits/${approval.merge}/statuses?per_page=100`);
     for (const digest of [row.digest, ...partNumbers(approval).slice(Number(part) - 1).map(index => partIdentity(approval, index).digest)]) {
-      if (api(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${digest}/`).length || statuses.some(status => status.context === `agentcrew/publication/${digest}` || status.context === preflightContext(digest) || status.context.startsWith(`agentcrew/publication-attempt/${digest}/`))) throw new Error(`Existing receipt for ${digest}; reconcile before replay`);
+      const refs = api(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${digest}/`);
+      assertPartAvailable(statuses, refs, digest, partIdentity(approval, part).digest, Date.now());
     }
     for (let index = 1; index < Number(part); index++) verifyCompletedPart(approval, String(index), statuses, api, artifactSlugs);
     row.parentCorrelation = row.correlation;
@@ -229,9 +241,12 @@ export async function main() {
     }
     const refs = api(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${row.digest}/`);
     const statuses = all(`commits/${row.pr.merge_commit_sha}/statuses?per_page=100`);
-    // A queued dispatch may predate a refusal recorded by another run.
-    if (statuses.some(s => s.context === preflightContext(row.digest) && s.description === deniedReservation)) {
-      throw new Error('Prior reservation refusal; reconcile before replay');
+    if (part) assertPartAvailable(statuses, refs, row.digest, row.digest, Date.now());
+    else {
+      const history = statuses.filter(s => s.context === preflightContext(row.digest));
+      if (history.length && (rows.length !== 1 || refs.length || !retryableSourcePreflight(history, Date.now()))) {
+        throw new Error('Stale or non-isolated publication preflight');
+      }
     }
     const reconciled = reconcilePrepushReservations({ refs, statuses, digest: row.digest, merge: row.pr.merge_commit_sha, prNumber: row.pr.number },
       preflightEvidence);

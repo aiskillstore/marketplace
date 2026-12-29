@@ -275,6 +275,16 @@ function assertSameCommittedTree(pendingDir, expectedEntries, actualEntries, lab
   }
 }
 
+function explicitCrlf(repositoryRoot, commit, path) {
+  const attributes = gitBuffer(repositoryRoot, [
+    'check-attr', `--source=${commit}`, '-z', 'text', 'eol', 'filter', 'ident', 'working-tree-encoding', '--', path,
+  ]).toString('utf8').split('\0');
+  // With -z, Git emits one (path, attribute, value) triple per attribute.
+  const [text, eol, ...transforms] = attributes.filter((_, index) => index % 3 === 2);
+  return text === 'set' && eol === 'crlf' && transforms.length === 3
+    && transforms.every(value => value === 'unspecified');
+}
+
 function matchesCheckoutBytes(repositoryRoot, path, object, actual) {
   const blob = gitBuffer(repositoryRoot, ['cat-file', 'blob', object]);
   if (actual.equals(blob)) return true;
@@ -284,15 +294,7 @@ function matchesCheckoutBytes(repositoryRoot, path, object, actual) {
   // or let unstaged/staged attributes redefine the reviewed conversion.
   if (path.endsWith('/skill-report.json') || actual.length <= blob.length
     || blob.includes(0) || blob.includes(13)) return false;
-  const attributes = gitBuffer(repositoryRoot, [
-    'check-attr', '--source=HEAD', '-z', 'text', 'eol', 'filter', 'ident', 'working-tree-encoding', '--', path,
-  ]).toString('utf8').split('\0');
-  // With -z, Git emits one (path, attribute, value) triple per attribute.
-  const [text, eol, ...transforms] = attributes.filter((_, index) => index % 3 === 2);
-  if (text !== 'set' || eol !== 'crlf' || transforms.length !== 3
-    || transforms.some(value => value !== 'unspecified')) {
-    return false;
-  }
+  if (!explicitCrlf(repositoryRoot, 'HEAD', path)) return false;
 
   // Compare bytes, not decoded strings: every LF must gain exactly one CR.
   let offset = 0;
@@ -385,7 +387,15 @@ export function calculateCanonicalTreeHashAtCommit(repositoryRoot, commit, skill
     if (type !== 'blob' || !['100644', '100755'].includes(mode) || !/^[0-9a-f]{40,64}$/.test(object)) {
       fail(`committed skill tree contains an unsupported entry: ${path}`);
     }
-    const bytes = gitBuffer(repositoryRoot, ['cat-file', 'blob', object]);
+    let bytes = gitBuffer(repositoryRoot, ['cat-file', 'blob', object]);
+    // Classification hashes checkout bytes. Reconstruct only the explicit
+    // text conversion at this exact commit (also used for HEAD^ after rebase).
+    // Never read the worktree or run a configured checkout filter.
+    if (bytes.includes(10) && explicitCrlf(repositoryRoot, resolvedCommit, path)) {
+      if (bytes.includes(0) || bytes.includes(13)) fail(`non-canonical CRLF source blob: ${path}`);
+      // latin1 is a one-to-one byte mapping, including non-UTF-8 payloads.
+      bytes = Buffer.from(bytes.toString('latin1').replaceAll('\n', '\r\n'), 'latin1');
+    }
     entries.push({
       path: treePath,
       mode,
