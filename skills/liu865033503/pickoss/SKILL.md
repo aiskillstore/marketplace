@@ -3,13 +3,18 @@ name: pickoss
 license: MIT
 metadata:
   author: liu865033503
-  version: "4.0.0"
-description: Find and compare open source tools, high-star GitHub repositories, alternatives, agent skills, and MCP servers from a natural-language request. Use for software selection, platform compatibility, or build-versus-reuse decisions. 按中文需求找开源工具、高星项目、替代品、Skill 或 MCP，核实功能、许可和兼容性。Skip routine coding, installing an already chosen tool, or explaining a single known project.
+  version: "4.1.0"
+description: Find and compare open source tools, high-star GitHub repositories, alternatives, agent skills, and MCP servers from a natural-language request. Use for software selection, platform fit, or deciding whether to reuse, integrate, adapt or build. 按中文需求找开源工具、高星项目、替代品、Skill 或 MCP，核实功能、许可和兼容性。技术选型时比较直接复用、组合集成、二次开发和自主开发。Skip routine coding, installing an already chosen tool, or explaining a single known project.
 ---
 
 # PickOSS · 开源优选
 
 Answer in the user's language. Identify the input, the operation, and the output the user needs. Keep hard requirements separate from preferences. Preserve platform, deployment, budget, licensing, and star constraints. If the user requests “high stars” without a number, start at 1,000 and disclose the assumption. Ask only when a missing detail could materially change the recommendation.
+
+## Choose the scope
+
+- For a tool search or a shortlist, use the ordinary search and review below. Keep the answer short. Skip architecture comparisons unless the request calls for one.
+- For an implementation decision, a significant new capability, or a build-versus-reuse question, read [Implementation decisions](references/decisions.md) first. Check what is already available, search for both products and components, then compare the four paths. Keep the user's fixed choices. Do not turn routine edits into selection exercises.
 
 ## Search
 
@@ -42,7 +47,7 @@ python3 "$S" catalog mcp "filesystem"
 
 You perform the semantic review. The scripts retrieve, rank and check the structure of your decisions.
 
-- Work in `candidates` order. Review the first three, then ranks 4–6 and 7–10 as needed until you have enough verified options or run out. In preference mode review all candidates. Reject directories, demos, development components, and wrappers that cannot deliver the requested operation. For a CLI, identify the working invocation. Explain any required setup, interpreter, plug-in, account, hosted service, or paid edition. Respect the user's actual constraints. Distinguish a configuration step, an interactive interpreter and an out-of-the-box command. If setup is allowed, verify the steps and describe them in `setup`. A request for a direct command still requires a direct command.
+- Work in `candidates` order. Review the first three, then ranks 4–6 and 7–10 as needed until you have enough verified options or run out. In preference mode review all candidates. Exclude directories, demos, components and wrappers that cannot deliver the requested operation from a standalone shortlist. For implementation decisions keep partial components for separate assessment. For a CLI, identify the working invocation. Explain any required setup, interpreter, plug-in, account, hosted service, or paid edition. Respect the user's actual constraints. Distinguish a configuration step, an interactive interpreter and an out-of-the-box command. If setup is allowed, verify the steps and describe them in `setup`. A request for a direct command still requires a direct command.
 - In `evidence`, D is the repository description and L followed by digits is a README line. Inspect context, `cautions`, `review_flags`, and `conflicting_mentions`. A line marked `planned` cannot serve as proof. For negations check which version and platform they refer to. Distinguish supported features from roadmaps, negations, dependencies and alternatives. Ensure the features work together in the same edition. Where snippets fall short, consult the official feature guide, subcommand documentation, source, release notes, or support matrix.
 - Check licensing for the required components. When `needs_license_check` is true or the scope is in doubt, read the license file. Reject noncommercial-only or proprietary requirements. For a verified exception add `license_url`, `spdx`, and a short `license_check` explaining scope. Record a gap if unclear.
 - Verify stars, archive status, last push, platform support, and release assets using `inspect` or a fresh equivalent source. A missing GitHub release is inconclusive. Check local system details read-only when the user asks for device-specific guidance.
@@ -69,4 +74,4 @@ Read `outcome`. Report `no_match_in_reviewed_set` only within the scope of the r
 
 ## Recommend
 
-Lead with the best fit and important trade-offs. Provide direct project links and evidence for decisive constraints. Use verified preferences to explain the choice. Keep unverified preferences visible. The `alternatives` list contains other eligible options when the comparison has a cap. Separate documented support, confirmed downloads, and hands-on verification. If no project qualifies, name the blockers. For build-versus-reuse questions, identify the capability still missing. Discovery alone gives no permission to install or run candidate software or sign in to external services.
+Lead with the best fit and important trade-offs. Provide direct project links and evidence for decisive constraints. Use verified preferences to explain the choice. Keep unverified preferences visible. The `alternatives` list contains other eligible options when the comparison has a cap. Separate documented support, confirmed downloads, and hands-on verification. If no project qualifies, name the blockers. Discovery alone gives no permission to install or run candidate software or sign in to external services.

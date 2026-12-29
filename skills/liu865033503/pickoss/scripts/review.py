@@ -194,6 +194,25 @@ def reference(c, label, key):
     return ref
 
 
+def check_license(c, d, item):
+    """Apply the same open-source license gate to tools and components."""
+    n = c["repo"]
+    if not known(c["license"]) or any(k in d for k in ("license_url", "spdx", "license_check")):
+        spdx = d.get("spdx")
+        if (
+            not url(d.get("license_url"))
+            or not isinstance(spdx, str)
+            or not spdx.strip()
+            or spdx in RESTRICTED
+            or "NC-" in spdx.upper()
+            or (not known(spdx) and not str(d.get("license_check") or "").strip())
+        ):
+            raise ValueError(f"{n}: verify open-source license and its scope, or mark gap")
+        item.update(
+            license=spdx, license_url=d["license_url"], license_check=d.get("license_check")
+        )
+
+
 def review(obj, answers, count=3):
     if (
         obj.get("schema") not in (1, 2)
@@ -254,20 +273,7 @@ def review(obj, answers, count=3):
             or not d["why"].strip()
         ):
             raise ValueError(f"{n}: need exactly one proof per requirement and a reason")
-        if not known(c["license"]) or any(k in d for k in ("license_url", "spdx", "license_check")):
-            spdx = d.get("spdx")
-            if (
-                not url(d.get("license_url"))
-                or not isinstance(spdx, str)
-                or not spdx.strip()
-                or spdx in RESTRICTED
-                or "NC-" in spdx.upper()
-                or (not known(spdx) and not str(d.get("license_check") or "").strip())
-            ):
-                raise ValueError(f"{n}: verify open-source license and its scope, or mark gap")
-            item.update(
-                license=spdx, license_url=d["license_url"], license_check=d.get("license_check")
-            )
+        check_license(c, d, item)
         refs = [reference(c, m, k) for m, k in zip(obj["must"], proof)]
         if "setup" in d:
             if not isinstance(d["setup"], str) or not d["setup"].strip():
