@@ -213,6 +213,24 @@ export function verifyPartPush(approval, part, before, sha, read = git) {
   return plan;
 }
 
+// Keep the digest prefix and status suffix stable. A v1 tag points at
+// the merge; v2 names that merge but points at the trusted main checkout.
+// Historical anchors must not be compared with today's moving main.
+export function reservationRef(digest, merge, anchor, attempt) {
+  return `refs/tags/agentcrew-dispatch-outbox/publication/${digest}/v2/${merge}/${anchor}/${attempt}`;
+}
+
+export function readReservation(ref, digest, merge) {
+  const prefix = `refs/tags/agentcrew-dispatch-outbox/publication/${digest}/`;
+  const attempt = ref.ref.split('/').at(-1);
+  const target = ref.object?.sha;
+  assert.ok(/^\d{13}-[1-9]\d*$/.test(attempt) && ref.object?.type === 'commit'
+    && /^[a-f0-9]{40}$/.test(target), 'Invalid publication outbox');
+  if (ref.ref === prefix + attempt && target === merge) return { attempt };
+  assert.equal(ref.ref, reservationRef(digest, merge, target, attempt), 'Invalid publication outbox binding');
+  return { attempt, anchor: target };
+}
+
 export function completedPartReceipt(approval, part, refs, statuses, api) {
   const { digest } = partIdentity(approval, part);
   const context = `agentcrew/publication/${digest}`;
@@ -232,7 +250,9 @@ export function completedPartReceipt(approval, part, refs, statuses, api) {
   assert.ok(attempt.state === 'success' && attempt.target_url === receipt.target_url && attempt.creator?.id === 254047988 && attempt.creator.login === 'ai-skill-store[bot]');
   const suffix = attempt.context.split('/').at(-1);
   assert.match(suffix, /^\d{13}-1$/);
-  assert.ok(refs.length === 1 && refs[0].ref === `refs/tags/agentcrew-dispatch-outbox/publication/${digest}/${suffix}` && refs[0].object?.type === 'commit' && refs[0].object.sha === approval.merge, 'Missing exact part outbox');
+  assert.equal(refs.length, 1, 'Missing exact part outbox');
+  const claim = readReservation(refs[0], digest, approval.merge);
+  assert.ok(claim.attempt === suffix && (!claim.anchor || claim.anchor === owner.head_sha), 'Missing exact part outbox');
   const match = /^Published part commit ([a-f0-9]{40})$/.exec(attempt.description); assert.ok(match, 'Missing published commit receipt');
   const sha = match[1];
   const inventory = api(`actions/workflows/sync-to-supabase.yml/runs?branch=main&event=push&head_sha=${sha}&per_page=2`);

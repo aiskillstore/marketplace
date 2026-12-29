@@ -120,18 +120,30 @@ jobs:
           CONTEXT="agentcrew/publication/$DIGEST"
           ATTEMPT_CONTEXT="agentcrew/publication-attempt/$DIGEST/$OUTBOX_ATTEMPT"
           OUTBOX=$(gh api "repos/$REPOSITORY/git/matching-refs/$OUTBOX_PREFIX")
-          jq -e --arg prefix "refs/$OUTBOX_PREFIX" --arg exact_ref "$EXACT_OUTBOX_REF" --arg merge_sha "$MERGE_COMMIT_SHA" '
-            length > 0 and length <= 8 and
-            any(.[]; .ref == $exact_ref) and
-            all(.[];
-              (.ref | startswith($prefix)) and
-              ((.ref | ltrimstr($prefix)) | test("^[0-9]{13}-[1-9][0-9]*$")) and
-              .object.type == "commit" and
-              .object.sha == $merge_sha)
-          ' <<< "$OUTBOX" >/dev/null || {
+          # The attempt context is unchanged. Do not accept a v1/v2
+          # collision, a retargeted tag or a different approved merge.
+          EXACT_TARGET=$(jq -er --arg prefix "refs/$OUTBOX_PREFIX" --arg exact_ref "$EXACT_OUTBOX_REF" --arg merge_sha "$MERGE_COMMIT_SHA" '
+            def attempt: .ref | split("/") | last;
+            select(length > 0 and length <= 8 and
+              (map(attempt) | unique | length) == length and
+              all(.[];
+                (attempt | test("^[0-9]{13}-[1-9][0-9]*$")) and
+                .object.type == "commit" and
+                ((.ref == ($prefix + attempt) and .object.sha == $merge_sha) or
+                 ((.object.sha | test("^[a-f0-9]{40}$")) and
+                  .ref == ($prefix + "v2/" + $merge_sha + "/" + .object.sha + "/" + attempt))))) |
+            .[] | select(($prefix + attempt) == $exact_ref) | .object.sha
+          ' <<< "$OUTBOX") || {
             echo "::error::Durable publication dispatch outbox does not bind the exact merge commit and attempt"
             exit 1
           }
+          if [ "$EXACT_TARGET" != "$MERGE_COMMIT_SHA" ]; then
+            # A dispatched recovery need not run at the original main tip.
+            for range in "$MERGE_COMMIT_SHA...$EXACT_TARGET" "$EXACT_TARGET...$GITHUB_SHA"; do
+              gh api "repos/$REPOSITORY/compare/$range?per_page=1" |
+                jq -e '(.status == "ahead" or .status == "identical") and .behind_by == 0' >/dev/null
+            done
+          fi
           STATUSES=$(gh api --paginate "repos/$REPOSITORY/commits/$MERGE_COMMIT_SHA/statuses?per_page=100" | jq -s 'add')
           if jq -e --arg context "$ATTEMPT_CONTEXT" 'any(.[]; .context == $context)' <<< "$STATUSES" >/dev/null; then
             echo "::error::Existing durable publication attempt status refuses duplicate execution"

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readReservation } from './reviewed-publication-parts.mjs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -327,12 +328,14 @@ export function reconcilePrepushReservations({ statuses, refs, digest, merge, pr
     for (const c of contexts) assert.equal(history.find(s => s.context === c).state, 'failure', 'Receiver still active');
     const attempt = attemptContexts[0].slice(attemptPrefix.length);
     assert.match(attempt, /^\d{13}-[1-9]\d*$/);
-    const refName = `refs/tags/agentcrew-dispatch-outbox/publication/${digest}/${attempt}`;
+    const matched = refs.filter(r => r.ref.endsWith('/' + attempt));
+    assert.equal(matched.length, 1, 'Missing exact failed outbox');
+    const refName = matched[0].ref;
     assert.ok(!prepushSafeRefs.includes(refName), 'Reused receiver outbox');
-    const matched = refs.filter(r => r.ref === refName);
-    assert.ok(matched.length === 1 && matched[0].object.type === 'commit' && matched[0].object.sha === merge, 'Missing exact failed outbox');
+    const claim = readReservation(matched[0], digest, merge);
     const run = request(`actions/runs/${id}`);
     assert.equal(String(run.id), id, 'Run identity mismatch');
+    if (claim.anchor) assert.equal(claim.anchor, run.head_sha, 'Outbox does not bind receiver revision');
     const jobs = request(`actions/runs/${id}/attempts/1/jobs?per_page=100`);
     assert.ok(jobs.jobs?.length === 1, 'Unbound job logs');
     const receiver = request(`contents/scripts/publish-approved-batch.mjs?ref=${run.head_sha}`);

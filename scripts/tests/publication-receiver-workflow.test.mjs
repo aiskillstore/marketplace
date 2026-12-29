@@ -54,3 +54,25 @@ test('publication receiver materializes report-only roots only after exact prior
   assert.match(source, /git diff --quiet "\$MERGE_COMMIT_SHA" HEAD -- "\$PENDING_DIR"/);
   assert.doesNotMatch(source, /find pending/);
 });
+
+test('dispatch outbox filter binds legacy and v2 attempts without confusing their targets', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const filter = source.split('EXACT_TARGET=$(jq -er')[1].split("'")[1];
+  const merge = 'a'.repeat(40), head = 'b'.repeat(40);
+  const prefix = 'refs/tags/agentcrew-dispatch-outbox/publication/' + 'e'.repeat(64) + '/';
+  const first = '1796530000000-1', second = '1796530000100-2';
+  const old = { ref:prefix + first, object:{type:'commit',sha:merge} };
+  const current = { ref:prefix + 'v2/' + merge + '/' + head + '/' + second, object:{type:'commit',sha:head} };
+  const run = (refs, attempt) => spawnSync('jq', ['-er','--arg','prefix',prefix,'--arg','merge_sha',merge,
+    '--arg','exact_ref',prefix + attempt,filter], { input:JSON.stringify(refs), encoding:'utf8' });
+  for (const [attempt, expected] of [[first,merge],[second,head]]) {
+    const result = run([old,current],attempt);
+    assert.equal(result.status,0,result.stderr);
+    assert.equal(result.stdout.trim(),expected);
+  }
+  for (const invalid of [
+    { ...old, object:current.object }, { ...current, object:old.object },
+    { ...current, ref:current.ref.replace(merge,head) }, { ...old, ref:prefix + second },
+  ]) assert.notEqual(run([current,invalid],second).status,0);
+  assert.notEqual(run([old],second).status,0);
+});

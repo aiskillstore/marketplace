@@ -7,7 +7,7 @@ import { resolveApprovedSubmission, PublicationValidationError } from './resolve
 import { recoveredPushSync } from './recovered-push-sync.mjs';
 import { batchEvidenceReader, reconcilePrepushReservations, readPublicationJobLog, stoppedBeforePush } from './publication-prepush-recovery.mjs';
 import { assertPublicationInScope } from './publication-scope.mjs';
-import { splitApproval, partNumbers, partIdentity, reviewedPartition, verifyPartTrees, verifyPartPush, verifyCompletedPart } from './reviewed-publication-parts.mjs';
+import { reservationRef, splitApproval, partNumbers, partIdentity, reviewedPartition, verifyPartTrees, verifyPartPush, verifyCompletedPart } from './reviewed-publication-parts.mjs';
 import { artifactSlugs } from './reconcile-submission-sync.mjs';
 
 export { batchIdentity } from './continue-merged-publications.mjs';
@@ -120,6 +120,27 @@ async function callback(row) {
     await new Promise(resolve => setTimeout(resolve, 2000));
   }
 }
+const deniedReservation = 'Reservation refused: GitHub POST git/refs HTTP 403; no publication push. Inspect App access and workflow revision.';
+
+function createReservation(row, anchor, setStatus) {
+  const ref = reservationRef(row.digest, row.pr.merge_commit_sha, anchor, row.attempt);
+  try {
+    api('git/refs', { ref, sha: anchor });
+  } catch (error) {
+    // Do not age out or replay an ambiguous write. Only a definite refusal
+    // is a preflight rejection. Keep it local to this merge and part digest.
+    if (/^gh: Resource not accessible by integration \(HTTP 403\)\s*$/.test(String(error.stderr).trim())) {
+      setStatus(row, preflightContext(row.digest), 'failure', deniedReservation);
+    } else {
+      setStatus(row, row.attemptContext, 'error', 'Reservation outcome unknown; reconcile exact ref before replay');
+    }
+    throw error;
+  }
+  const saved = api(`git/ref/${ref.slice(5)}`);
+  if (saved.ref !== ref || saved.object?.type !== 'commit' || saved.object.sha !== anchor) throw new Error('Outbox readback mismatch');
+  return ref;
+}
+
 export async function main() {
   const numbers = String(process.env.PR_NUMBERS || '').split(',').map(x => x.trim());
   const part = process.env.REVIEWED_PART || '';
@@ -208,6 +229,10 @@ export async function main() {
     }
     const refs = api(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${row.digest}/`);
     const statuses = all(`commits/${row.pr.merge_commit_sha}/statuses?per_page=100`);
+    // A queued dispatch may predate a refusal recorded by another run.
+    if (statuses.some(s => s.context === preflightContext(row.digest) && s.description === deniedReservation)) {
+      throw new Error('Prior reservation refusal; reconcile before replay');
+    }
     const reconciled = reconcilePrepushReservations({ refs, statuses, digest: row.digest, merge: row.pr.merge_commit_sha, prNumber: row.pr.number },
       preflightEvidence);
     for (const proof of reconciled.proofs) console.log(JSON.stringify({ prepushReconciliation: proof, prNumber: row.pr.number }));
@@ -227,15 +252,15 @@ export async function main() {
   const setStatus = (row, context, state, description) => api(`statuses/${row.pr.merge_commit_sha}`, { context, state, description, target_url: row.owner });
   try {
     for (const row of rows) {
-      const ref = `refs/tags/agentcrew-dispatch-outbox/publication/${row.digest}/${row.attempt}`;
-      api('git/refs', { ref, sha: row.pr.merge_commit_sha });
-      if (api(`git/ref/${ref.slice(5)}`).object.sha !== row.pr.merge_commit_sha) throw new Error('Outbox readback mismatch');
+      // checkout is the run's main SHA. Any permitted intervening main
+      // changes are pending-only, so it carries the same workflow tree.
+      const ref = createReservation(row, checkout, setStatus);
       // Recheck after the durable outbox write, before any business mutation.
       const statuses = all(`commits/${row.pr.merge_commit_sha}/statuses?per_page=100`);
       const refs = api(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${row.digest}/`);
       const reconciled = reconcilePrepushReservations({ refs, statuses, digest: row.digest, merge: row.pr.merge_commit_sha, prNumber: row.pr.number },
         claimEvidence);
-      if (refs.filter(r => r.ref === ref).length !== 1
+      if (refs.filter(r => r.ref === ref && r.object?.type === 'commit' && r.object.sha === checkout).length !== 1
         || refs.some(r => r.ref !== ref && !reconciled.prepushSafeRefs.includes(r.ref))) throw new Error('Concurrent publication outbox');
       if (reconciled.statuses.some(s => s.context === row.context || s.context.startsWith(`agentcrew/publication-attempt/${row.digest}/`))) throw new Error('Concurrent receiver reservation');
       claimed.push(row);

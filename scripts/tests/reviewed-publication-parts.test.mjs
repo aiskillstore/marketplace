@@ -64,6 +64,11 @@ test('next part requires the original outbox, owner, push SHA, successful sync a
   assert.throws(() => completedPartReceipt(approval, part, [], statuses, api));
   sync.conclusion = 'failure'; assert.throws(check); sync.conclusion = 'success';
   owner.display_title = 'Different publication'; assert.throws(check); owner.display_title = `Publication batch ${digest}`;
+  owner.head_sha = 'b'.repeat(40);
+  refs[0].ref = refs[0].ref.replace('/' + attempt, '/v2/' + approval.merge + '/' + owner.head_sha + '/' + attempt);
+  refs[0].object.sha = owner.head_sha;
+  check();
+  owner.head_sha = 'c'.repeat(40); assert.throws(check); owner.head_sha = refs[0].object.sha;
   statuses[1].creator.id = 1; assert.throws(check);
 });
 

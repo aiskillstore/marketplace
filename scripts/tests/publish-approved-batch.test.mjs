@@ -25,7 +25,7 @@ test('batch identity and distinct Skill limits fail closed', () => {
 });
 
 for (const {duplicates, staleSync = false, rejectFirst = false, callbackFailure = false, unsafeFirst = false, recoveryState, prepushMode} of [{duplicates:[],staleSync:true}, {duplicates:[]}, {duplicates:[1]}, {duplicates:[1,2]}, {duplicates:[],rejectFirst:true}, {duplicates:[],callbackFailure:true}, {duplicates:[],rejectFirst:true,unsafeFirst:true}, {duplicates:[],recoveryState:'success'}, {duplicates:[],recoveryState:'failure'},
-  ...['advance-other','advance-race','advance-related','advance-script','advance-audit','advance-report','advance-target','advance-revert','source-503','prepush','race-pending','race-failure','race-success','proof-fail','main-advanced','claim-error','push-response-lost'].map(prepushMode => ({duplicates:[],prepushMode}))]) test(`batch covers squash, stale sync ${staleSync}, duplicates ${duplicates}, preflight rejection ${rejectFirst}, callback failure ${callbackFailure}, unsafe path ${unsafeFirst}, recovery ${recoveryState}, prepush ${prepushMode}`, async () => {
+  ...['advance-other','advance-race','advance-related','advance-script','advance-audit','advance-report','advance-target','advance-revert','source-503','ref-403','ref-unknown','prepush','race-pending','race-failure','race-success','proof-fail','main-advanced','claim-error','push-response-lost'].map(prepushMode => ({duplicates:[],prepushMode}))]) test(`batch covers squash, stale sync ${staleSync}, duplicates ${duplicates}, preflight rejection ${rejectFirst}, callback failure ${callbackFailure}, unsafe path ${unsafeFirst}, recovery ${recoveryState}, prepush ${prepushMode}`, async () => {
   const temp = mkdtempSync(join(tmpdir(), 'publish-batch-'));
   const root = join(temp, 'work'), remote = join(temp, 'remote.git'), bin = join(temp, 'bin');
   mkdirSync(root); mkdirSync(bin);
@@ -65,6 +65,11 @@ for (const {duplicates, staleSync = false, rejectFirst = false, callbackFailure 
       files[number]=git(['diff','--name-only',base,merge]).split('\n').map(filename=>({filename}));
       prs.at(-1).changed_files=files[number].length;
     }
+    // Simulate a workflow update after both approvals. The fake App
+    // below refuses to create refs against the older workflow tree.
+    mkdirSync(join(root,'.github/workflows'),{recursive:true});
+    writeFileSync(join(root,'.github/workflows/release.yml'),'name: changed');
+    git(['add','.']);git(['commit','-m','update workflows']);
     const before=git(['rev-parse','HEAD']);git(['clone','--bare',root,remote]);git(['remote','add','origin',remote]);
     // Real local Git objects, with the bare main advancing only at the receiver's last check.
     let advanced = '';
@@ -118,7 +123,7 @@ for (const {duplicates, staleSync = false, rejectFirst = false, callbackFailure 
       }] };
     }
     const refs={}, statuses={};
-    if(prepushMode && prepushMode !== 'source-503') {
+    if(prepushMode && !['source-503','ref-403','ref-unknown'].includes(prepushMode)) {
       const oldBatch=batchIdentity(prs.map(p=>publicationIdentity(p).correlation));
       responses['actions/runs/12']={id:12,run_attempt:prepushMode==='proof-fail'?2:1,event:'workflow_dispatch',status:'completed',conclusion:'failure',path:'.github/workflows/publish-approved-batch.yml',head_branch:'main',head_repository:{full_name:'aiskillstore/marketplace'},head_sha:'70175e06306db8eab43d3f63538b9553d73b8caa',display_title:`Publication batch ${oldBatch}`};
       // This is frozen evidence for the audited old revision, not current Action pins.
@@ -168,8 +173,18 @@ if(state.prepushMode==='prepush' && endpoint.includes('pulls/2/files') && !state
 }
 if(endpoint.endsWith('/logs'))state.logs=(state.logs??0)+1;
 if(post){const body=JSON.parse(fs.readFileSync(0,'utf8'));state.writes.push({endpoint,body});
- if(endpoint==='git/refs'){state.refs[body.ref]={ref:body.ref,object:{type:'commit',sha:body.sha}};out=state.refs[body.ref];
-  if(state.prepushMode?.startsWith('race-')) { const digest=body.ref.split('/')[4];(state.statuses[body.sha]??=[]).unshift({context:'agentcrew/publication/'+digest,state:state.prepushMode.slice(5),target_url:'https://github.com/aiskillstore/marketplace/actions/runs/99',creator:{id:254047988,login:'ai-skill-store[bot]'}}); }
+ if(endpoint==='git/refs'){
+  const merge=body.ref.split('/')[6];
+  if(body.sha!==process.env.BEFORE || (state.prepushMode==='ref-403' && merge===state.prs[0].merge_commit_sha)){
+    fs.writeFileSync(process.env.TEST_STATE,JSON.stringify(state));
+    console.error('gh: Resource not accessible by integration (HTTP 403)');process.exit(1);
+  }
+  state.refs[body.ref]={ref:body.ref,object:{type:'commit',sha:body.sha}};out=state.refs[body.ref];
+  if(state.prepushMode==='ref-unknown') {
+    fs.writeFileSync(process.env.TEST_STATE,JSON.stringify(state));
+    console.error('unexpected end of JSON input');process.exit(1);
+  }
+  if(state.prepushMode?.startsWith('race-')) { const digest=body.ref.split('/')[4];(state.statuses[merge]??=[]).unshift({context:'agentcrew/publication/'+digest,state:state.prepushMode.slice(5),target_url:'https://github.com/aiskillstore/marketplace/actions/runs/99',creator:{id:254047988,login:'ai-skill-store[bot]'}}); }
  }
  else if(endpoint.startsWith('statuses/')){
   if (state.prepushMode === 'claim-error' && body.state === 'pending') {console.error('unexpected end of JSON input');process.exit(1);}
@@ -191,15 +206,37 @@ fs.writeFileSync(process.env.TEST_STATE,JSON.stringify(state));process.stdout.wr
       let output='';child.stdout.on('data',s=>output+=s);child.stderr.on('data',s=>output+=s);child.on('close',code=>resolveRun({code,output}));
     });
     const result=await run();
-    if(prepushMode==='source-503'){
+    if(prepushMode==='ref-unknown'){
+      assert.notEqual(result.code,0);
+      const failed=JSON.parse(readFileSync(state));
+      assert.equal(failed.pushes,0);
+      assert.equal(failed.writes[1].body.state,'error');
+      assert.match(failed.writes[1].body.description,/unknown/);
+      assert.notEqual((await run()).code,0);
+      assert.equal(JSON.parse(readFileSync(state)).writes.length,2);
+      return;
+    }
+    if(prepushMode==='source-503'||prepushMode==='ref-403'){
       const first=JSON.parse(readFileSync(state));
       assert.equal(first.pushes,0);
-      assert.equal(first.writes.length,1);
-      assert.match(first.writes[0].body.description,/HTTP 503/);
-      assert.equal(first.writes[0].endpoint,'statuses/'+prs[0].merge_commit_sha);
+      assert.notEqual(result.code,0);
+      const failure=first.writes.at(-1);
+      assert.equal(failure.endpoint,'statuses/'+prs[0].merge_commit_sha);
+      assert.equal(failure.body.state,'failure');
+      assert.match(failure.body.context,/^agentcrew\/publication-preflight\//);
+      if(prepushMode==='ref-403'){
+        assert.equal(first.writes.length,2);
+        assert.match(failure.body.description,/git\/refs HTTP 403/);
+        assert.equal(Object.keys(first.refs).length,0);
+        assert.notEqual((await run()).code,0,'stale dispatch cannot retry the refused POST');
+        assert.equal(JSON.parse(readFileSync(state)).writes.length,2);
+      }else{
+        assert.equal(first.writes.length,1);
+        assert.match(failure.body.description,/HTTP 503/);
+      }
       // Feed the real failure receipt into the workflow_run continuation.
       const {main}=await import('../continue-merged-publications.mjs');
-      const outcome=main(endpoint=>{
+      const plan=()=>main(endpoint=>{
         const path=endpoint.split('marketplace/')[1];
         if(path==='git/trees/main')return {truncated:false,tree:[...responses['git/trees/'+before].tree,{path:'pending',sha:'t'}]};
         if(path==='git/trees/t?recursive=1')return {truncated:false,tree:prs.map(p=>({path:'owner/skill'+p.number+'/skill-report.json',sha:'r'+p.number}))};
@@ -215,7 +252,9 @@ fs.writeFileSync(process.env.TEST_STATE,JSON.stringify(state));process.stdout.wr
         if(path in responses)return responses[path];
         throw Error(path);
       });
+      const outcome=plan();
       assert.deepEqual(outcome.prNumbers,[2]);
+      assert.deepEqual(plan().prNumbers,[2],'repeated wakeups keep selecting the independent PR');
       const next=await run(prs.filter(p=>outcome.prNumbers.includes(p.number)));
       assert.equal(next.code,0,next.output);
       assert.equal(git(['rev-parse','HEAD:pending/owner/skill1']),git(['rev-parse',before+':pending/owner/skill1']));
@@ -313,6 +352,12 @@ fs.writeFileSync(process.env.TEST_STATE,JSON.stringify(state));process.stdout.wr
     assert.deepEqual(callbacks.map(c=>c.body.pr_number),[1,2]);
     const evidence=JSON.parse(readFileSync(state));
     assert.equal(Object.keys(evidence.refs).length,prepushMode?4:2);
+    const claims=evidence.writes.filter(w=>w.endpoint==='git/refs');
+    assert.equal(claims.length,2);
+    for(const [i,{body}] of claims.entries()){
+      assert.equal(body.sha,before);
+      assert.ok(body.ref.startsWith(`refs/tags/agentcrew-dispatch-outbox/publication/${publicationIdentity(prs[i]).digest}/v2/${prs[i].merge_commit_sha}/${before}/`));
+    }
     assert.equal(evidence.pushes,1,'one atomic publication push');
     if(prepushMode==='prepush'){
       assert.equal(evidence.inventoryRetry,true);
