@@ -27,7 +27,7 @@ python3 scripts/launch.py --brief "$P/brief.json" --out "$P/draft" --width 960
 python3 scripts/launch.py --brief "$P/brief.json" --out "$P/master" --width 1920
 ```
 
-Replace `assistant` with `poster` (C++17), `projector` or `software.zh` for the other templates. Add `--portrait` for a 9:16 editorial layout with a full-width landscape inset, new headline and caption. Keep small UI labels in the inset secondary. Put the key takeaway in `portrait_caption`. Use `--jobs 1` on low-memory devices. First set up the dependencies described in [setup](setup.md).
+Replace `assistant` with `poster` (review the C++ source and add `--allow-native-glass` to each launch command for `art=orbit`), `projector` or `software.zh` for the other templates. Add `--portrait` for a 9:16 editorial layout with a full-width landscape inset, new headline and caption. Keep small UI labels in the inset secondary. Put the key takeaway in `portrait_caption`. Use `--jobs 1` on low-memory devices. First set up the dependencies described in [setup](setup.md).
 
 ## Brief contract
 

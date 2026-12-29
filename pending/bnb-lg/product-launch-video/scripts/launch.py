@@ -9,6 +9,7 @@ from collections import deque
 from concurrent.futures import ProcessPoolExecutor
 import argparse, json, multiprocessing, subprocess, sys, time
 import skia
+from private_output import private_directory
 import timeline, studio, prepare_visual, board
 
 
@@ -16,8 +17,8 @@ def dump(p, d):
     p.write_text(json.dumps(d, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
-def preflight(plan, media, out, width):
-    studio.init(plan, media)
+def preflight(plan, media, out, width, allow_native_glass=False):
+    studio.init(plan, media, allow_native_glass)
     folder = out / "proof"
     folder.mkdir()
     frames = []
@@ -114,7 +115,7 @@ def encode(a, plan, media, movie):
             max_workers=a.jobs,
             mp_context=multiprocessing.get_context("spawn"),
             initializer=studio.init,
-            initargs=[plan, media],
+            initargs=[plan, media, a.allow_native_glass],
         ) as workers,
         subprocess.Popen(cmd, stdin=subprocess.PIPE) as enc,
     ):
@@ -204,7 +205,12 @@ def check(a, plan, movie):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    p.add_argument(
+        "--allow-native-glass",
+        action="store_true",
+        help="Compile the bundled orbit effect with the system C++17 compiler",
+    )
     p.add_argument("--brief", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True, help="New working directory")
     p.add_argument("--width", type=int, choices=(640, 960, 1280, 1920), default=1920)
@@ -220,15 +226,17 @@ def main():
     if not 1 <= a.jobs <= 8:
         p.error("Use 1 to 8 workers")
     a.brief = a.brief.resolve()
-    a.out = a.out.resolve()
-    if a.out.exists():
-        p.error("Choose a new output directory")
     plan = timeline.load(a.brief)
+    if plan["brand"].get("art") == "orbit" and not a.allow_native_glass:
+        p.error("The orbit artwork requires --allow-native-glass. For no compiler choose art=signal.")
     plan["brand"]["portrait"] = a.portrait
-    a.out.mkdir(parents=True, exist_ok=False)
+    try:
+        a.out = private_directory(a.out)
+    except (OSError, ValueError) as exc:
+        p.error(str(exc))
     timeline.write(plan, a.out)
     media = prepare_visual.collect(plan, a.brief, a.out, a.visual)
-    preflight(plan, media, a.out, a.width)
+    preflight(plan, media, a.out, a.width, a.allow_native_glass)
     import score
 
     mix = score.render(plan, a.music, a.out / "master.wav", a.fx_db, True)
@@ -244,4 +252,5 @@ def main():
 
 
 if __name__ == "__main__":
+    os.umask(0o077)
     main()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Preview one silent LeapLark clip offline. Paid submission requires explicit approval."""
+"""Preview one silent LeapLark clip offline. New charges require verified provider controls."""
 
 import argparse
 from contextlib import contextmanager
@@ -14,6 +14,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import ssl
+from private_output import private_directory
 import subprocess
 import sys
 import tempfile
@@ -85,47 +87,49 @@ def decode(data):
     return doc
 
 
-def public(path):
-    """A fixed anonymous GET. No curl config, redirect, job body or API key."""
-    check(path in PUBLIC, "Unknown public path.")
-    env = {
-        k: os.environ[k]
-        for k in (
-            "HTTPS_PROXY",
-            "https_proxy",
-            "NO_PROXY",
-            "no_proxy",
-            "SSL_CERT_FILE",
-            "SSL_CERT_DIR",
-            "CURL_CA_BUNDLE",
-        )
-        if k in os.environ
+def direct(host, timeout):
+    """Only connect directly using the operating system's trusted CA bundle."""
+    check(host in ("leaplark.ai", API), "Unapproved origin.")
+    blocked = {
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "ssl_cert_file",
+        "ssl_cert_dir",
+        "curl_ca_bundle",
+        "requests_ca_bundle",
+        "sslkeylogfile",
+        "openssl_conf",
     }
-    result = subprocess.run(
-        [
-            shutil.which("curl") or "curl",
-            "-q",
-            "--silent",
-            "--fail",
-            "--proto",
-            "=https",
-            "--max-time",
-            "25",
-            "--max-filesize",
-            "4194304",
-            "--write-out",
-            "%{http_code}",
-            "https://leaplark.ai" + path,
-        ],
-        env=env,
-        capture_output=True,
-        timeout=30,
-    )
     check(
-        result.returncode == 0 and result.stdout[-3:] == b"200" and len(result.stdout) <= 4194307,
-        "Public data unavailable. No submission.",
+        not any(name.lower() in blocked and value for name, value in os.environ.items()),
+        "Proxy or TLS override present. Stay offline and consult your network administrator.",
     )
-    return decode(result.stdout[:-3])
+    bundles = (
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/etc/pki/tls/certs/ca-bundle.crt",
+        "/etc/ssl/cert.pem",
+    )
+    cafile = next((name for name in bundles if Path(name).is_file()), None)
+    check(cafile, "No supported system CA bundle. Stay offline.")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cafile=cafile)
+    return http.client.HTTPSConnection(host, timeout=timeout, context=context)
+
+
+def public(path):
+    """A fixed anonymous GET. No redirect, proxy, job body or API key."""
+    check(path in PUBLIC, "Unknown public path.")
+    conn = direct("leaplark.ai", 25)
+    try:
+        conn.request("GET", path)
+        response = conn.getresponse()
+        check(response.status == 200, "Public data unavailable. No submission.")
+        data = response.read(4194305)
+        check(len(data) <= 4194304, "Oversized public response.")
+        return decode(data)
+    finally:
+        conn.close()
 
 
 def quote():
@@ -199,7 +203,7 @@ def request(path, key, *, body=None, once=None, download=None):
     headers = {"Authorization": "Bearer " + key}
     if body is not None:
         headers.update({"Idempotency-Key": once, "Content-Type": "application/json"})
-    conn = http.client.HTTPSConnection(API, timeout=40)
+    conn = direct(API, 40)
     try:
         conn.request("GET" if body is None else "POST", path, body, headers)
         response = conn.getresponse()
@@ -306,8 +310,7 @@ def verify(path):
 def locked(folder, create):
     import fcntl
 
-    if create:
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_directory(folder, create=create, exist_ok=True)
     fd = os.open(folder, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
         info = os.fstat(fd)
@@ -386,6 +389,34 @@ def prepare_review(folder, fd, plan):
     return dict(**review, mode=mode, submitted=False, net_settled_usd=None)
 
 
+def verified_spending_authority(scope, body):
+    """No independent approval and provider-limit verifier in the public contract.
+
+    Never derive this evidence from argv, the environment or a project file.
+    Remain offline for new orders. Tests substitute an in-process authority.
+    """
+    return None
+
+
+def check_authority(scope, body):
+    check(hashlib.sha256(body).hexdigest() == scope["request_sha256"], "Request changed.")
+    evidence = verified_spending_authority(dict(scope), body)
+    check(
+        evidence is not None,
+        "No independent authorization and provider-enforced USD limit verification. "
+        "No new order. Use local motion or authorized footage.",
+    )
+    ceiling = usd(scope["budget_usd"])
+    check(
+        evidence["approval_sha256"] == fingerprint(scope)
+        and evidence["provider_enforced"] is True
+        and usd(scope["estimate_usd"]) <= usd(evidence["max_charge_usd"]) <= ceiling
+        and usd(evidence["available_usd"]) >= ceiling
+        and time.time() < evidence["expires_at"] <= scope["expires_at"],
+        "Independent approval, funds or hard limit do not cover this exact request.",
+    )
+
+
 def submit(folder, fd, plan, body, available, approval):
     path = folder / "quote.json"
     check(
@@ -405,10 +436,16 @@ def submit(folder, fd, plan, body, available, approval):
         "Approval does not match the exact reviewed scope. Stop for human review.",
     )
     check(
-        scope["issued_at"] <= time.time() < scope["expires_at"],
+        scope["issued_at"]
+        <= time.time()
+        < scope["expires_at"]
+        <= min(scope["issued_at"] + REVIEW_SECONDS, scope["refresh_at"] - 45),
         "Quote expired. Stop for a fresh review.",
     )
     check(available >= budget, "Insufficient verified funds for the approved budget.")
+    if plan["cap_source"] == "one_shot_estimate":
+        check(budget <= Decimal("0.10"), "Model-only limit exceeded.")
+    check_authority(scope, body)
     key = credential()
     models, _ = request("/v1/models", key)
     check(any(m["id"] == MODEL for m in models["data"]), "Model not enabled for this key.")
@@ -419,6 +456,7 @@ def submit(folder, fd, plan, body, available, approval):
     )
     check(time.time() < scope["expires_at"], "Quote expired before submission. Stop for a fresh review.")
     check(usd(price["estimate_usd"]) <= budget, "Estimate exceeds the approved budget.")
+    check_authority(scope, body)
     intent = dict(**plan, **price, approval_sha256=approval, idempotency_key=scope["review_id"])
     # Durable exclusive barrier before the only billable call. A timeout never releases it.
     save(folder / "intent.json", intent, fd, exclusive=True)
@@ -607,6 +645,18 @@ def run(a):
         ).encode()
         plan["prompt_sha256"] = hashlib.sha256(raw).hexdigest()
         plan["request_sha256"] = hashlib.sha256(body).hexdigest()
+        if a.inspect_prompt:
+            check(
+                a.prompt_file and not a.out and a.budget_usd is None and sys.stdout.isatty(),
+                "Inspect only a local prompt file in a private terminal without redirection.",
+            )
+            return dict(
+                mode="private_preview",
+                destination="https://" + API + CREATE,
+                outbound_body=json.loads(body),
+                request_sha256=plan["request_sha256"],
+                submitted=False,
+            )
     else:
         check(a.check_price, "Provide --prompt-file or --prompt.")
     if a.check_price and not a.out and a.budget_usd is None:
@@ -652,8 +702,8 @@ def run(a):
     )
     available = usd(a.available_usd)
     check(
-        shutil.which("ffprobe") and shutil.which("ffmpeg") and shutil.which("curl"),
-        "Install local FFmpeg, ffprobe and curl before submitting.",
+        shutil.which("ffprobe") and shutil.which("ffmpeg"),
+        "Install local FFmpeg and ffprobe before submitting.",
     )
     check(a.out.is_dir(), "Use the original directory containing the reviewed quote.")
     with locked(a.out, False) as fd:
@@ -677,7 +727,16 @@ def main(argv=None):
     mode.add_argument(
         "--check-price", action="store_true", help="Read three anonymous public sources only."
     )
-    mode.add_argument("--execute", action="store_true", help="Authorize one new submission.")
+    mode.add_argument(
+        "--inspect-prompt",
+        action="store_true",
+        help="Show exact request in a private terminal. Offline, prompt file only.",
+    )
+    mode.add_argument(
+        "--execute",
+        action="store_true",
+        help="Blocked without independently verified provider controls.",
+    )
     mode.add_argument("--resume", action="store_true", help="GET only, using the recorded task ID.")
     parser.add_argument(
         "--authorization-source",
