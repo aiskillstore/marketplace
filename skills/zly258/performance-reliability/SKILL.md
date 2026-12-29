@@ -1,6 +1,7 @@
 ---
 name: performance-reliability
 description: Make Inventor C# Add-Ins fast and reliable by reducing COM round-trips, batching updates, isolating computation, and preserving document consistency.
+license: Apache-2.0
 ---
 
 # Performance and Reliability
@@ -201,3 +202,9 @@ Before calling a feature "done":
 - aborts transaction on failure;
 - leaves no orphan UI/event subscriptions;
 - performs acceptably on large models/drawings.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Record extraction/plan/mutation/update timings and counts on a fixed representative drawing or assembly; compare before/after geometry and output count, not speed alone.
+
+Autodesk API reference (2026; verify the installed release): [Document.Update2](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/Document_Update2.htm), [TransactionManager.StartTransaction](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/TransactionManager_StartTransaction.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [documents-units-transactions](../documents-units-transactions/SKILL.md).

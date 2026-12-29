@@ -1,6 +1,7 @@
 ---
 name: ribbon-events
 description: Create Inventor Ribbon commands and manage command/document/application events with correct Add-In lifetime.
+license: Apache-2.0
 ---
 
 # Ribbon UI and Events
@@ -161,3 +162,9 @@ A command handler should:
 - leave document state consistent;
 - abort its transaction on failure;
 - never use empty catch blocks.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Click the same command after Add-In reload and after switching document types; verify one execution, correct enabled state, proper event unsubscribe and stable UI identity.
+
+Autodesk API reference (2026; verify the installed release): [RibbonUI.Overview](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/RibbonUI_Overview.htm), [ControlDefinitions.AddButtonDefinition](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/ControlDefinitions_AddButtonDefinition.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [addin-lifecycle](../addin-lifecycle/SKILL.md).

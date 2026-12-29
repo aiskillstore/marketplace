@@ -1,6 +1,7 @@
 ---
 name: api-map
 description: Quick object-model map for Autodesk Inventor C# development and common entry points by task.
+license: Apache-2.0
 ---
 
 # Inventor API Map
@@ -131,9 +132,9 @@ DrawingDocument
       DrawingDimensions
         GeneralDimensions
       DrawingNotes
-      GeneralNotes
-      LeaderNotes
-      HoleThreadNotes
+        GeneralNotes
+        LeaderNotes
+        HoleThreadNotes
       Centermarks
       Centerlines
       Balloons
@@ -240,3 +241,9 @@ TranslatorAddIn.SaveCopyAs is the standard path for many neutral/publishing form
 | Inventor UI environment | Inventor.Environment |
 
 When in doubt, fully qualify the type at the call site first; introduce a clear using alias after the code is correct.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Resolve the exact member on the owning interface and installed interop assembly before coding; an object-model map is not a compilable method signature.
+
+Autodesk API reference (2026; verify the installed release): [CreatingAnAddIn.Overview](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/CreatingAnAddIn_Overview.htm), [Sheet](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/Sheet.htm), [DrawingNotes](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/DrawingNotes.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [project-setup](../project-setup/SKILL.md).

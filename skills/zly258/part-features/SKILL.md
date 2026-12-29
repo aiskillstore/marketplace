@@ -1,6 +1,7 @@
 ---
 name: part-features
 description: Create and edit Inventor part features including extrude, revolve, sweep, loft, hole, fillet, chamfer, shell, mirror, and patterns.
+license: Apache-2.0
 ---
 
 # Part Features
@@ -161,3 +162,9 @@ When feature creation fails, log:
 - COM HRESULT and message.
 
 A useful error says why the feature could not be built, not only "Build failed."
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Build a scratch parametric plate with a through-hole; change one driving dimension and update. Check resulting solids, actual hole extent, feature health and expected extents/volume; impossible inputs must abort without partial geometry.
+
+Autodesk API reference (2026; verify the installed release): [ExtrudeFeatures.CreateExtrudeDefinition](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/ExtrudeFeatures_CreateExtrudeDefinition.htm), [ExtrudeFeatures.Add](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/ExtrudeFeatures_Add.htm), [PartFeature](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/PartFeature.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [sketch-modeling](../sketch-modeling/SKILL.md).

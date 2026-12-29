@@ -1,6 +1,7 @@
 ---
 name: troubleshooting
 description: Diagnose common Inventor C# Add-In build, load, COM, modeling, drawing, BOM, deployment, and PowerShell failures.
+license: Apache-2.0
 ---
 
 # Troubleshooting
@@ -289,3 +290,9 @@ When a problem remains, capture:
 - last successful API step.
 
 This usually narrows an "Inventor API is unstable" report to one reproducible condition.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Reproduce one failure using the exact target version and a minimal scratch document before changing production code; capture the first failing API, inputs and HRESULT, then rerun the reproduction and the original command.
+
+Autodesk API reference (2026; verify the installed release): [CreatingAnAddIn.Overview](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/CreatingAnAddIn_Overview.htm), [Document.Update2](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/Document_Update2.htm), [TranslatorAddIn](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/TranslatorAddIn.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [project-setup](../project-setup/SKILL.md).

@@ -1,6 +1,7 @@
 ---
 name: assembly
 description: Create, place, traverse, constrain, transform, and inspect Inventor assembly occurrences safely.
+license: Apache-2.0
 ---
 
 # Assembly Development
@@ -117,3 +118,9 @@ When replacing components:
 Occurrence BOM structure and assembly BOM settings affect PartsList and balloon behavior. Modeling code that changes occurrence structure should not silently assume the drawing BOM will remain unchanged.
 
 Load the bom-properties skill whenever assembly changes affect downstream documentation.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Place two instances of one part at distinct transforms. Resolve a face through each occurrence path, apply a constraint and verify the moved instance and remaining degrees of freedom.
+
+Autodesk API reference (2026; verify the installed release): [ComponentOccurrence.CreateGeometryProxy](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/ComponentOccurrence_CreateGeometryProxy.htm), [AssemblyComponentDefinition.AnalyzeInterference](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/AssemblyComponentDefinition_AnalyzeInterference.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [geometry-selection-references](../geometry-selection-references/SKILL.md).

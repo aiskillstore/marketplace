@@ -1,6 +1,7 @@
 ---
 name: sheet-metal
 description: Work with Inventor sheet metal component definitions, sheet metal features, flat patterns, and manufacturing export.
+license: Apache-2.0
 ---
 
 # Sheet Metal
@@ -33,7 +34,7 @@ Do not model all sheet metal as generic extrudes if downstream flat patterns and
 
 ## Flat pattern
 
-Check HasFlatPattern before reading FlatPattern.
+Check HasFlatPattern before reading FlatPattern. Unfold creates model data and can enter flat-pattern edit mode; call it only when authorized, within a controlled mutation, and leave edit state as found. Reading/exporting an existing pattern is not permission to create or save a new one.
 
 ~~~csharp
 if (!sheetMetal.HasFlatPattern)
@@ -108,3 +109,9 @@ When creating drawing views of sheet metal, explicitly decide whether the drawin
 - flat pattern.
 
 Dimensions, bend notes, hole notes, and manufacturing annotations depend on that choice.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Use a scratch part with a flange and a cutout; generate/update its flat pattern, verify developed extents, orientation, closed cut contours and bend layers in DXF. Do not infer bend allowance from a generic solid.
+
+Autodesk API reference (2026; verify the installed release): [SheetMetalComponentDefinition.Unfold](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/SheetMetalComponentDefinition_Unfold.htm), [FlatPattern](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/FlatPattern.htm), [DataIO.WriteDataToFile](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/DataIO_WriteDataToFile.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [import-export](../import-export/SKILL.md).

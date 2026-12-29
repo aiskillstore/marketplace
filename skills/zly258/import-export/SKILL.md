@@ -1,6 +1,7 @@
 ---
 name: import-export
 description: Import, save, and export Inventor documents with Document APIs, TranslatorAddIn, NameValueMap, DataMedium, STEP, DWG, DXF, PDF, and flat-pattern workflows.
+license: Apache-2.0
 ---
 
 # Import and Export
@@ -49,6 +50,8 @@ NameValueMap options =
 DataMedium medium =
     app.TransientObjects.CreateDataMedium();
 
+// Resolve and validate the output path and overwrite authorization first.
+context.Type = IOMechanismEnum.kFileBrowseIOMechanism; // Match the chosen translator workflow.
 medium.FileName = outputPath;
 
 if (translator.HasSaveCopyAsOptions(source, context, options))
@@ -161,3 +164,9 @@ Validate:
 - expected number of drawing sheets/files were produced;
 - source document did not unexpectedly become dirty;
 - errors include source, destination, translator, options, and HRESULT.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Export a scratch drawing with two sheets to PDF and verify both pages and size. Export a scratch part to STEP, reopen the resulting file separately and compare units/extents/body count; source document identity and dirty state must not unexpectedly change.
+
+Autodesk API reference (2026; verify the installed release): [TranslatorAddIn](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/TranslatorAddIn.htm), [TranslatorAddIn.SaveCopyAs](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/TranslatorAddIn_SaveCopyAs.htm), [DataIO.WriteDataToFile](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/DataIO_WriteDataToFile.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [sheet-metal](../sheet-metal/SKILL.md).

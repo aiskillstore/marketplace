@@ -1,6 +1,7 @@
 ---
 name: drawing-views
 description: Create and lay out Inventor drawing sheets and base, projected, section, auxiliary, and detail views.
+license: Apache-2.0
 ---
 
 # Drawing Views
@@ -145,3 +146,9 @@ A visually correct view with the wrong representation is still an incorrect draw
 Create all required views first, then wait/update at a controlled boundary before extracting final drawing curves for annotation.
 
 Do not enumerate DrawingCurves repeatedly while Inventor is still regenerating the view.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Create front/top/side from an asymmetric scratch model at a configured first- or third-angle standard; verify projection convention, scale fit and up-to-date curves before annotations.
+
+Autodesk API reference (2026; verify the installed release): [DrawingViews.AddBaseView](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/DrawingViews_AddBaseView.htm), [DrawingViews.AddSectionView2](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/DrawingViews_AddSectionView2.htm), [DrawingView](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/DrawingView.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [drawing-sheets-tables](../drawing-sheets-tables/SKILL.md).

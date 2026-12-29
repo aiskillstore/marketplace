@@ -1,6 +1,7 @@
 ---
 name: drawing-annotations
 description: Create Inventor drawing annotations including center marks, centerlines, hole/thread notes, leader notes, balloons, symbols, and tables.
+license: Apache-2.0
 ---
 
 # Drawing Annotations
@@ -150,3 +151,9 @@ After annotation:
 - verify no duplicate semantic note was created.
 
 A successful API call is not enough; the drawing must remain readable.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Create a hole/thread note on a true hole feature, change its diameter and update; verify the note follows. Rerun without duplicates and inspect leader endpoints and user annotations.
+
+Autodesk API reference (2026; verify the installed release): [DrawingNotes](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/DrawingNotes.htm), [HoleThreadNotes.Add](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/HoleThreadNotes_Add.htm), [Balloons.Add](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/Balloons_Add.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [drawing-dimensions](../drawing-dimensions/SKILL.md).

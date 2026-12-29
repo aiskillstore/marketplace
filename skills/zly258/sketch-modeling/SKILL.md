@@ -1,6 +1,7 @@
 ---
 name: sketch-modeling
 description: Create robust Inventor 2D sketches, work geometry, constraints, profiles, and sketch-based modeling inputs.
+license: Apache-2.0
 ---
 
 # Sketch Modeling
@@ -85,3 +86,9 @@ Keep a clean split:
 - feature creation.
 
 This makes failed profiles much easier to diagnose.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Create an outer rectangle and inner circle on a known work plane, confirm intended profile regions and constraints, extrude on a scratch part, then resize a named parameter and verify both loops and resulting feature update.
+
+Autodesk API reference (2026; verify the installed release): [PlanarSketches.Add](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/PlanarSketches_Add.htm), [PlanarSketches.AddWithOrientation](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/PlanarSketches_AddWithOrientation.htm), [Profiles.AddForSolid](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/Profiles_AddForSolid.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [part-features](../part-features/SKILL.md).

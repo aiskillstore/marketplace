@@ -1,6 +1,7 @@
 ---
 name: bom-properties
 description: Work with Inventor assembly BOMs, drawing PartsLists, iProperties, material, mass, item numbers, and model-state property scope.
+license: Apache-2.0
 ---
 
 # BOM, PartsList, and iProperties
@@ -152,3 +153,9 @@ For many documents:
 4. update/save once per document as required.
 
 Do not repeatedly open the same document for each BOM column.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Test two occurrences of one part, a merged/suppressed row and a custom iProperty; compare the BOM, PartsList, balloons and actual model properties before and after any authorized write.
+
+Autodesk API reference (2026; verify the installed release): [BOM](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/BOM.htm), [PartsList.SaveItemOverridesToBOM](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/PartsList_SaveItemOverridesToBOM.htm), [PropertySet](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/PropertySet.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [drawing-sheets-tables](../drawing-sheets-tables/SKILL.md).

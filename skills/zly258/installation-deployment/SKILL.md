@@ -1,6 +1,7 @@
 ---
 name: installation-deployment
 description: Configure .addin manifests and install/uninstall Inventor Add-Ins safely for per-user or all-user deployment.
+license: Apache-2.0
 ---
 
 # Installation and Deployment
@@ -64,10 +65,18 @@ param(
     [string]$InventorVersion = "2026"
 )
 
+# Run only after the per-user install is requested and Inventor is closed.
+$source = Join-Path $PSScriptRoot "bin"
 $target = Join-Path $env:APPDATA "Autodesk\Inventor $InventorVersion\Addins\Product"
-New-Item -ItemType Directory -Force -Path $target | Out-Null
-
-Copy-Item ".\bin\*" $target -Recurse -Force
+if (!(Test-Path -LiteralPath (Join-Path $source "Product.addin")) -or
+    !(Test-Path -LiteralPath (Join-Path $source "Product.Addin.dll"))) {
+    throw "Validated package is missing its manifest or DLL."
+}
+if (Test-Path -LiteralPath $target) {
+    throw "Product is already installed; use an authorized update workflow."
+}
+New-Item -ItemType Directory -Path $target -ErrorAction Stop | Out-Null
+Get-ChildItem -LiteralPath $source | Copy-Item -Destination $target -Recurse -ErrorAction Stop
 Write-Host "Installed to $target"
 ~~~
 
@@ -100,7 +109,7 @@ For enterprise deployment:
 
 ## Validation checklist
 
-After install:
+After install (validate clean-machine load and dependencies, not just file presence):
 1. manifest exists in a scanned Add-In location;
 2. Assembly resolves relative to the manifest;
 3. DLL and dependencies exist;
@@ -114,3 +123,9 @@ After install:
 ## Uninstall
 
 Remove only the product's own folder/files. Do not delete the parent Autodesk Addins directory.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. On a test workstation verify the exact manifest/assembly identity, load, restart and uninstall only the product folder; do not bypass blocked trust policy.
+
+Autodesk API reference (2026; verify the installed release): [CreatingAnAddIn.Overview](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/CreatingAnAddIn_Overview.htm), [ApplicationAddIn](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/ApplicationAddIn.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [addin-lifecycle](../addin-lifecycle/SKILL.md).

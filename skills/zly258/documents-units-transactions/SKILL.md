@@ -1,6 +1,7 @@
 ---
 name: documents-units-transactions
 description: Work safely with Inventor documents, database units, updates, save state, and transactions.
+license: Apache-2.0
 ---
 
 # Documents, Units, Updates, and Transactions
@@ -69,17 +70,36 @@ Inventor.Transaction? transaction = null;
 try
 {
     transaction = app.TransactionManager.StartTransaction(doc, "Create feature");
-    // Perform related Inventor mutations.
+    // Perform related Inventor mutations and validate before commit.
+    if (!doc.Update2(false))
+        throw new InvalidOperationException("Inventor update failed.");
     transaction.End();
+    transaction = null; // No abort after a successful commit.
 }
 catch
 {
-    transaction?.Abort();
+    // Abort only the still-current transaction owned by this command;
+    // if abort also fails, log it without losing the original exception.
+    try
+    {
+        if (transaction != null)
+        {
+            var current = app.TransactionManager.CurrentTransaction;
+            if (current != null && current.Id == transaction.Id)
+                transaction.Abort();
+            else
+                System.Diagnostics.Trace.TraceError("Owned transaction is no longer current; rollback not confirmed.");
+        }
+    }
+    catch (Exception rollbackError)
+    {
+        System.Diagnostics.Trace.TraceError(rollbackError.ToString());
+    }
     throw;
 }
 ~~~
 
-Do not create one transaction per sketch segment, dimension, or annotation in a batch.
+Do not create one transaction per sketch segment, dimension, or annotation in a batch. Do not hold a transaction across await, modal input, save/export, or unrelated batch operations. Autodesk Abort fails when the transaction is no longer current; avoid nested or foreign transactions and verify rollback status.
 
 ## Update strategy
 
@@ -100,3 +120,9 @@ When saving:
 - use System.IO.Path and System.IO.File explicitly;
 - never silently overwrite user data;
 - preserve the distinction between inspect, modify, and modify-and-save commands.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. On a scratch part, convert 100 mm to 10 database cm and 90 degrees to pi/2 radians. Create a feature and deliberately throw before commit; verify feature count and undo state return to baseline, with no implicit save.
+
+Autodesk API reference (2026; verify the installed release): [UnitsOfMeasure.ConvertUnits](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/UnitsOfMeasure_ConvertUnits.htm), [Document.Update2](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/Document_Update2.htm), [Transaction.Abort](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/Transaction_Abort.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [performance-reliability](../performance-reliability/SKILL.md).

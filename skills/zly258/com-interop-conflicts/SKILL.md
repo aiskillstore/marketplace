@@ -1,6 +1,7 @@
 ---
 name: com-interop-conflicts
 description: Avoid C# type collisions and COM lifetime/threading failures when using Inventor, WPF, System.IO, and System.Transactions.
+license: Apache-2.0
 ---
 
 # COM Interop and Name Conflicts
@@ -135,3 +136,9 @@ COM APIs can return null or invalid objects in edge cases even when older sample
 ## Dynamic
 
 Avoid dynamic for core Inventor code. It removes compile-time checks exactly where overloads, optional parameters, enums, and COM signatures are already error-prone.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Compile on the matching x64 target with explicit aliases, then run one extraction/DTO/background computation/mutation cycle; revalidate the document on return to the Inventor thread.
+
+Autodesk API reference (2026; verify the installed release): [PortToNetCore.Overview](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/PortToNetCore_Overview.htm), [ApplicationAddInServer.Activate](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/ApplicationAddInServer_Activate.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [documents-units-transactions](../documents-units-transactions/SKILL.md).

@@ -1,6 +1,7 @@
 ---
 name: project-setup
 description: Configure C# Inventor Add-In projects, framework targets, x64, references, WPF, and build output.
+license: Apache-2.0
 ---
 
 # Project Setup
@@ -51,7 +52,7 @@ Only enable UseWPF when the Add-In actually owns WPF UI.
 Use the Inventor interop assembly supplied by the installed Autodesk Inventor/SDK for the target release. Avoid copying a random Autodesk.Inventor.Interop.dll from another machine or release.
 
 Typical rule:
-- Inventor interop reference: do not package a conflicting private copy unless the Autodesk template for that version explicitly requires it.
+- Follow the exact target-release Autodesk SDK/template for interop embedding and copy-local behavior. Autodesk’s .NET 8 migration guide specifies Embed Interop Types=False and Copy Local=True for its Inventor 2025 migration example. Do not distribute an unrelated interop version or apply an older .NET Framework packaging rule to the .NET 8 template.
 - Your own managed dependencies: copy them next to the Add-In DLL.
 - Keep Autodesk API reference versioning centralized in the project or Directory.Build.props.
 
@@ -104,3 +105,9 @@ If WPF is used:
 Configure Visual Studio to start the matching Inventor.exe and deploy the current DLL/.addin to a supported Add-In directory before launch.
 
 Never debug against an old copied DLL while Visual Studio builds a different output location.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Build cleanly for each intended target against its exact SDK, inspect the deployed DLL/manifest path, and start the corresponding Inventor version; compile success alone is not Add-In load validation.
+
+Autodesk API reference (2026; verify the installed release): [PortToNetCore.Overview](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/PortToNetCore_Overview.htm), [CreatingAnAddIn.Overview](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/CreatingAnAddIn_Overview.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [installation-deployment](../installation-deployment/SKILL.md).

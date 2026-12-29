@@ -1,6 +1,7 @@
 ---
 name: addin-lifecycle
 description: Implement ApplicationAddInServer correctly, manage Inventor.Application, UI, events, and shutdown.
+license: Apache-2.0
 ---
 
 # Add-In Lifecycle
@@ -16,10 +17,11 @@ using Inventor;
 
 namespace Product.Addin;
 
+[ComVisible(true)]
 [Guid(AddInGuid)]
 public sealed class AddInServer : ApplicationAddInServer
 {
-    public const string AddInGuid = "00000000-0000-0000-0000-000000000000";
+    public const string AddInGuid = "00000000-0000-0000-0000-000000000000"; // Placeholder: generate once for the product.
 
     private Inventor.Application? _application;
 
@@ -96,3 +98,9 @@ Do not blanket-call Marshal.FinalReleaseComObject across arbitrary API objects. 
 ## Event lifetime
 
 A common failure is creating an event source or delegate in a local variable and letting it be collected. Store event sources/delegates on the AddInServer or a long-lived service and unsubscribe during Deactivate.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Load, deactivate and reload the same Add-In; click one command each time and confirm exactly one event handler executes. Test a persistent UI reset separately.
+
+Autodesk API reference (2026; verify the installed release): [ApplicationAddInServer.Activate](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/ApplicationAddInServer_Activate.htm), [CreatingAnAddIn.Overview](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/CreatingAnAddIn_Overview.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [installation-deployment](../installation-deployment/SKILL.md).

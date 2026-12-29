@@ -1,6 +1,7 @@
 ---
 name: drawing-sheets-tables
 description: Create Inventor drawing documents and sheets, use templates/styles, and manage borders, title blocks, sketched symbols, parts lists, hole tables, and revision tables.
+license: Apache-2.0
 ---
 
 # Drawing Documents, Sheets, and Tables
@@ -165,3 +166,9 @@ Sheet.Status can indicate that view/precise display processing is not complete.
 Before geometry-sensitive operations such as final dimension extraction or plotting/export, ensure the relevant sheet/views are up to date.
 
 Do not read final drawing geometry while the sheet is still regenerating in the background.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Use a template with a title block, boundary and BOM; create views and table on the intended sheet, validate table bounds and ensure manual title/revision data remains unchanged.
+
+Autodesk API reference (2026; verify the installed release): [Sheet](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/Sheet.htm), [DrawingDocument](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/DrawingDocument.htm), [PartsLists.Add](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/PartsLists_Add.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [drawing-views](../drawing-views/SKILL.md).

@@ -1,6 +1,7 @@
 ---
 name: geometry-selection-references
 description: Select Inventor entities, create transient geometry, map model/drawing geometry, and preserve references across operations.
+license: Apache-2.0
 ---
 
 # Geometry, Selection, and References
@@ -35,7 +36,6 @@ Do not pass a normal List<T> where the COM API expects ObjectCollection.
 
 Useful ComponentDefinition APIs include:
 - FindUsingPoint;
-- FindUsingRay;
 - FindUsingVector;
 - RangeBox / PreciseRangeBox where supported.
 
@@ -47,7 +47,7 @@ For entities that need to be found again later, prefer Inventor reference keys o
 
 General pattern:
 1. obtain the entity's reference key with GetReferenceKey;
-2. persist the byte data/context needed by ReferenceKeyManager;
+2. persist the byte data and, for B-Rep keys, serialize the reference-key context with SaveContextToArray and restore it with LoadContextFromArray;
 3. later bind the key back through the document's ReferenceKeyManager;
 4. validate that the rebound object still has the expected semantic role.
 
@@ -86,3 +86,9 @@ To dimension model geometry in a drawing:
 - pass those intents to drawing dimension/annotation APIs.
 
 Keep model-space and sheet-space coordinates separate.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Store a key and required context, edit an unrelated feature, then rebind and compare the semantic role/geometry. A wrong owner or multiple equally valid matches must be reported, not guessed.
+
+Autodesk API reference (2026; verify the installed release): [ReferenceKeyManager](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/ReferenceKeyManager.htm), [DrawingView.DrawingCurves](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/DrawingView_DrawingCurves.htm), [Sheet.CreateGeometryIntent](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/Sheet_CreateGeometryIntent.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [assembly](../assembly/SKILL.md).

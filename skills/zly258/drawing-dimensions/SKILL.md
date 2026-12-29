@@ -1,6 +1,7 @@
 ---
 name: drawing-dimensions
 description: Create stable automatic Inventor drawing dimensions using GeometryIntent, GeneralDimensions, deterministic classification, layout, and deduplication.
+license: Apache-2.0
 ---
 
 # Drawing Dimensions
@@ -23,7 +24,7 @@ GeneralDimensions provides creation methods such as:
 - AddRadius;
 - foreshortened variants where appropriate.
 
-Use Sheet.CreateGeometryIntent to build intents from drawing geometry.
+Use Sheet.CreateGeometryIntent to build intents from drawing geometry. Choose explicit endpoint/center intent when required; a curve alone is not necessarily a measurable endpoint. Sheet positions use drawing database units; model values must not be multiplied by view scale.
 
 ## Recommended pipeline
 
@@ -204,3 +205,9 @@ If one dimension cannot be created:
 - return a final completeness report.
 
 A drawing command should know exactly which required dimensions were produced and which were not.
+
+## Acceptance check and references
+
+Use a scratch document or copy; do not claim a live Inventor pass without running the target release. Use a stepped shaft with stations 0/20/50/80 mm: expect adjacent lengths 20, 30, 30 and overall 80 mm (not sheet-scaled values). Change scale and regenerate; the semantic dimensions must remain attached and not duplicate.
+
+Autodesk API reference (2026; verify the installed release): [Sheet.CreateGeometryIntent](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/Sheet_CreateGeometryIntent.htm), [GeneralDimensions.AddLinear](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/GeneralDimensions_AddLinear.htm), [DrawingDimension](https://help.autodesk.com/cloudhelp/2026/ENU/Inventor-API/files/DrawingDimension.htm). Related skill in the [full collection](https://github.com/zly258/inventor-dev-skills): [drawing-views](../drawing-views/SKILL.md).
