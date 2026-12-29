@@ -8,8 +8,14 @@ import { publicationInScope } from './publication-scope.mjs';
 import { batchEvidenceReader, reconcilePrepushReservations, readPublicationJobLog } from './publication-prepush-recovery.mjs';
 import { readReservation, partLimit, splitApproval, verifySplitCommits, partNumbers, completedPartReceipt, partIdentity } from './reviewed-publication-parts.mjs';
 
+// This exact resolver change only affects the published-update CLI, not
+// batch validation. Keep all prior rejections and cooldowns in force. Any
+// subsequent validator change automatically gets its own revision as usual.
+const preflightRevision = publicationValidatorRevision === '29114ee2e36aa0c7971512d98493ff5381bc5783a851aac345ada27d3e28198b'
+  ? '8052d25469309c2b2d74765e7e416454450d771ec51e47ddba56e932d0edc842'
+  : publicationValidatorRevision;
 export const preflightContext = digest => `agentcrew/publication-preflight/${createHash('sha256')
-  .update(`${digest}:${publicationValidatorRevision}`).digest('hex')}`;
+  .update(`${digest}:${preflightRevision}`).digest('hex')}`;
 
 const repo = 'aiskillstore/marketplace';
 // Keep a structured outcome even when the live CLI exits nonzero for a blocked queue.
@@ -143,10 +149,12 @@ export function retryPublicationRead(push, runs, request) {
 // Only retry explicit, pre-mutation source availability failures.
 // Run it alone so a persistent 503 never rejects the next healthy batch.
 function sourceOutage(failure) {
+  // curl.se/libcurl/c/libcurl-errors.html: DNS/connect, timeout, empty
+  // reply, send/receive. Never reinterpret a denial or TLS failure as downtime.
   return failure.state === 'failure' && failure.creator?.id === 254047988
     && failure.creator.login === 'ai-skill-store[bot]'
     && /^https:\/\/github\.com\/aiskillstore\/marketplace\/actions\/runs\/[1-9][0-9]*$/.test(failure.target_url)
-    && /^No publication mutations: Source distribution verification unavailable \(HTTP (?:429|50[0234]); curl exit 22\)$/.test(failure.description);
+    && /^No publication mutations: Source distribution verification unavailable \(HTTP (?:(?:429|50[0234]); curl exit 22|(?:unknown|2[0-9]{2}); curl exit (?:6|7|28|52|55|56))\)$/.test(failure.description);
 }
 
 // The caller scopes history to one approval and validator. Require distinct
@@ -268,6 +276,13 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
   console.log(JSON.stringify({ pending: reports.size, candidates: candidates.map(p => p.number), unmatched }));
   const evidence = batchEvidenceReader({ request: path => request(`repos/${repo}/${path}`), readJobLog });
   const selected = [];
+  const dispatchPart = ({ number, part, digest, count }) => {
+    const inputs = { pr_numbers: String(number), reviewed_part: part, batch_id: digest };
+    if (live) request(`repos/${repo}/actions/workflows/publish-approved-batch.yml/dispatches`, { ref: 'main', inputs });
+    return reportContinuation(live ? 'dispatched' : 'ready', `Reviewed part ${part} of #${number}`, {
+      prNumbers: [number], skillCount: count,
+    });
+  };
   let isolated;
   const rejected = [];
   const held = [];
@@ -312,15 +327,27 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
         continue;
       }
       if (!refs.length && pr.merge_commit_sha === approval.merge) {
-        let nextPart;
+        let nextPart, retryPart = false;
         for (const part of partNumbers(approval)) {
           const { digest: partDigest } = partIdentity(approval, part);
           try {
             const partRefs = read(`git/matching-refs/tags/agentcrew-dispatch-outbox/publication/${partDigest}/`);
-            if (statuses.some(s => s.context === preflightContext(partDigest))) throw new Error('Rejected part');
+            const history = statuses.filter(s => s.context === preflightContext(partDigest));
+            if (history.length && sourceRecheckAt(history) === null) throw new Error('Rejected part');
             if (partRefs.length || statuses.some(s => s.context === `agentcrew/publication/${partDigest}` || s.context.startsWith(`agentcrew/publication-attempt/${partDigest}/`))) {
               if (nextPart) throw new Error('Out-of-order part receipt');
               completedPartReceipt(approval, part, partRefs, statuses, read);
+            } else if (history.length) {
+              // Only the first untouched part may re-enter validation. A
+              // completed prefix still requires every original receipt above.
+              if (nextPart) throw new Error('Out-of-order preflight');
+              if (!retryableSourcePreflight(history, Date.now())) {
+                rejected.push(pr.number);
+                console.warn(`::warning::#${pr.number}: part ${part} waiting for automatic isolated source recheck.`);
+                continue candidatesLoop;
+              }
+              nextPart = part;
+              retryPart = true;
             } else if (!nextPart) nextPart = part;
           } catch {
             hold(pr.number, `unverified part ${part} receipt`);
@@ -339,12 +366,14 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
         }
         if (nextPart && pr.head.sha === approval.head && pr.base.sha === approval.base && count === approval.skills
           && !statuses.some(s => s.context === preflightContext(digest))) {
+          const candidatePart = { number: pr.number, part: nextPart, digest: partIdentity(approval, nextPart).digest,
+            count: Math.min(maxBatchSkills, approval.skills - (Number(nextPart) - 1) * maxBatchSkills) };
+          if (retryPart) {
+            isolated ??= candidatePart;
+            continue;
+          }
           if (selected.length) break;
-          const inputs = { pr_numbers: String(pr.number), reviewed_part: nextPart, batch_id: partIdentity(approval, nextPart).digest };
-          if (live) request(`repos/${repo}/actions/workflows/publish-approved-batch.yml/dispatches`, { ref: 'main', inputs });
-          return reportContinuation(live ? 'dispatched' : 'ready', `Reviewed part ${nextPart} of #${pr.number}`, {
-            prNumbers: [pr.number], skillCount: Math.min(maxBatchSkills, approval.skills - (Number(nextPart) - 1) * maxBatchSkills),
-          });
+          return dispatchPart(candidatePart);
         }
       }
       rejected.push(pr.number);
@@ -377,6 +406,7 @@ export function main(request = api, readJobLog = readPublicationJobLog) {
     skillCount += count;
   }
   if (!selected.length && isolated) {
+    if (isolated.part) return dispatchPart(isolated);
     selected.push(isolated);
     skillCount = isolated.count;
   }

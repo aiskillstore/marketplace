@@ -669,3 +669,31 @@ test('legacy and versioned claims share the attempt budget; an unresolved tag ne
     assert.throws(()=>chooseAttempt({...state,refs:[old,{...current,ref}]}));
   }
 });
+
+test('network failures use the existing cooldown, not general curl or validation retries', async () => {
+  const { retryableSourcePreflight } = await import('../continue-merged-publications.mjs');
+  const now = Date.now(), minute = 60_000;
+  const failure = (code, http = 'unknown') => ({
+    state: 'failure', creator: { id: 254047988, login: 'ai-skill-store[bot]' },
+    created_at: new Date(now).toISOString(),
+    target_url: 'https://github.com/aiskillstore/marketplace/actions/runs/52379281624',
+    description: `No publication mutations: Source distribution verification unavailable (HTTP ${http}; curl exit ${code})`,
+  });
+  for (const item of [6, 7, 28, 52, 55, 56].map(code => failure(code)).concat(failure(56, 200))) {
+    assert.equal(retryableSourcePreflight([item], now + 15 * minute - 1), false);
+    assert.equal(retryableSourcePreflight([item], now + 15 * minute), true);
+  }
+  const history = [];
+  for (const delay of [15, 30, 60, 120, 240, 360, 360]) {
+    history.push({ ...failure(56), target_url: failure(56).target_url + history.length });
+    assert.equal(retryableSourcePreflight(history, now + delay * minute - 1), false);
+    assert.equal(retryableSourcePreflight(history, now + delay * minute), true);
+  }
+  for (const item of [failure(60), failure(22), failure(18), failure('unavailable'), failure(56, 403),
+    { ...failure(56), description: failure(56).description.slice('No publication mutations: '.length) },
+    { ...failure(56), description: 'No publication mutations: reviewed update snapshot does not match' },
+    { ...failure(56), description: 'No publication mutations: security audit blocked' },
+    { ...failure(56), creator: { id: 1, login: 'ai-skill-store[bot]' } }]) {
+    assert.equal(retryableSourcePreflight([item, ...history], now + 361 * minute), false);
+  }
+});

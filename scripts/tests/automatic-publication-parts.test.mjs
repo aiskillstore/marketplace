@@ -114,3 +114,40 @@ test('receiver and sync agree on the immutable fourth part, including mixed targ
   const workflow = readFileSync('.github/workflows/sync-to-supabase.yml','utf8');
   assert.match(workflow,/node scripts\/sync-content-admission\.mjs[\s\S]*length == 0[\s\S]*sync-admitted\.txt/);
 });
+
+test('only a due untouched source outage on the next part may pass planner and receiver', async () => {
+  const { assertPartAvailable } = await import('../publish-approved-batch.mjs');
+  const approval = parts.splitApproval({...pr,changed_files:158},files(79));
+  const { digest } = parts.partIdentity(approval, '1');
+  const later = parts.partIdentity(approval, '2').digest;
+  const now = Date.now(), minute = 60_000;
+  const outage = {
+    creator: pr.user, state: 'failure', context: preflightContext(digest),
+    created_at: new Date(now - 15 * minute).toISOString(),
+    target_url: 'https://github.com/aiskillstore/marketplace/actions/runs/52379281624',
+    description: 'No publication mutations: Source distribution verification unavailable (HTTP unknown; curl exit 56)',
+  };
+  const due = plan(79, { statuses: [outage] });
+  assert.equal(due.outcome, 'ready');
+  assert.equal(due.skillCount, 64);
+  assert.match(due.reason, /part 1 /);
+  assert.doesNotThrow(() => assertPartAvailable([outage], [], digest, digest, now));
+  assert.throws(() => assertPartAvailable([outage], [], digest, digest, now - 1));
+  for (const statuses of [
+    [{ ...outage, created_at: new Date(now).toISOString() }],
+    [outage, { ...outage, target_url: outage.target_url + '1' }],
+    [outage, { context: 'agentcrew/publication/' + digest, state: 'success' }],
+    [outage, { context: 'agentcrew/publication-attempt/' + digest + '/1', state: 'failure' }],
+    [outage, { ...outage, target_url: outage.target_url + '2', description: 'No publication mutations: security audit blocked' }],
+  ]) {
+    assert.equal(plan(79, { statuses }).outcome, 'blocked');
+    assert.throws(() => assertPartAvailable(statuses, [], digest, digest, now));
+  }
+  for (const other of [later, publicationIdentity(pr).digest]) {
+    const statuses = [{ ...outage, context: preflightContext(other) }];
+    assert.equal(plan(79, { statuses }).outcome, 'blocked');
+    assert.throws(() => assertPartAvailable(statuses, [], other, digest, now));
+  }
+  assert.equal(plan(79, { statuses: [outage], refs: [{digest}] }).outcome, 'blocked');
+  assert.throws(() => assertPartAvailable([outage], [{digest}], digest, digest, now));
+});

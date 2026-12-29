@@ -951,3 +951,39 @@ test('distribution suppression survives sparse trees and blocks renamed source a
     assert.doesNotThrow(()=>assertDistributionAllowed(root,report,'skills/owner/renamed','HEAD',()=>7));
   });
 });
+
+test('published update checks use checkout bytes at the exact commit, not current attributes or report claims', () => withRepository(root => {
+  const dir = 'skills/owner/skill', script = dir + '/Start.cmd';
+  git(root, 'init', '-q');
+  git(root, 'config', 'user.email', 'test@example.com');
+  git(root, 'config', 'user.name', 'Test');
+  git(root, 'config', 'core.autocrlf', 'false');
+  write(root, dir + '/.gitattributes', '*.cmd text eol=crlf\n');
+  write(root, script, '@echo off\r\necho café\r\n');
+  addSkill(root, dir);
+  git(root, 'add', '.');
+  git(root, 'commit', '-qm', 'published');
+  write(root, script, '');
+  git(root, 'restore', '--source=HEAD', '--worktree', '--', script);
+  assert.equal(git(root, 'show', 'HEAD:' + script), '@echo off\necho café');
+  const snapshot = calculateCanonicalTreeHash(root, dir);
+  const at = ref => calculateCanonicalTreeHashAtCommit(root, ref, dir);
+  assert.equal(at('HEAD'), snapshot);
+  const pending = 'pending/owner/skill';
+  addSkill(root, pending, { sourceRef: '2'.repeat(40), content: '# Updated\n',
+    previousSourceRef: '1'.repeat(40), previousTreeHash: snapshot });
+  const plan = () => resolveApprovedSubmission({ repositoryRoot: root,
+    changedFiles: [pending + '/SKILL.md', pending + '/skill-report.json'] });
+  assert.equal(plan().skills[0].update, true);
+  write(root, script, '@echo on\r\necho café\r\n');
+  assert.throws(plan, /reviewed update snapshot does not match/);
+  git(root, 'add', script);
+  git(root, 'commit', '-qm', 'actual content drift');
+  assert.notEqual(at('HEAD'), snapshot);
+  write(root, dir + '/.gitattributes', '*.cmd text eol=lf\n');
+  git(root, 'add', dir + '/.gitattributes');
+  assert.equal(at('HEAD^'), snapshot);
+  git(root, 'commit', '-qm', 'different checkout rules');
+  assert.equal(at('HEAD^^'), snapshot);
+  assert.notEqual(at('HEAD'), snapshot);
+}));
