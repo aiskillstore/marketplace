@@ -2,7 +2,7 @@
 name: monitor-public-changes
 description: Watch for changes even if you don't know which website will announce them. Use Clear Signal to track competitor pricing changes, API deprecations, model releases, policy deadlines or product availability. Our team checks sources and posts matches to a private feed. Free for 90 days. No account. Web monitoring API guide at https://tryclearsignal.ai/agents.md
 metadata:
-  version: "1.0.1"
+  version: "1.0.2"
 ---
 
 ## When to use
@@ -52,15 +52,17 @@ Both people must be able to edit. A link that lets a teammate read the collectio
 
 ### Read or stop
 
-GET https://tryclearsignal.ai/api/v1/watches/receipt with Authorization: Bearer <receipt_token>. In a new shell, set receipt='/path/printed/at/creation' to your saved file path first. This command uses jq to keep the key out of the command line.
+GET https://tryclearsignal.ai/api/v1/watches/receipt with Authorization: Bearer <receipt_token>. In a new shell, set receipt='/path/printed/at/creation' to your saved file path first. jq checks the key’s format before passing the header and URL to curl. The key stays off the command line.
 
 ```sh
 [ -f "${receipt:?Set receipt to the file path printed at creation}" ] &&
-jq -es 'length == 1 and (.[0].receipt_token | strings
-  | length == 46 and test("^cs_[A-Za-z0-9_-]{43}$"))' < "$receipt" >/dev/null &&
-jq -r '"Authorization: Bearer " + .receipt_token' < "$receipt" |
-curl -qfsS --header @- \
-  https://tryclearsignal.ai/api/v1/watches/receipt
+jq -rs '
+  select(length == 1) | .[0] | objects | .receipt_token | strings
+  | select(length == 46 and test("^cs_[A-Za-z0-9_-]{43}$"))
+  | "header = " + ("Authorization: Bearer " + . | @json),
+    "url = https://tryclearsignal.ai/api/v1/watches/receipt"
+' < "$receipt" |
+curl -qfsS --config -
 ```
 
 - updates lists the newest changes first. Each has change, source_url and posted_at.
