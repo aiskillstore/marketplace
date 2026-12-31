@@ -556,8 +556,8 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
           SYNC_COMMIT_SHA: ${{ steps.trusted-correlation.outputs.sync_commit_sha }}
           INPUT_SLUGS: ${{ steps.trusted-correlation.outputs.recovery_slugs || inputs.slugs }}
-          REVIEWED_PR: ${{ steps.publication-correlation.outputs.reviewed_pr }}
-          REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part }}
+          REVIEWED_PR: ${{ steps.publication-correlation.outputs.reviewed_pr || steps.trusted-correlation.outputs.reviewed_pr }}
+          REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part || steps.trusted-correlation.outputs.reviewed_part }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -1183,10 +1183,11 @@ jobs:
           echo "📦 Saved $SLUG_COUNT slugs to artifact"
 
       - name: Read back reviewed part from the provider
-        if: steps.publication-correlation.outputs.reviewed_part != ''
+        if: steps.publication-correlation.outputs.reviewed_part != '' || steps.trusted-correlation.outputs.reviewed_part != ''
         env:
-          REVIEWED_PR: ${{ steps.publication-correlation.outputs.reviewed_pr }}
-          REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part }}
+          REVIEWED_PR: ${{ steps.publication-correlation.outputs.reviewed_pr || steps.trusted-correlation.outputs.reviewed_pr }}
+          REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part || steps.trusted-correlation.outputs.reviewed_part }}
+          SYNC_COMMIT_SHA: ${{ steps.trusted-correlation.outputs.sync_commit_sha }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: node ./scripts/reviewed-publication-parts.mjs read-provider
@@ -1200,8 +1201,9 @@ jobs:
           BATCH_RECOVERY: ${{ steps.trusted-correlation.outputs.batch_recovery }}
           BASE_SHA: ${{ steps.last_sync.outputs.base_sha }}
           SYNC_MODE: ${{ steps.changes.outputs.mode }}
-          REVIEWED_PR: ${{ steps.publication-correlation.outputs.reviewed_pr }}
-          REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part }}
+          REVIEWED_PR: ${{ steps.publication-correlation.outputs.reviewed_pr || steps.trusted-correlation.outputs.reviewed_pr }}
+          REVIEWED_PART: ${{ steps.publication-correlation.outputs.reviewed_part || steps.trusted-correlation.outputs.reviewed_part }}
+          SYNC_COMMIT_SHA: ${{ steps.trusted-correlation.outputs.sync_commit_sha }}
           CHANGED_SKILLS: ${{ steps.changes.outputs.changed_skills }}
         run: |
           if [ -n "$REVIEWED_PART" ]; then
@@ -1384,9 +1386,10 @@ jobs:
           done
 
       - name: Verify complete reviewed submission callback
-        if: steps.publication-correlation.outputs.reviewed_final == 'true'
+        if: steps.publication-correlation.outputs.reviewed_final == 'true' || steps.trusted-correlation.outputs.reviewed_final == 'true'
         env:
-          REVIEWED_PR: ${{ steps.publication-correlation.outputs.reviewed_pr }}
+          REVIEWED_PR: ${{ steps.publication-correlation.outputs.reviewed_pr || steps.trusted-correlation.outputs.reviewed_pr }}
+          SYNC_COMMIT_SHA: ${{ steps.trusted-correlation.outputs.sync_commit_sha }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         run: node ./scripts/reviewed-publication-parts.mjs read-submission

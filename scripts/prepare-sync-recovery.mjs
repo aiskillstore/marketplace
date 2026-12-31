@@ -130,6 +130,10 @@ export async function main() {
   const commit = api(`git/commits/${run.head_sha}`);
   const parent = commit.parents?.length === 1 ? api(`git/commits/${commit.parents[0].sha}`) : null;
   const update = inspectedUpdate(run, commit, baseline);
+  if (!update && /^AgentCrew-Publication: .+-part-/m.test(commit.message)) {
+    const { prepareReviewedPart } = await import('./batch-provider-recovery.mjs');
+    return prepareReviewedPart(id);
+  }
   if (!update && parent?.message.includes('AgentCrew-Publication: submission-pr-')) {
     const { prepareBatch } = await import('./batch-provider-recovery.mjs');
     return prepareBatch(id);

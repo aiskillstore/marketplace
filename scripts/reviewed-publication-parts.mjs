@@ -294,7 +294,8 @@ export async function verifyProviderPart(approval, part, sha, readProvider, chec
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const approval = pushApproval(process.env.REVIEWED_PR, process.env.GITHUB_SHA);
+  const commitSha = process.env.SYNC_COMMIT_SHA || process.env.GITHUB_SHA;
+  const approval = pushApproval(process.env.REVIEWED_PR, commitSha);
   assert.ok(approval, 'Unknown reviewed PR');
   const part = process.env.REVIEWED_PART;
   const action = process.argv[2];
@@ -307,12 +308,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   } else if (action === 'read-provider') {
     const { providerRead, verifyProviderProjection } = await import('./reconcile-submission-sync.mjs');
     if (part === partNumbers(approval).at(-1)) for (const prior of partNumbers(approval).slice(0, -1)) {
-      const commits = lines(git(['log', '--first-parent', '--format=%H', '-2', `--grep=^AgentCrew-Publication: ${partIdentity(approval, prior).correlation}$`, `${approval.merge}..${process.env.GITHUB_SHA}`]));
+      const commits = lines(git(['log', '--first-parent', '--format=%H', '-2', `--grep=^AgentCrew-Publication: ${partIdentity(approval, prior).correlation}$`, `${approval.merge}..${commitSha}`]));
       assert.equal(commits.length, 1, 'Missing or ambiguous prior publication');
       verifyPartPush(approval, prior, git(['rev-parse', `${commits[0]}^`]), commits[0]);
       await verifyProviderPart(approval, prior, commits[0], providerRead, verifyProviderProjection);
     }
-    await verifyProviderPart(approval, part, process.env.GITHUB_SHA, providerRead, verifyProviderProjection);
+    await verifyProviderPart(approval, part, commitSha, providerRead, verifyProviderProjection);
   } else if (action === 'read-submission') {
     const { providerRead, verifyPublishedSubmission } = await import('./reconcile-submission-sync.mjs');
     verifyPublishedSubmission(reviewedPartition(approval, partNumbers(approval).at(-1)).roots.map(slug), await providerRead('submissions', ['id', approval.submission], 'status,published_at,published_skill_slugs'));
