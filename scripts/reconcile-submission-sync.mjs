@@ -282,6 +282,11 @@ export async function main() {
   const commit=api(`${prefix}/git/commits/${push.head_sha}`);
   const parent=commit.parents?.length===1 ? api(`${prefix}/git/commits/${commit.parents[0].sha}`) : null;
   const update = inspectedUpdate(push, commit, baseline);
+  if(!update && /^AgentCrew-Publication: .+-part-/m.test(commit.message)) {
+    assert.ok(!process.env.SCORE_RECOVERY_RUN_ID, 'Reviewed part recovery cannot mix scoring modes');
+    const { reconcileReviewedPart } = await import('./batch-provider-recovery.mjs');
+    return reconcileReviewedPart(push.id, recovery);
+  }
   if(!update && parent?.message.includes('AgentCrew-Publication: submission-pr-')) {
     assert.ok(!process.env.SCORE_RECOVERY_RUN_ID, 'Batch recovery cannot mix scoring modes');
     const { reconcileBatch }=await import('./batch-provider-recovery.mjs');
