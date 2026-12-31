@@ -3,10 +3,10 @@
 # 1 credit/page. Fully paginated.
 #
 # Usage (first page):
-#   YOUTUBE_TRANSCRIPT_API_KEY=sk_live_... ./fetch_playlist.sh <playlist_id_or_url>
+#   ./fetch_playlist.sh <playlist_id_or_url>
 # Usage (later pages - pass the previous response's data.continuation_token
 # verbatim, it's opaque, don't construct it yourself):
-#   YOUTUBE_TRANSCRIPT_API_KEY=sk_live_... ./fetch_playlist.sh "" <continuation_token>
+#   ./fetch_playlist.sh "" <continuation_token>
 set -euo pipefail
 
 PLAYLIST="${1:-}"

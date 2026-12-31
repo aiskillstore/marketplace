@@ -2,10 +2,10 @@
 # Fetches a channel's community posts (the Posts tab), paginated, via the getyoutubetranscript.com API - 1 credit/page.
 #
 # Usage (first page):
-#   YOUTUBE_TRANSCRIPT_API_KEY=sk_live_... ./fetch_channel_posts.sh <@handle_or_url_or_id>
+#   ./fetch_channel_posts.sh <@handle_or_url_or_id>
 # Usage (later pages - pass the previous response's data.continuation_token
 # verbatim, it's opaque, don't construct it yourself):
-#   YOUTUBE_TRANSCRIPT_API_KEY=sk_live_... ./fetch_channel_posts.sh "" <continuation_token>
+#   ./fetch_channel_posts.sh "" <continuation_token>
 set -euo pipefail
 
 CHANNEL="${1:-}"
