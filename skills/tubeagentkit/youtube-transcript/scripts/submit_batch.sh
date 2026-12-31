@@ -35,7 +35,6 @@ done
 
 source "$(dirname "$0")/lib/key.sh"
 
-curl -s -X POST "${API_BASE}/batch" \
-    -H "Authorization: Bearer ${YOUTUBE_TRANSCRIPT_API_KEY}" \
+api_curl -s -X POST "${API_BASE}/batch" \
     -H "Content-Type: application/json" \
     -d "{\"videos\":[${VIDEO_LIST}],\"language\":$(json_string "$LANGUAGE"),\"timestamps\":${TIMESTAMPS}}"

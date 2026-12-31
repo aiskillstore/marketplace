@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Sourced by the paged channel scripts (after lib/key.sh). One page of a channel list.
 #
 #   fetch_channel_page <videos|playlists|posts> <channel> <continuation> [name=value ...]
@@ -19,6 +20,5 @@ fetch_channel_page() {
         done
     fi
 
-    curl -s -G "${API_BASE}/channel/${endpoint}" "${query[@]}" \
-        -H "Authorization: Bearer ${YOUTUBE_TRANSCRIPT_API_KEY}"
+    api_curl -s -G "${API_BASE}/channel/${endpoint}" "${query[@]}"
 }

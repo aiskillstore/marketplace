@@ -12,6 +12,5 @@ VIDEO="${1:?Usage: fetch_languages.sh <video_id_or_url>}"
 
 source "$(dirname "$0")/lib/key.sh"
 
-curl -s -G "${API_BASE}/transcript/languages" \
-    --data-urlencode "v=${VIDEO}" \
-    -H "Authorization: Bearer ${YOUTUBE_TRANSCRIPT_API_KEY}"
+api_curl -s -G "${API_BASE}/transcript/languages" \
+    --data-urlencode "v=${VIDEO}"

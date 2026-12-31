@@ -14,8 +14,7 @@ LIMIT="${3:-20}"
 
 source "$(dirname "$0")/lib/key.sh"
 
-curl -s -G "${API_BASE}/batch" \
+api_curl -s -G "${API_BASE}/batch" \
     --data-urlencode "id=${BATCH_ID}" \
     --data-urlencode "offset=${OFFSET}" \
-    --data-urlencode "limit=${LIMIT}" \
-    -H "Authorization: Bearer ${YOUTUBE_TRANSCRIPT_API_KEY}"
+    --data-urlencode "limit=${LIMIT}"

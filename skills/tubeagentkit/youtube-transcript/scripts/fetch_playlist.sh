@@ -3,10 +3,10 @@
 # 1 credit/page. Fully paginated.
 #
 # Usage (first page):
-#   YOUTUBE_TRANSCRIPT_API_KEY=sk_live_... ./fetch_playlist.sh <playlist_id_or_url>
+#   ./fetch_playlist.sh <playlist_id_or_url>
 # Usage (later pages - pass the previous response's data.continuation_token
 # verbatim, it's opaque, don't construct it yourself):
-#   YOUTUBE_TRANSCRIPT_API_KEY=sk_live_... ./fetch_playlist.sh "" <continuation_token>
+#   ./fetch_playlist.sh "" <continuation_token>
 set -euo pipefail
 
 PLAYLIST="${1:-}"
@@ -20,11 +20,9 @@ fi
 source "$(dirname "$0")/lib/key.sh"
 
 if [ -n "$CONTINUATION" ]; then
-    curl -s -G "${API_BASE}/playlist" \
-        --data-urlencode "continuation=${CONTINUATION}" \
-        -H "Authorization: Bearer ${YOUTUBE_TRANSCRIPT_API_KEY}"
+    api_curl -s -G "${API_BASE}/playlist" \
+        --data-urlencode "continuation=${CONTINUATION}"
 else
-    curl -s -G "${API_BASE}/playlist" \
-        --data-urlencode "list=${PLAYLIST}" \
-        -H "Authorization: Bearer ${YOUTUBE_TRANSCRIPT_API_KEY}"
+    api_curl -s -G "${API_BASE}/playlist" \
+        --data-urlencode "list=${PLAYLIST}"
 fi
