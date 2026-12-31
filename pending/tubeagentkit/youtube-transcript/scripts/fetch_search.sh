@@ -2,10 +2,10 @@
 # Searches YouTube via the getyoutubetranscript.com API.
 #
 # Usage (first page):
-#   YOUTUBE_TRANSCRIPT_API_KEY=sk_live_... ./fetch_search.sh <query> [video|channel]
+#   ./fetch_search.sh <query> [video|channel]
 # Usage (later pages - pass the previous response's data.continuation_token
 # verbatim, it's opaque, don't construct it yourself):
-#   YOUTUBE_TRANSCRIPT_API_KEY=sk_live_... ./fetch_search.sh "" "" <page_token>
+#   ./fetch_search.sh "" "" <page_token>
 #
 # Prints the raw JSON response to stdout. A non-2xx response is still valid
 # JSON with a "code" field to branch on - see SKILL.md's Errors table.

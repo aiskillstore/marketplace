@@ -2,12 +2,12 @@
 # Fetches a channel's full, paginated video list via the getyoutubetranscript.com API - 1 credit/page.
 #
 # Usage (first page):
-#   YOUTUBE_TRANSCRIPT_API_KEY=sk_live_... ./fetch_channel_videos.sh <@handle_or_url_or_id> [tab] [sort]
+#   ./fetch_channel_videos.sh <@handle_or_url_or_id> [tab] [sort]
 #     tab:  videos (default), shorts or streams (the Live tab)
 #     sort: latest (default), popular or oldest
 # Usage (later pages - pass the previous response's data.continuation_token
 # verbatim, it's opaque, don't construct it yourself; tab and sort are already in it):
-#   YOUTUBE_TRANSCRIPT_API_KEY=sk_live_... ./fetch_channel_videos.sh "" <continuation_token>
+#   ./fetch_channel_videos.sh "" <continuation_token>
 set -euo pipefail
 
 CHANNEL="${1:-}"

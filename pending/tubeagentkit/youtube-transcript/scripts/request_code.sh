@@ -8,11 +8,15 @@
 set -euo pipefail
 
 EMAIL="${1:?Usage: request_code.sh <email>}"
+case "$EMAIL" in
+    *@*) ;;
+    *) echo "Error: the argument must be an email address. Nothing was sent." >&2; exit 1 ;;
+esac
 API_BASE="https://getyoutubetranscript.com/api/v1"
 . "$(dirname "$0")/lib/json.sh"
 
-printf '{"email": "%s"}' "$(json_escape "$EMAIL")" | curl -s -X POST "${API_BASE}/signup" \
+printf '{"email": "%s"}' "$(json_escape "$EMAIL")" | curl -q -sS --proto '=https' -X POST "${API_BASE}/signup" \
     -H "Content-Type: application/json" \
-    -H "User-Agent: youtube-transcript-skill/1.2" \
+    -H "User-Agent: youtube-transcript-skill/1.3" \
     --data @-
 echo

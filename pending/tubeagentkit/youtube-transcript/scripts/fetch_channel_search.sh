@@ -3,10 +3,10 @@
 # API - 1 credit/page.
 #
 # Usage (first page):
-#   YOUTUBE_TRANSCRIPT_API_KEY=sk_live_... ./fetch_channel_search.sh <@handle_or_url_or_id> <query>
+#   ./fetch_channel_search.sh <@handle_or_url_or_id> <query>
 # Usage (later pages - pass the previous response's data.continuation_token
 # verbatim, it's opaque, don't construct it yourself):
-#   YOUTUBE_TRANSCRIPT_API_KEY=sk_live_... ./fetch_channel_search.sh "" "" <continuation_token>
+#   ./fetch_channel_search.sh "" "" <continuation_token>
 set -euo pipefail
 
 CHANNEL="${1:-}"

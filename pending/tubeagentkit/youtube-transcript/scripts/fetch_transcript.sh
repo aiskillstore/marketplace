@@ -2,7 +2,7 @@
 # Fetches a YouTube video's transcript via the getyoutubetranscript.com API.
 #
 # Usage:
-#   YOUTUBE_TRANSCRIPT_API_KEY=sk_live_... ./fetch_transcript.sh <video_id_or_url> [language] [timestamps|plain] [translate] [mode]
+#   ./fetch_transcript.sh <video_id_or_url> [language] [timestamps|plain] [translate] [mode]
 #
 # Pass `timestamps` as the third argument to also get data.segments
 # ({start, duration, text} per caption line, seconds). Pass a language code
@@ -22,8 +22,11 @@ set -euo pipefail
 
 VIDEO="${1:?Usage: fetch_transcript.sh <video_id_or_url> [language] [timestamps|plain] [translate] [mode]}"
 LANGUAGE="${2:-}"
-TIMESTAMPS="false"
-if [ "${3:-}" = "timestamps" ]; then TIMESTAMPS="true"; fi
+case "${3:-}" in
+    timestamps) TIMESTAMPS="true" ;;
+    ""|plain) TIMESTAMPS="false" ;;
+    *) echo "Error: the third argument is the word timestamps or plain. Nothing was requested." >&2; exit 1 ;;
+esac
 TRANSLATE="${4:-}"
 MODE="${5:-}"
 
