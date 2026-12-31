@@ -1,11 +1,13 @@
 // FeedLatch contributors · MIT. Compare local files, never write back.
-import { open, mkdir, writeFile, stat } from 'node:fs/promises'
+import { open, mkdir, writeFile, lstat } from 'node:fs/promises'
+import { constants } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse, reconcile, reviewCSV, maxBytes, sides, fields, mappingError } from './reconcile.mjs'
 const help = [
  'node scripts/run.mjs --expected books.csv --counted floor.csv --out NEW_DIR',
  'node scripts/run.mjs --demo --out NEW_DIR',
+ 'Run in a private folder. Use bare CSV/TSV file names and one new folder name in that folder. No links.',
  'Headers: --expected-sku --expected-location --expected-qty --counted-sku --counted-location --counted-qty',
  'Use one exact header per option. Defaults: SKU, Location, Expected or Counted.',
  'Exits: 0 agrees, 2 review, 3 stopped or error. Each UTF-8 input: up to 1 MiB and 5,000 records.'
@@ -23,25 +25,42 @@ function argsOf(argv){
  if(!a.has('--out')|| (a.has('--demo') ? a.size!==2 : !(a.has('--expected')&&a.has('--counted'))))throw new Error(help)
  return a
 }
+// The operator chooses a private directory by starting the process there.
+// No user-supplied path can name a different parent, including through a link.
+function localName(value,isInput=false){
+ if(!value || /[\\/:\x00-\x1f\x7f]/u.test(value) || value.startsWith('.') || /[. ]$/u.test(value) ||
+   /^(?:aux|con|prn|nul|com[0-9]|lpt[0-9])(?:\.|$)/iu.test(value) ||
+   (isInput && !/\.(?:csv|tsv)$/iu.test(value))){
+  throw new Error('Use plain CSV or TSV file names and a new folder name in the current directory. No paths or links.')
+ }
+ return value
+}
+const big={bigint:true}
+function sameSnapshot(a,b){
+ return a.dev===b.dev && a.ino===b.ino && a.size===b.size && a.nlink===1n && b.nlink===1n &&
+  a.mtimeNs===b.mtimeNs && a.ctimeNs===b.ctimeNs && b.isFile()
+}
 async function loadTable(a,side){
  const sample=fileURLToPath(new URL('../assets/stocktake-'+side+'.csv',import.meta.url))
- const filename=a.get('--demo') ? sample : a.get('--'+side)
- const bad='Expected a regular '+side+' file up to 1 MiB.'
- const stats=await stat(filename)
- if(!stats.isFile()||stats.size>maxBytes)throw new Error(bad)
- const file = await open(filename,'r')
+ if(a.get('--demo') && !(await lstat(path.dirname(sample))).isDirectory())throw new Error('Check the bundled example folder.')
+ const filename=a.get('--demo') ? sample : localName(a.get('--'+side),true)
+ const bad='Expected a regular, unlinked '+side+' file up to 1 MiB.'
+ const stats=await lstat(filename,big)
+ if(!stats.isFile()||stats.nlink!==1n||stats.size>BigInt(maxBytes))throw new Error(bad)
+ const flags=constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0)
+ const file = await open(filename,flags)
  let bytes
  try{
-  const cur=await file.stat()
-  if(!cur.isFile()||cur.size>maxBytes)throw new Error(bad)
-  bytes=Buffer.alloc(cur.size+1)
+  const cur=await file.stat(big)
+  if(!sameSnapshot(stats,cur)||!sameSnapshot(cur,await lstat(filename,big)))throw new Error(bad)
+  bytes=Buffer.alloc(Number(cur.size)+1)
   let length=0
   while(length<bytes.length){
    const {bytesRead}=await file.read(bytes,length,bytes.length-length,null)
    if(!bytesRead)break
    length+=bytesRead
   }
-  if(length!==cur.size)throw new Error('Input changed during the read. Use frozen snapshots.')
+  if(BigInt(length)!==cur.size||!sameSnapshot(cur,await file.stat(big))||!sameSnapshot(cur,await lstat(filename,big)))throw new Error('Input changed during the read. Use frozen snapshots.')
   bytes=bytes.subarray(0,length)
  }finally{await file.close()}
  const text = new TextDecoder('utf-8',{fatal:true}).decode(bytes)
@@ -56,6 +75,7 @@ async function loadTable(a,side){
 async function run(argv){
  if(argv.length===1&&argv[0]==='--help'){console.log(help);return 0}
  const a=argsOf(argv)
+ const out=localName(a.get('--out'))
  const expected=await loadTable(a,'expected'), counted=await loadTable(a,'counted')
  const r=reconcile(expected,counted)
  const status=!r.compared?'stopped':r.exceptions.length?'review':'agrees'
@@ -70,7 +90,6 @@ async function run(argv){
   }:null,
   locations:r.compared?r.locations.map(x=>({location:x.location,shortUnits:x.short.toString(),overUnits:x.over.toString(),uncounted:x.uncounted,unknown:x.unknown,explicitZeros:x.zeros})):null
  }
- const out=path.resolve(a.get('--out'))
  await mkdir(out,{mode:0o700})
  const opts={encoding:'utf8',mode:0o600,flag:'wx'}
  await writeFile(path.join(out,'recount.csv'),reviewCSV(r),opts)

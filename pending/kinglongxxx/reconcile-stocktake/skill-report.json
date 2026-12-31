@@ -1,15 +1,15 @@
 {
   "schema_version": "2.0",
   "meta": {
-    "generated_at": "2026-12-31T13:38:22.867Z",
+    "generated_at": "2026-12-31T13:54:34.886Z",
     "slug": "kinglongxxx-reconcile-stocktake",
-    "source_url": "https://github.com/kinglongxxx/feedlatch/tree/c4ae56ff696d7e6128c3290a06b8d5eee525756c/skills/reconcile-stocktake",
-    "source_ref": "c4ae56ff696d7e6128c3290a06b8d5eee525756c",
+    "source_url": "https://github.com/kinglongxxx/feedlatch/tree/36856b04b0c86c5b86ca648321a7793d0d44e954/skills/reconcile-stocktake",
+    "source_ref": "36856b04b0c86c5b86ca648321a7793d0d44e954",
     "model": "codex",
     "analysis_version": "3.1.0",
     "source_type": "community",
-    "content_hash": "0979fd693a765ea1094e5cf4e548c0c442a76f1e8d921891e4f339f186974dee",
-    "tree_hash": "19da80368205d632941283600e534affea08513802fc46b48c940c2a46a2d26a",
+    "content_hash": "b340c6e18a03b9473a2cd8a02d10af829721737c2b8aa718b822cf8d48b7c1d9",
+    "tree_hash": "30c58f78427917bea9e3bcfc8c2c07c8352def1d5e83a363e2711170f4d58102",
     "provenance": {
       "coverage": {
         "scope": "release_snapshot",
@@ -36,12 +36,12 @@
     "upstream_version_normalized": null,
     "upstream_version_source": "none",
     "upstream_version_status": "missing",
-    "upstream_commit_sha": "c4ae56ff696d7e6128c3290a06b8d5eee525756c"
+    "upstream_commit_sha": "36856b04b0c86c5b86ca648321a7793d0d44e954"
   },
   "skill": {
     "name": "reconcile-stocktake",
     "description": "Reconcile a physical inventory count with a book or warehouse export by exact SKU and location. Use for CSV or TSV stocktakes, incomplete counts and recount worksheets. Separates missed scans, blank quantities, explicit zeros and unmatched items. Read-only with respect to the source files and store.",
-    "summary": "Compare an on-hand inventory export with a physical count and produce a local recount worksheet by exact SKU and location.",
+    "summary": "Compare physical counts with on-hand inventory by exact SKU and location, then generate a local recount worksheet.",
     "icon": "📦",
     "author": "kinglongxxx",
     "license": "MIT",
@@ -50,8 +50,8 @@
       "inventory",
       "stocktake",
       "reconciliation",
-      "warehouse",
-      "csv"
+      "csv",
+      "warehouse"
     ],
     "supported_tools": [
       "claude",
@@ -64,16 +64,16 @@
     ]
   },
   "security_audit": {
-    "risk_level": "medium",
+    "risk_level": "low",
     "is_blocked": false,
     "safe_to_publish": true,
     "analysis_status": "ok",
-    "summary": "All 19 static alerts were false positives for the reported patterns. The documented runner uses Node.js built-ins and bundled code, with no evidence of network calls, credential access, or subprocesses. Input paths are not confined to an approved workspace, so symbolic links can direct reads to unintended local files.",
+    "summary": "All 20 static alerts are false positives: they match data validation, CSV formatting, a fixed demo path, or Markdown rather than the reported threats. Both documented commands use bundled code and Node.js built-ins; no evidence of undisclosed execution, network transfers, or prompt injection was found. The runner does not enforce distinct input files across different column mappings, so an agreement result is not proof of an independent count.",
     "remediation": [
       {
-        "issue": "Input file checks do not enforce the approved workspace boundary.",
-        "suggestion": "Limit reads to approved input roots and reject symbolic links using a race-resistant file-opening mechanism. Run with filesystem restrictions that expose only approved inputs and the output directory.",
-        "severity": "medium"
+        "issue": "The same file can serve as both snapshots when column mappings differ.",
+        "suggestion": "Reject inputs that share a device and inode, regardless of column mapping. Continue requiring operator confirmation that the snapshots came from independent sources.",
+        "severity": "low"
       }
     ],
     "risk_factor_evidence": [
@@ -92,8 +92,8 @@
           },
           {
             "file": "scripts/run.mjs",
-            "line_start": 27,
-            "line_end": 27
+            "line_start": 44,
+            "line_end": 44
           }
         ]
       },
@@ -235,23 +235,33 @@
         "snippet": "} else if (right === void 0) {"
       },
       {
-        "id": "filesystem:scripts/run.mjs:27:path-traversal-sequence",
+        "id": "filesystem:scripts/run.mjs:44:path-traversal-sequence",
         "category": "filesystem",
         "severity": "high",
         "pattern": "Path traversal sequence",
         "file": "scripts/run.mjs",
-        "line_start": 27,
-        "line_end": 27,
+        "line_start": 44,
+        "line_end": 44,
         "snippet": "const sample=fileURLToPath(new URL('../assets/stocktake-'+side+'.csv',import.meta.url))"
       },
       {
-        "id": "blocker:scripts/run.mjs:83:system-reconnaissance",
+        "id": "obfuscation:scripts/run.mjs:31:hex-encoded-characters",
+        "category": "obfuscation",
+        "severity": "high",
+        "pattern": "Hex-encoded characters",
+        "file": "scripts/run.mjs",
+        "line_start": 31,
+        "line_end": 31,
+        "snippet": "if(!value || /[\\\\/:\\x00-\\x1f\\x7f]/u.test(value) || value.startsWith('.') || /[. ]$/u.test(value) ||"
+      },
+      {
+        "id": "blocker:scripts/run.mjs:102:system-reconnaissance",
         "category": "blocker",
         "severity": "low",
         "pattern": "System reconnaissance",
         "file": "scripts/run.mjs",
-        "line_start": 83,
-        "line_end": 83,
+        "line_start": 102,
+        "line_end": 102,
         "snippet": "const msg=e.code==='EEXIST'?'Output exists. Choose a new directory.':e.code==='ERR_ENCODING_INVALID_"
       },
       {
@@ -320,185 +330,191 @@
         "id": "filesystem:scripts/reconcile.mjs:98:hidden-file-access",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "This expression checks a normalized quantity column header for unsuitable stock categories. It does not construct a file path or access the filesystem."
+        "reason": "This tests a normalized column header against names for unsuitable quantity fields. It does not construct a path or access a file."
       },
       {
         "id": "filesystem:scripts/reconcile.mjs:153:hidden-file-access",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "The regular expression checks whether a quantity cell contains one to 18 ASCII digits. Its input is a parsed cell, not a file path."
+        "reason": "The regex checks whether a parsed quantity cell contains 1 to 18 ASCII digits. It performs no filesystem operation."
       },
       {
         "id": "obfuscation:scripts/reconcile.mjs:33:unicode-escape-sequence",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "The escape represents a leading byte order mark that the parser removes. It does not conceal executable content."
+        "reason": "The escape denotes a leading byte-order mark removed before CSV parsing. It does not hide executable content."
       },
       {
         "id": "obfuscation:scripts/reconcile.mjs:35:unicode-escape-sequence",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "The escapes identify replacement characters, surrogates, and other invalid text while allowing line breaks and tabs. The regular expression rejects input rather than decoding a payload."
+        "reason": "The regex checks for disallowed controls, replacement characters, and lone surrogates. It validates input text rather than decoding executable content."
       },
       {
         "id": "obfuscation:scripts/reconcile.mjs:245:unicode-escape-sequence",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "This escape prefixes the generated CSV with a byte order mark. It is an encoding marker, not hidden logic."
+        "reason": "The escape adds a byte-order mark to the generated CSV before the serialized rows. It is an encoding marker, not a hidden instruction."
       },
       {
         "id": "obfuscation:scripts/reconcile.mjs:10:array-join-empty-string",
         "verdict": "false_positive",
-        "confidence": 0.98,
-        "reason": "The join reassembles case-folded characters for header checks and identifier hints. The resulting string is compared as data, not executed."
+        "confidence": 0.99,
+        "reason": "The join reassembles case-folded characters for header validation and similar-identifier hints. The resulting text is not evaluated as code."
       },
       {
         "id": "blocker:scripts/reconcile.mjs:36:system-reconnaissance",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "This fixed error message reports invalid text encoding. It neither queries nor reveals host information."
+        "reason": "A fixed error tells the operator to export valid UTF-8 after the text check fails. It does not inspect the host."
       },
       {
         "id": "blocker:scripts/reconcile.mjs:153:system-reconnaissance",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "This test validates digits in a quantity cell already in memory. It does not inspect the host or runtime environment."
+        "reason": "The regex validates a quantity read from the input table. It does not query the operating system or runtime environment."
       },
       {
         "id": "blocker:scripts/reconcile.mjs:154:system-reconnaissance",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "The code records a source record number and converts a validated quantity to an exact integer. It does not discover system details."
+        "reason": "The code stores the source record number and converts a validated quantity to an exact integer. It accesses only parsed inventory data."
       },
       {
         "id": "blocker:scripts/reconcile.mjs:156:system-reconnaissance",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "This branch rejects invalid quantities but permits blank values on the physical count side. It works only with parsed inventory data."
+        "reason": "This branch rejects invalid quantities while allowing a blank physical count. It does not gather information about the host."
       },
       {
         "id": "blocker:scripts/reconcile.mjs:201:system-reconnaissance",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "The undefined-value check identifies a missing physical count row. It does not read from the operating system."
+        "reason": "The branch checks whether a matching count row is absent, keeping it separate from a blank quantity. It checks an inventory record, not system state."
       },
       {
-        "id": "filesystem:scripts/run.mjs:27:path-traversal-sequence",
+        "id": "filesystem:scripts/run.mjs:44:path-traversal-sequence",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "The parent segment resolves one of two bundled demo CSV files relative to the module. The runner supplies fixed side names, not user-controlled segments."
+        "reason": "The parent segment resolves the bundled demo assets relative to the module, with the side fixed by the caller. User input filenames follow a separate bare-name check."
       },
       {
-        "id": "blocker:scripts/run.mjs:83:system-reconnaissance",
+        "id": "obfuscation:scripts/run.mjs:31:hex-encoded-characters",
         "verdict": "false_positive",
-        "confidence": 0.98,
-        "reason": "The handler selects a diagnostic from an error already raised by the runner. It does not probe the host."
+        "confidence": 0.99,
+        "reason": "The hex escapes denote ASCII control characters rejected in input and output names. They do not conceal a path or payload."
+      },
+      {
+        "id": "blocker:scripts/run.mjs:102:system-reconnaissance",
+        "verdict": "false_positive",
+        "confidence": 0.99,
+        "reason": "The handler formats errors from the requested local operation, including existing output and invalid UTF-8. It does not issue reconnaissance commands."
       },
       {
         "id": "external_commands:SKILL.md:17:ruby-shell-backtick-execution",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "This is the opening Markdown fence for the documented local Node.js invocation. The fence is not command substitution."
+        "reason": "These backticks open a Markdown fence for a documented Node.js invocation of the bundled runner. They are not shell command substitution."
       },
       {
         "id": "external_commands:SKILL.md:19:ruby-shell-backtick-execution",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "This line closes the Markdown code fence. The example runs the bundled Node.js entry point without backtick substitution."
+        "reason": "These backticks close the Markdown fence after the usage example. The fence itself does not execute anything."
       },
       {
         "id": "external_commands:SKILL.md:21:ruby-shell-backtick-execution",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "The backticks format literal headers and option names. The runner uses header arguments for exact column lookup, not shell execution."
+        "reason": "The inline Markdown spans display header names and options. The prose calls for separate arguments and explicitly prohibits interpolating cell data into shell commands."
       },
       {
         "id": "external_commands:SKILL.md:28:ruby-shell-backtick-execution",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "The backticks mark the names of two report files in prose. Neither filename is a command."
+        "reason": "The inline backticks label the generated summary and recount files. Neither span contains a command."
       },
       {
         "id": "blocker:SKILL.md:23:system-reconnaissance",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "This paragraph documents input limits and quantity rules. It does not ask the agent to collect host information."
+        "reason": "The passage documents input limits and data quality rules. It does not ask the operator to inspect the host."
       },
       {
         "id": "blocker:SKILL.md:29:system-reconnaissance",
         "verdict": "false_positive",
         "confidence": 0.99,
-        "reason": "This paragraph explains when reconciliation stops and why report files might be absent. It does not direct system discovery."
+        "reason": "The passage explains a stopped run and warns that diagnostics may be incomplete. It describes task results, not host discovery."
       }
     ],
     "semantic_findings": [
       {
-        "title": "Input authorization is not enforced after path resolution",
-        "description": "The skill asks for authorized files, but the runner follows symbolic links without checking the resolved location. A redirected input can expose compatible inventory data in local reports if the process can read it.",
-        "severity": "medium",
+        "title": "Reconciliation does not require distinct input files",
+        "description": "The documentation calls for separate inventory and count exports, but the runner can accept the same file on both sides if mappings differ. This can report agreement without an independent count.",
+        "severity": "low",
         "locations": [
           {
             "file": "SKILL.md",
-            "line_start": 15,
+            "line_start": 11,
             "line_end": 15
           },
           {
             "file": "scripts/run.mjs",
-            "line_start": 28,
-            "line_end": 36
+            "line_start": 66,
+            "line_end": 80
           },
           {
-            "file": "scripts/run.mjs",
-            "line_start": 71,
-            "line_end": 77
+            "file": "scripts/reconcile.mjs",
+            "line_start": 110,
+            "line_end": 113
           }
         ],
-        "confidence": 0.95,
-        "confidence_reasoning": "The runner opens the supplied path and rechecks only file type and size on the opened handle. No evidence of deliberate redirection or external transmission was found."
+        "confidence": 0.98,
+        "confidence_reasoning": "The runner loads each side independently without comparing file identities. The reconciler only rejects identical text when the mapped headers also match."
       }
     ],
     "critical_findings": [],
     "high_findings": [],
-    "medium_findings": [
+    "medium_findings": [],
+    "low_findings": [
       {
-        "title": "Input authorization is not enforced after path resolution",
-        "description": "The skill asks for authorized files, but the runner follows symbolic links without checking the resolved location. A redirected input can expose compatible inventory data in local reports if the process can read it.",
+        "title": "Reconciliation does not require distinct input files",
+        "description": "The documentation calls for separate inventory and count exports, but the runner can accept the same file on both sides if mappings differ. This can report agreement without an independent count.",
         "locations": [
           {
             "file": "SKILL.md",
-            "line_start": 15,
+            "line_start": 11,
             "line_end": 15
           },
           {
             "file": "scripts/run.mjs",
-            "line_start": 28,
-            "line_end": 36
+            "line_start": 66,
+            "line_end": 80
           },
           {
-            "file": "scripts/run.mjs",
-            "line_start": 71,
-            "line_end": 77
+            "file": "scripts/reconcile.mjs",
+            "line_start": 110,
+            "line_end": 113
           }
         ],
         "review_kind": "security",
         "source_category": "semantic",
-        "source_severity": "medium",
-        "confidence": 0.95,
-        "confidence_reasoning": "The runner opens the supplied path and rechecks only file type and size on the opened handle. No evidence of deliberate redirection or external transmission was found."
+        "source_severity": "low",
+        "confidence": 0.98,
+        "confidence_reasoning": "The runner loads each side independently without comparing file identities. The reconciler only rejects identical text when the mapped headers also match."
       }
     ],
-    "low_findings": [],
     "dangerous_patterns": [],
     "files_scanned": 7,
-    "total_lines": 416,
+    "total_lines": 435,
     "audit_model": "codex",
-    "audited_at": "2026-12-31T13:38:22.867Z",
+    "audited_at": "2026-12-31T13:54:34.886Z",
     "agent_auto_install_policy": "allowed",
     "manual_install_policy": "allowed"
   },
   "content": {
     "user_title": "Reconcile Physical Inventory Counts",
-    "value_statement": "Missing rows, blank counts, and real shortages can look alike when you compare inventory exports. This skill separates them by SKU and location and creates a local recount worksheet.",
+    "value_statement": "Inventory totals can agree even when individual locations have shortages or overages. Compare exact SKU and location pairs to identify what needs a recount without changing inventory records.",
     "seo_keywords": [
       "Claude",
       "Codex",
@@ -507,112 +523,115 @@
       "physical stocktake",
       "warehouse inventory",
       "CSV comparison",
-      "SKU matching",
-      "recount worksheet"
+      "recount worksheet",
+      "inventory variance"
     ],
     "actual_capabilities": [
-      "Match rows by exact SKU and location, preserving case and leading zeros.",
-      "Separate absent count rows, blank quantities, explicit zeros, and counted items with no expected row.",
-      "Keep shortage and overage totals separate for each location.",
-      "Flag possible case or zero-padding differences without merging identifiers.",
-      "Stop variance calculations when duplicate pairs or invalid rows appear and report the affected source records.",
-      "Write a local recount CSV with source record numbers and a summary file with per-location totals."
+      "Compare on-hand and physical count exports by exact SKU and location, preserving case and leading zeros.",
+      "Map custom column headers for SKU, location, and quantity in each file.",
+      "Separate shortages, overages, missing count rows, blank counts, explicit zeros, and pairs missing from the reference.",
+      "Flag similar identifiers without merging them, and stop variance calculations when duplicate pairs or invalid rows are present.",
+      "Write a local summary with per-location totals and a recount worksheet with source record numbers."
     ],
     "limitations": [
-      "Each input must be UTF-8 and fit within 1 MiB, 5,000 data records, and 256 columns.",
-      "Quantities must be nonnegative whole numbers of up to 18 digits. Physical counts may also be blank.",
-      "The comparison cannot detect pairs missing from both snapshots or verify that the snapshots share the same cutoff, units, and warehouse coverage.",
-      "The runner writes local reports only. It does not update a store or create an inventory adjustment import."
+      "Requires Node.js 20 or later, two approved local input files, and a new output folder.",
+      "Each UTF-8 file supports up to 1 MiB, 5,000 data records, and 256 columns.",
+      "Quantities must be nonnegative whole numbers with up to 18 digits. The physical count may leave quantities blank.",
+      "Matching totals do not prove full coverage, a shared cutoff, or an independent count. The skill cannot detect pairs absent from both files."
     ],
     "use_cases": [
       {
-        "title": "Plan a warehouse recount",
-        "description": "Use source record numbers to locate shortages, blank counts, and items that were never recorded during the count.",
+        "title": "Prioritize warehouse recounts",
+        "description": "Find shortages and overages by location. Give counters the source record numbers for each pair that needs review.",
         "target_user": "Warehouse supervisor"
       },
       {
-        "title": "Review inventory variances at close",
-        "description": "Review shortages and overages by location without netting differences across warehouses.",
-        "target_user": "Inventory accountant"
+        "title": "Review an incomplete store count",
+        "description": "Separate missing scans and blank quantities from measured zeros. Identify which items still need a count before reporting a variance.",
+        "target_user": "Retail store manager"
       },
       {
-        "title": "Check catalog identifiers",
-        "description": "Investigate unmatched rows and possible case or leading-zero differences without changing the original identifiers.",
-        "target_user": "Catalog data steward"
+        "title": "Investigate inventory export quality",
+        "description": "Check for duplicate pairs and compare similar item identifiers without merging them. Correct the source data before using the worksheet.",
+        "target_user": "Inventory data analyst"
       }
     ],
     "prompt_templates": [
       {
-        "title": "Try the bundled demo",
-        "prompt": "Use the bundled fictional snapshots and a new local output directory. Explain the lamp shortage and overage by location.",
-        "scenario": "Learn how to read the reports without using live inventory."
+        "title": "Preview a recount worksheet",
+        "prompt": "Use the bundled fictional stocktake and a new output folder. Explain why equal lamp totals do not mean both locations agree.",
+        "scenario": "Learn the workflow without using business data."
       },
       {
         "title": "Compare two inventory files",
-        "prompt": "Compare my approved on-hand export with my physical count. Use exact SKU and location matches, and give me both reports and a short recount plan.",
-        "scenario": "Both snapshots use the default column headers."
+        "prompt": "Compare my approved on-hand export and physical count using the default headers. Save the local summary and recount worksheet in a new folder.",
+        "scenario": "Reconcile frozen snapshots with standard columns."
       },
       {
         "title": "Map custom headers",
-        "prompt": "Use On hand (current) for expected quantity and Warehouse and Units for the count location and quantity. Keep blank counts separate from recorded zeros.",
-        "scenario": "The expected file and count file use different column names."
+        "prompt": "Use Item Code and Site as the SKU and location fields in both files. Compare On Hand in the reference with Units in the count.",
+        "scenario": "Compare exports with different quantity headers."
       },
       {
-        "title": "Review multiple warehouses",
-        "prompt": "Compare these approved snapshots and report shortages and overages by warehouse. Cite source record numbers and mark the review provisional wherever cutoff or coverage is uncertain.",
-        "scenario": "A regional inventory review needs traceable results without offsetting differences between locations."
+        "title": "Prepare a multi-location recount plan",
+        "prompt": "Compare these frozen snapshots by exact SKU and location. Separate shortages, overages, missing counts, and unknown pairs by location, citing source record numbers. Flag uncertain coverage without inferring inventory movements.",
+        "scenario": "Review several warehouses without treating discrepancies as stock adjustments."
       }
     ],
     "output_examples": [
       {
-        "input": "Bundled demo with lamp counts for East and West.",
+        "input": "The bundled stocktake with lamp counts from East and West.",
         "output": [
-          "East is short two lamps, and West has two extra. Each snapshot totals 19 lamps across both locations.",
-          "The recount worksheet keeps the locations separate and points to records 2 and 3 in both snapshots."
+          "East has two fewer lamps than expected. West has two more than expected.",
+          "Both files show 19 lamps across the two locations, but the worksheet lists both discrepancies separately."
         ]
       },
       {
-        "input": "Two valid snapshots with one expected item missing a count row and another item counted at zero.",
+        "input": "An on-hand row with no matching count and another row with a blank count quantity.",
         "output": [
-          "The absent row is marked for coverage review, not treated as a zero.",
-          "The recorded zero is compared with the expected quantity and appears as a shortage if expected stock is positive."
+          "The first pair has no count row. The second pair has a count row with no quantity.",
+          "Neither pair is treated as a measured zero. Confirm count coverage for the first and request a quantity for the second."
         ]
+      },
+      {
+        "input": "A count export with the same SKU and location on two records.",
+        "output": "The comparison stops without calculating variances. The diagnostic identifies the duplicate record and cites the first occurrence."
       }
     ],
     "best_practices": [
-      "Use frozen snapshots from the same cutoff, units, and warehouse scope.",
-      "Use approved input files and a fresh output directory inside a workspace you control.",
-      "Preserve identifier text and cite source record numbers in the recount plan."
+      "Use an independent physical count and a frozen on-hand export with the same cutoff, units, and warehouse scope.",
+      "Keep approved snapshots in a private working folder and use a fresh output folder for each run.",
+      "Use source record numbers to verify discrepancies and confirm count coverage before drawing conclusions."
     ],
     "anti_patterns": [
-      "Do not substitute available-to-sell or incoming quantities for current on-hand stock.",
-      "Do not treat an absent row or a blank count as a measured zero.",
-      "Do not use the recount worksheet as an import for inventory adjustments."
+      "Do not substitute available-to-sell, incoming, or committed stock for on-hand inventory.",
+      "Do not treat blank quantities or missing rows as zeros, or merge identifiers that differ in case or padding.",
+      "Do not use the recount worksheet as an inventory import or apply stock adjustments from it."
     ],
     "faq": [
       {
         "question": "Which file formats can I use?",
-        "answer": "Use UTF-8 files with a comma, tab, semicolon, or pipe delimiter. Each file needs a header and at least one data record."
+        "answer": "Use UTF-8 files with a CSV or TSV extension. The parser accepts commas, tabs, semicolons, or pipes as delimiters."
       },
       {
-        "question": "Can I use different column names?",
-        "answer": "Yes. You can map the exact SKU, location, and quantity headers separately for each input."
+        "question": "Can I use my own column headers?",
+        "answer": "Yes. Specify the exact, distinct headers for SKU, location, and quantity in each file."
       },
       {
-        "question": "What happens when a SKU and location appear twice?",
-        "answer": "The runner reports duplicate records and stops variance calculations. Check the source records, correct the export, and rerun both files."
+        "question": "What does a blank count mean?",
+        "answer": "A blank means a count row has no quantity. An explicit zero means the counter recorded zero units."
       },
       {
-        "question": "Will the skill merge similar identifiers?",
-        "answer": "No. Case and leading zeros remain part of each key. The recount worksheet can flag similar identifiers for manual review."
+        "question": "What happens if a file contains duplicate pairs?",
+        "answer": "Validly formatted files with duplicate SKU and location pairs produce diagnostics instead of calculated variances. Correct the source and compare both files again."
       },
       {
-        "question": "Does an agreeing result prove the count is complete?",
-        "answer": "No. The skill compares supplied rows and cannot see items missing from both files."
+        "question": "Does a matching result prove that the count is complete?",
+        "answer": "No. Agreement only covers the supplied records. Items absent from both files cannot be detected."
       },
       {
-        "question": "Do I need credentials or installed packages?",
-        "answer": "The runner needs Node.js 20 or newer. It does not require a package installation or store credentials."
+        "question": "Does the skill update my store or source files?",
+        "answer": "No. The runner reads the inputs and writes new local review files. It does not connect to the store or post adjustments."
       }
     ]
   },
@@ -670,7 +689,7 @@
           "name": "run.mjs",
           "type": "file",
           "path": "scripts/run.mjs",
-          "lines": 86
+          "lines": 105
         }
       ]
     },
