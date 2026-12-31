@@ -21,11 +21,11 @@ Download this directory. With Python 3.10 or newer, run `python3 -B check.py` an
 
 A screenshot of the last step hides both stale approvals. Compare the decision history with the order and its open stock moves. A supplier promising delivery is different from a warehouse receiving it.
 
-## Reproduce the Odoo run
+## Check a separate export
 
-This optional lab is for a developer with a [local Odoo 19 checkout](https://github.com/odoo/odoo/tree/8cbf39884b28b9f362c815fbfba4ff26229cde2f), its Python dependencies and PostgreSQL 16 tools on PATH. Read the code first. Set ODOO to the absolute source directory and PYTHON to its absolute interpreter path. Run `bash run.sh` as a non-root user. It starts a temporary socket-only PostgreSQL cluster, installs purchase_stock without demo orders, runs [the scripted buyer](pilot.py) and queries the result with [independent SQL](verify.sql). It stops that server on exit. The printed temporary directory retains the rehearsal and can be discarded after review.
+The skill includes only the offline checker, its tests, the approval rules and sample records. There is no database runner in this folder. Developers can inspect the [separate Odoo 19 lab and setup requirements](https://github.com/emblelabs/odoo-receipt-replay/tree/main/supplier-confirmation-lab) outside the skill.
 
-To verify a second run, use `python3 -B check.py /path/to/run` on its output directory. The checker expects this exact order of events and the three-line export. It catches changed amounts, dates, receipts and a wrong approval even if the final total matches. It cannot authenticate the files.
+On macOS or Linux, use `python3 -B check.py /path/to/run` for a trusted local replay. Pick a real folder inside a directory you control, with no links to other locations. The checker reads only `actions.csv` and `lines.csv` from that folder. Each must be a regular UTF-8 file of at most 4,096 bytes. Keep the original headers, eight history rows including the starting state and three stock rows. The checker rejects missing or extra rows, wrong amounts, dates, receipts and stale approvals, even when the final total matches. It cannot authenticate an export.
 
 ## Integration boundaries
 
