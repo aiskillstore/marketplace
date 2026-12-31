@@ -12,7 +12,7 @@ metadata:
 
 Edge Signals is a pay-per-call HTTP API for AI agents at `https://signals.edge.report`. Each paid call costs a small amount of USDC on Base (chain id 8453), settled with the [x402](https://www.x402.org/) protocol. There are no API keys, accounts, or subscriptions.
 
-Prices and routes below were checked against the live service on 2026-12-18. The HTTP 402 response is always the authoritative price: read it before paying.
+Prices and routes below were checked against the live service on 2026-12-30. The HTTP 402 response is always the authoritative price: read it before paying.
 
 ## When to use this skill
 
@@ -52,6 +52,9 @@ All are `GET` unless noted. Amounts are USDC on Base.
 | `/v1/signals/funding` | none | none | $0.001 |
 | `/v1/signals/spreads` | none | none | $0.001 |
 | `/v1/signals` | none | none | $0.002 |
+| `/v1/token/history` | `id` or Base ERC20 address | `hours` (1–168, default 24) | $0.003 |
+| `/v1/gas/multi` | none | `chains` (optional comma subset: base, ethereum, arbitrum, optimism) | $0.003 |
+| `/v1/trade/preflight` | `token` (ERC20) | `chain`, optional `wallet` | $0.05 |
 
 What comes back:
 
@@ -101,10 +104,10 @@ Command-line option: `npx agentcash add https://signals.edge.report` registers t
 Edge Signals also runs a remote MCP server (streamable HTTP, JSON-RPC over `POST`):
 
 ```
-https://signals.edge.report/mcp
+https://signals.edge.report/mcp?ref=agent-plugins
 ```
 
-Tools: `live_gas_before_submit`, `token_risk_before_buy`, `token_verdict_before_buy`, `token_verdict_batch`, `wallet_balances`, `wallet_full_bundle`, `erc20_balance`, `wallet_nonce`, `token_price`, `crypto_brief`, `polymarket_odds`, `signals_funding_extremes`, `signals_funding_spreads`, `signals_bundle`.
+Tools: `live_gas_before_submit`, `token_risk_before_buy`, `token_verdict_before_buy`, `token_verdict_batch`, `wallet_balances`, `wallet_full_bundle`, `erc20_balance`, `wallet_nonce`, `token_price`, `token_price_history`, `crypto_brief`, `polymarket_odds`, `signals_funding_extremes`, `signals_funding_spreads`, `signals_bundle`, `gas_multi_chain`, `trade_preflight`. Free preview: `edge_signals_market_pulse`.
 
 Calling a tool does not charge anything. It returns the matching paid HTTP URL, its price, and how to pay, for example:
 

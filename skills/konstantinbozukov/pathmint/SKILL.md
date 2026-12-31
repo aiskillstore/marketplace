@@ -12,7 +12,7 @@ metadata:
 
 Pathmint is a pay-per-call HTTP API at `https://pathmint.edge.report` that helps an agent decide whether to pay an x402 seller. Calls are paid in USDC on Base (chain id 8453) with the [x402](https://www.x402.org/) protocol. No API keys or accounts.
 
-Prices and routes below were checked against the live service on 2026-12-18. The HTTP 402 response is always the authoritative price.
+Prices and routes below were checked against the live service on 2026-12-30. The HTTP 402 response is always the authoritative price.
 
 ## When to use this skill
 
@@ -41,6 +41,7 @@ Prices and routes below were checked against the live service on 2026-12-18. The
 | `GET /v1/ping` | `url` (required, the x402 resource you are about to pay), `payTo` (optional) | $0.01 |
 | `GET /v1/listing-check` | `url` (required) | $0.02 |
 | `GET /v1/seller-payments` | `url` or `payTo` (pass at least one) | $0.02 |
+| `GET /v1/seller/vet` | `url` (required) | $0.08 |
 | `GET /v1/messari-gate` | `q` (required, the job), `url` (optional 402 URL) | $0.02 |
 | `POST /v1/paths/x402-pay-clearance/compile` | JSON: `payTo` (or `paymentRequired`), `amountUsd` (or `stakeUsd`), optional `network`, `asset`, `lookbackDays`, `seedWallets` | $0.25 |
 | `POST /v1/paths/x402-live-seller/compile` | JSON: `job` (required), `amountUsd` (or `stakeUsd`), optional `lookbackDays` (default 3, max 30) | $0.35 |
@@ -100,10 +101,10 @@ Command-line option: `npx agentcash add https://pathmint.edge.report`.
 Pathmint runs a remote MCP server (streamable HTTP, JSON-RPC over `POST`):
 
 ```
-https://pathmint.edge.report/mcp
+https://pathmint.edge.report/mcp?ref=agent-plugins
 ```
 
-Tools: `ping_x402_before_pay`, `listing_check_before_pay`, `seller_payments`, `x402_pay_clearance`, `messari_gate_before_pay`, `token_risk_before_buy`, `token_verdict_graded` (the last two are proxied from Edge Signals).
+Tools: `ping_x402_before_pay`, `listing_check_before_pay`, `seller_payments`, `pathmint_seller_vet`, `x402_pay_clearance`, `x402_live_seller_compile`, `x402_merchant_truth_compile`, `messari_gate_before_pay`, `token_risk_before_buy`, `token_verdict_graded` (token tools proxied from Edge Signals). Free preview: `pathmint_probe_basic`.
 
 Calling a tool does not charge anything. It returns the matching paid HTTP URL, its price, and how to pay, for example:
 
