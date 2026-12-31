@@ -70,13 +70,16 @@ async function loadTable(a,side){
  try{info=parse(text)}catch(e){throw new Error(side+' input. '+e.message)}
  const error=mappingError(mapping,info.headers,side)
  if(error)throw new Error(side+' input. '+error)
- return {...info,text,mapping,name:'snapshot'}
+ return {...info,text,mapping,name:'snapshot',fileIdentity:[stats.dev,stats.ino]}
 }
 async function run(argv){
  if(argv.length===1&&argv[0]==='--help'){console.log(help);return 0}
  const a=argsOf(argv)
  const out=localName(a.get('--out'))
  const expected=await loadTable(a,'expected'), counted=await loadTable(a,'counted')
+ if(expected.fileIdentity.every((part,i)=>part===counted.fileIdentity[i])){
+  throw new Error('Choose separate files for expected stock and the physical count.')
+ }
  const r=reconcile(expected,counted)
  const status=!r.compared?'stopped':r.exceptions.length?'review':'agrees'
  const summary={
