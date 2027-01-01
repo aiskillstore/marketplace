@@ -3,7 +3,7 @@ name: job-alerts
 description: Build a saved search that reports newly seen openings without repeating old links or treating a sample rotation as a closure. Use only with supplied job data or an explicit request for The Jobs API.
 license: MIT
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
   author: The Jobs API
   tags: "job-search, jobs-api, job-alerts"
 ---
@@ -20,7 +20,11 @@ Save the exact filter set and country with the last complete checkpoint. On firs
 
 Use scripts/diff.py with previous and current complete JSON snapshots of the same query. Keep a persistent delivered-ID ledger across runs. Save progress only after successful delivery. If a run fails, resume from the last good checkpoint. Set up a schedule or send notifications only when requested.
 
-Run `python3 scripts/diff.py previous.json current.json` here on exports from the [search skill](https://github.com/thejobsapi/skills/tree/main/skills/thejobsapi). Use `--limit 100 --pages 5` for a complete 500-row demo. A rotated sample shows new sample members only.
+Run `python3 scripts/diff.py previous.json current.json` here to compare two saved exports locally. It reads two files and makes no API requests.
+
+### Optional sample export
+
+Only if requested, confirm the destination https://api.thejobsapi.com/v1/demo/jobs and a ceiling of five calls per export with the user. From the [search skill](https://github.com/thejobsapi/skills/tree/main/skills/thejobsapi) directory run `python3 scripts/search.py --limit 100 --pages 5`. Save the JSON to a fresh file. Check that `complete` is true before comparing it with an earlier export. A rotated sample shows new sample members only.
 
 ## Optional search with The [Jobs API](https://thejobsapi.com/)
 
