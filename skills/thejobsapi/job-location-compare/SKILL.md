@@ -1,9 +1,9 @@
 ---
 name: job-location-compare
-description: Compare the same occupation across cities or countries while preserving location precision, currencies and local title variants. Use only with supplied job data or an explicit request for The Jobs API.
+description: Use when comparing one occupation across cities or countries. Match local job titles, separate remote roles from physical worksites and report pay in the original currencies. Use only with supplied job data or an explicit request for The Jobs API.
 license: MIT
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
   author: The Jobs API
   tags: "job-search, jobs-api, job-location-compare"
 ---
