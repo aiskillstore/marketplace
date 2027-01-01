@@ -22,6 +22,7 @@ SA SE SG SK TH TR TW UA US VN ZA
 
 
 MAX_BYTES = 8 * 1024 * 1024
+MAX_SAMPLE_PAGES = 10
 MAX_ACCOUNT_PAGES = 10
 MAX_COUNT_PAGES = 100
 
@@ -203,6 +204,8 @@ def search(args, *, tally=None):
 
 def collect(args, *, aggregate=False, tally=None):
     """Read a bounded set of pages, preserving the cursor for any remaining work."""
+    if not args.account and not 1 <= args.pages <= MAX_SAMPLE_PAGES:
+        raise ValueError(f"Choose 1 to {MAX_SAMPLE_PAGES} sample pages per run.")
     if aggregate and args.account and not 1 <= args.pages <= MAX_COUNT_PAGES:
         raise ValueError(f"Approve 1 to {MAX_COUNT_PAGES} count pages. Narrow the query for larger runs.")
     if not aggregate and args.account and not 1 <= args.pages <= MAX_ACCOUNT_PAGES:
@@ -278,14 +281,14 @@ def counts_only(page):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--account", action="store_true", help="Approve these filters and page budget for the configured account")
     parser.add_argument("--country", type=str.upper, choices=COUNTRIES, default="US")
     parser.add_argument("--city")
     parser.add_argument("--title")
     parser.add_argument("--remote", action="store_true")
     parser.add_argument("--limit", type=int, default=5)
-    parser.add_argument("--cursor")
+    parser.add_argument("--cursor-stdin", action="store_true", help="Read a private listing cursor from a pipe")
     parser.add_argument("--region", help="State, province or region in the selected country")
     parser.add_argument("--pages", type=int, default=1, help="Maximum page requests")
     parser.add_argument("--text", action="store_true", help="Include employer descriptions")
@@ -298,7 +301,10 @@ def main():
         parser.add_argument("--" + flag)
     parser.add_argument("--counts-only", action="store_true",
                         help="Print aggregate counts without individual posting fields")
-    args = parser.parse_args()
+    # argparse includes unknown arguments in errors. Never echo a legacy cursor.
+    args, unknown = parser.parse_known_args()
+    if unknown:
+        parser.error("Unknown option. For private listing continuation use --cursor-stdin.")
     aggregate = args.counts_only
     del args.counts_only
     if aggregate and args.account and args.pages > MAX_COUNT_PAGES:
@@ -311,9 +317,20 @@ def main():
         parser.error("Choose one arrangement.")
     if not 1 <= args.limit <= 100:
         parser.error("Choose a page size from 1 to 100.")
+    args.cursor = None
+    if args.cursor_stdin:
+        if aggregate or sys.stdin.isatty():
+            parser.error("Pipe a cursor to listing mode only.")
+        value = sys.stdin.readline(4099).rstrip("\r\n")
+        if not value or len(value) > 4096 or not value.isprintable():
+            parser.error("Invalid pagination cursor.")
+        args.cursor = value
+    del args.cursor_stdin
     tally = RequestTally()
     try:
         result = collect(args, aggregate=aggregate, tally=tally)
+        if not aggregate:
+            result["has_more"] = bool(result.pop("next_cursor", None))
         print(json.dumps(result, ensure_ascii=True))
     except (OSError, http.client.HTTPException, json.JSONDecodeError):
         sys.exit(f"Could not read a JSON response from The Jobs API. requests_attempted={tally.attempts}")
