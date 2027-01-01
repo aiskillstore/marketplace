@@ -1,9 +1,9 @@
 ---
 name: hiring-intelligence
-description: Find employers advertising a role and count distinct ads and worksites. Use with supplied postings or when asked to research hiring through The Jobs API.
+description: Use when someone asks which employers are advertising a particular role in a region. Count distinct postings and worksites by employer and separate recruiting agencies from named employers when the evidence allows. Use only with supplied job data or an explicit request for The Jobs API.
 license: MIT
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
   author: The Jobs API
   tags: "job-search, jobs-api, hiring-intelligence"
 ---
