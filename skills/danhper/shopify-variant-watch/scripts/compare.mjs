@@ -134,11 +134,28 @@ function addHost(hostsByStore, { host, storeDomain }) {
   hostsByStore.get(storeDomain).add(host);
 }
 
+// The catalog exporter can omit "www." from storeDomain while preserving
+// the exact hostname in url. Read only that authority, never the supplied
+// path, query, credentials or port. An explicit www field cannot lose it.
+function productStore(store, url) {
+  if (!store || url == null) return store;
+  const hostname = typeof url === 'string' && /^https?:\/\/([a-z0-9.-]{1,254})(?:[/?#]|$)/i.exec(url)?.[1];
+  const source = domain(hostname);
+  if (!source || source.storeDomain !== store.storeDomain) return null;
+  if (store.host !== store.storeDomain && source.host !== store.host) return null;
+  return source;
+}
+
+function singleHost(hosts) {
+  return hosts?.size === 1 ? hosts.values().next().value : null;
+}
+
 function snapshot(input, name, countRecords) {
   const monitor = object(input) && input.schemaVersion === 2 && Array.isArray(input.products);
   if (!monitor && !Array.isArray(input)) throw new Error(`${name} must be an Actor JSON array or a version 2 monitor snapshot.`);
   const products = monitor ? input.products : input;
-  const declaredStore = monitor ? domain(input.storeDomain)?.storeDomain ?? null : null;
+  const declared = monitor ? domain(input.storeDomain) : null;
+  const declaredStore = declared?.storeDomain ?? null;
   const capturedAt = monitor ? date(input.capturedAt) : null;
   const maxProductsPerStore = monitor && Number.isSafeInteger(input.maxProductsPerStore) &&
     input.maxProductsPerStore > 0 ? input.maxProductsPerStore : null;
@@ -194,9 +211,11 @@ function snapshot(input, name, countRecords) {
     coverage.productCount += 1;
     const store = domain(product.storeDomain);
     if (!store) review('invalid_product_store');
-    const inScope = !declaredStore || store?.storeDomain === declaredStore;
+    const inScope = !monitor || (declared !== null && store?.host === declared.host);
+    const source = productStore(store, product.url);
     if (store) {
-      addHost(hostsByStore, store);
+      if (!source) review('invalid_product_host');
+      addHost(hostsByStore, source ?? store);
       if (!inScope) review('product_outside_snapshot_store');
     }
     if (!Array.isArray(product.variants) || product.variants.length === 0) {
@@ -214,7 +233,7 @@ function snapshot(input, name, countRecords) {
       const id = variantId(variant?.id);
       if (id === null) review('invalid_variant_id');
       if (id === null || !store) continue;
-      const { host, storeDomain } = store;
+      const { storeDomain } = store;
       const key = pairKey(storeDomain, id);
       const previous = entries.get(key);
       if (previous) {
@@ -226,12 +245,13 @@ function snapshot(input, name, countRecords) {
         storeDomain,
         variantId: id,
         inScope,
+        validHost: source !== null,
         observation: {
           observedAt,
           sku: label(variant.sku, 96),
           variantTitle: label(variant.title, 160),
           productTitle,
-          sourceUrl: handle === null ? null : `https://${host}/products/${handle}?variant=${id}`,
+          sourceUrl: handle === null || !source ? null : `https://${source.host}/products/${handle}?variant=${id}`,
           price: price(variant.price),
           currency: code,
           available: typeof variant.available === 'boolean' ? variant.available : null,
@@ -301,25 +321,35 @@ function comparePair(identity, previous, current, watch, comparisonIssues) {
   const beforeObservation = oldEntry?.observation ?? null;
   const afterObservation = newEntry?.observation ?? null;
   const reasons = [...comparisonIssues];
-  if (previous.hostsByStore.get(storeDomain)?.size > 1) reasons.push('before_store_alias_conflict');
-  if (current.hostsByStore.get(storeDomain)?.size > 1) reasons.push('after_store_alias_conflict');
+  const beforeHosts = previous.hostsByStore.get(storeDomain);
+  const afterHosts = current.hostsByStore.get(storeDomain);
+  const beforeHost = singleHost(beforeHosts);
+  const afterHost = singleHost(afterHosts);
+  if (beforeHosts?.size > 1) reasons.push('before_store_alias_conflict');
+  if (afterHosts?.size > 1) reasons.push('after_store_alias_conflict');
+  if (beforeHost && afterHost && beforeHost !== afterHost) reasons.push('store_alias_conflict');
+  if (oldEntry?.validHost === false) reasons.push('before_invalid_product_host');
+  if (newEntry?.validHost === false) reasons.push('after_invalid_product_host');
   if (!oldEntry) reasons.push('absent_before');
   else if (!beforeObservation) reasons.push('duplicate_before');
   if (!newEntry) reasons.push('absent_after');
   else if (!afterObservation) reasons.push('duplicate_after');
   if (oldEntry?.inScope === false || newEntry?.inScope === false) reasons.push('variant_outside_snapshot_store');
 
-  let canCompare = reasons.length === 0;
   const watched = watch.entries.get(key);
-  if (watched && watch.hostsByStore.get(storeDomain)?.size > 1) {
-    reasons.push('watch_store_alias_conflict');
-    canCompare = false;
+  if (watched) {
+    const watchHost = singleHost(watch.hostsByStore.get(storeDomain));
+    if (!watchHost || (beforeHost && watchHost !== beforeHost) || (afterHost && watchHost !== afterHost)) {
+      reasons.push('watch_store_alias_conflict');
+    }
   }
+  const canCompare = reasons.length === 0;
   if (watched?.duplicate) reasons.push('duplicate_watch_pair');
-  for (const [side, observation] of [['before', beforeObservation], ['after', afterObservation]]) {
+  for (const [side, entry] of [['before', oldEntry], ['after', newEntry]]) {
+    const observation = entry?.observation;
     if (!observation) continue;
     if (observation.observedAt === null) reasons.push(`${side}_unknown_observation_time`);
-    if (observation.sourceUrl === null) reasons.push(`${side}_invalid_handle`);
+    if (entry.validHost && observation.sourceUrl === null) reasons.push(`${side}_invalid_handle`);
     if (observation.price === null) reasons.push(`${side}_unknown_price`);
     if (observation.currency === null) reasons.push(`${side}_unknown_currency`);
     if (observation.available === null) reasons.push(`${side}_unknown_availability`);
