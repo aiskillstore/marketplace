@@ -81,3 +81,43 @@ if (endpoint.includes('/runs?')) {
     assert.equal(readFileSync(output,'utf8'),'');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+import { unstartedWithdrawal } from '../recovered-push-sync.mjs';
+
+test('only scan past a complete App withdrawal without a provider attempt', () => {
+  const run = {
+    head_sha: 'a'.repeat(40), head_branch: 'main', event: 'push', status: 'completed',
+    run_attempt: 1, conclusion: 'cancelled', path: '.github/workflows/sync-to-supabase.yml',
+    head_repository: {full_name: 'aiskillstore/marketplace'},
+    actor: {login: 'ai-skill-store[bot]', id: 254047988},
+    head_commit: {message: 'Apply reviewed Skill distribution withdraw: owner-demo'},
+  };
+  const empty = {total_count: 0, jobs: []};
+  const steps = [
+    {name: 'Wait for authoritative publication completion', conclusion:'success'},
+    {name: 'Find last successful sync commit', conclusion:'failure'},
+    {name: 'Sync skills to Supabase', conclusion:'skipped'},
+  ];
+  const failed = {total_count:1,jobs:[{name:'sync',conclusion:'failure',steps}]};
+  const delta = ['A','governance/distribution/owner-demo.json','D','skills/owner/demo/SKILL.md',
+    'D','skills/owner/demo/skill-report.json','D','skills/owner/demo/nested/data.txt',''];
+  const git = args => args[0] === 'diff-tree' ? delta.join('\0') : '';
+  assert.equal(unstartedWithdrawal(run,empty,git),true);
+  assert.equal(unstartedWithdrawal(run,failed,git),false);
+  for (const change of [{actor:{}},{run_attempt:2},{head_branch:'topic'},{event:'workflow_dispatch'},
+    {conclusion:'failure'},{head_repository:{}},{head_commit:{message:'publish'}}]) {
+    assert.equal(unstartedWithdrawal({...run,...change},empty,git),false);
+  }
+  for (const values of [[],delta.slice(2),[...delta.slice(0,-1),'M','skills/owner/demo/new',''],
+    [...delta.slice(0,-1),'D','skills/other/demo/more',''],[...delta.slice(0,4),'']]) {
+    assert.equal(unstartedWithdrawal(run,empty,()=>values.join('\0')),false);
+  }
+  assert.equal(unstartedWithdrawal(run,empty,args=>args[0]==='ls-tree'?'remaining':git(args)),false);
+  const failure={...run,conclusion:'failure'};
+  assert.equal(unstartedWithdrawal(failure,failed,git),true);
+  assert.equal(unstartedWithdrawal(failure,{...failed,total_count:2},git),false);
+  for (const conclusion of ['success','failure','cancelled',null]) {
+    steps[2].conclusion=conclusion;
+    assert.equal(unstartedWithdrawal(failure,failed,git),false);
+  }
+});
