@@ -1,9 +1,9 @@
 ---
 name: competitor-hiring
-description: Compare named employers' public job listings by department, location and seniority using matched search conditions. Use only with supplied job data or an explicit request for The Jobs API.
+description: Use when comparing two or more named employers over the same time period. Match job listings by department, location and seniority without treating ads as hires. Use only with supplied job data or an explicit request for The Jobs API.
 license: MIT
 metadata:
-  version: "1.1.0"
+  version: "1.1.1"
   author: The Jobs API
   tags: "job-search, jobs-api, competitor-hiring"
 ---
