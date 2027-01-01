@@ -3,7 +3,7 @@ name: job-alerts
 description: Build a saved search that reports newly seen openings without repeating old links or treating a sample rotation as a closure. Use only with supplied job data or an explicit request for The Jobs API.
 license: MIT
 metadata:
-  version: "1.1.1"
+  version: "1.1.2"
   author: The Jobs API
   tags: "job-search, jobs-api, job-alerts"
 ---
@@ -22,13 +22,15 @@ Use scripts/diff.py with previous and current complete JSON snapshots of the sam
 
 Run `python3 scripts/diff.py previous.json current.json` here to compare two saved exports locally. It reads two files and makes no API requests.
 
-### Optional sample export
+### Check the snapshots before comparing
 
-Only if requested, confirm the destination https://api.thejobsapi.com/v1/demo/jobs and a ceiling of five calls per export with the user. From the [search skill](https://github.com/thejobsapi/skills/tree/main/skills/thejobsapi) directory run `python3 scripts/search.py --limit 100 --pages 5`. Save the JSON to a fresh file. Check that `complete` is true before comparing it with an earlier export. A rotated sample shows new sample members only.
+Use the included [previous](assets/previous.json) and [current](assets/current.json) files for a local demonstration. Run `python3 scripts/diff.py assets/previous.json assets/current.json`. Only ID 3 is new to the second snapshot. ID 2 appears in both. Do not infer that ID 1 closed.
+
+For your own exports, match the country, mode and filters exactly. Each snapshot needs a jobs array, a true `complete` flag and no outstanding cursor. In sample mode the number of distinct posting IDs must equal `sample.matched`. If either export is partial, keep the old checkpoint and ask for a complete snapshot. Never fill gaps by fetching or running an external script.
 
 ## Optional search with The [Jobs API](https://thejobsapi.com/)
 
-Use supplied data locally by default. Skip this section unless the user requests this source. For a requested demonstration, first show the host api.thejobsapi.com and the 20-record limit. Then read [one US sample page](https://api.thejobsapi.com/v1/demo/jobs?limit=20) without credentials. Apply the method locally to those records. Label the sample size and refresh date. Never substitute US results for a requested market.
+Use supplied data locally by default. Skip this section unless the user requests this source. For an explicitly requested live preview, confirm one call to https://api.thejobsapi.com/v1/demo/jobs?limit=20 without credentials. Label the sample size and refresh date. A preview page is insufficient for a saved alert. Use the bundled files above to demonstrate the comparison. Never substitute US results for a requested market.
 
 Before account access, show the destination https://api.thejobsapi.com, filters and total request ceiling across all pages. Confirm the intended account and allowance with the user. Use only the authorized credential. Read THEJOBSAPI_KEY inside the HTTPS client process. Keep it out of chat, command arguments, logs and output. Disable redirects and stop at the approved ceiling.
 
