@@ -3,12 +3,19 @@
 # YOUTUBE_TRANSCRIPT_API_KEY, or from the file save_key.sh writes, so the key
 # survives new sessions and sandboxed agent shells that don't inherit env vars.
 
-KEY_FILE="${HOME:-}/.config/getyoutubetranscript/api_key"
+# Empty when HOME is not set, so nothing outside the user's home is ever read.
+KEY_FILE="${HOME:+$HOME/.config/getyoutubetranscript/api_key}"
 # shellcheck disable=SC2034 # API_BASE is consumed by sourcing callers.
 API_BASE="https://getyoutubetranscript.com/api/v1"
 
 if [ -z "${YOUTUBE_TRANSCRIPT_API_KEY:-}" ] && [ -e "${KEY_FILE%/*}" ] && { [ ! -x "${KEY_FILE%/*}" ] || { [ -e "$KEY_FILE" ] && [ ! -r "$KEY_FILE" ]; }; }; then
     echo "Error: ${KEY_FILE} cannot be read, so it is not known whether a key is saved. Check its permissions; do not set up a new key." >&2
+    exit 1
+fi
+
+# Root is let through: a container often mounts a home folder that belongs to another user.
+if [ -z "${YOUTUBE_TRANSCRIPT_API_KEY:-}" ] && [ -e "$KEY_FILE" ] && { [ ! -f "$KEY_FILE" ] || { [ ! -O "$KEY_FILE" ] && [ "$(id -u)" != 0 ]; }; }; then
+    echo "Error: ${KEY_FILE} is not a regular file that belongs to you, so it was not read. Do not set up a new key." >&2
     exit 1
 fi
 
