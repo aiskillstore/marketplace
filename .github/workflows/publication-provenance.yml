@@ -22,6 +22,7 @@ jobs:
           AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
@@ -30,7 +31,16 @@ jobs:
           trap 'rm -f "$FILES" "$CHANGES"' EXIT
           gh api --paginate "repos/$REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" --slurp \
             | jq 'add' > "$CHANGES"
-          jq -j '.[].filename, "\u0000"' "$CHANGES" > "$FILES"
+          # Bind all pages to the event. A partial GitHub file list cannot establish admission.
+          PR=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")
+          jq -e --arg head "$HEAD_SHA" --arg base "$BASE_SHA" --slurpfile changes "$CHANGES" '
+            .head.sha == $head and .base.sha == $base and .changed_files > 0 and
+            .changed_files == ($changes[0] | length) and
+            .changed_files == ($changes[0] | map(.filename) | unique | length)' <<< "$PR" > /dev/null || {
+            echo "::error::PR head, base or complete file inventory could not be verified"
+            exit 1
+          }
+          jq -j '.[] | .filename, "\u0000"' "$CHANGES" > "$FILES"
 
           publication_kind=''
           while IFS= read -r -d '' path; do
@@ -67,12 +77,6 @@ jobs:
               (.filename | test("^pending/[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*/[^/]+(/[^/]+)*$")) and
               (.filename | explode | all(. >= 32 and . != 127 and . != 92)) and
               (.filename | split("/") | all(. != "." and . != "..")))' "$CHANGES" > /dev/null; then
-            PR=$(gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")
-            [ "$(jq -r '.head.sha' <<< "$PR")" = "$HEAD_SHA" ] \
-              && [ "$(jq -r '.changed_files' <<< "$PR")" = "$(jq length "$CHANGES")" ] || {
-                echo "::error::Cleanup head changed or file listing incomplete"
-                exit 1
-              }
             PERMISSION=$(gh api "repos/$REPOSITORY/collaborators/$AUTHOR_LOGIN/permission")
             jq -e '.permission == "admin" or .permission == "maintain" or .permission == "write"' \
               <<< "$PERMISSION" > /dev/null || {
@@ -98,6 +102,21 @@ jobs:
                 ;;
             esac
           done < "$FILES"
+
+          # Only byte-identical, previously confirmed files are denied. The base
+          # owns the list. Do not fetch or execute files from the candidate.
+          POLICY=$(gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$REPOSITORY/contents/governance/confirmed-malicious-blobs.json?ref=$BASE_SHA")
+          jq -e 'type == "object" and length > 0 and all(.[]; type == "array" and length > 0
+            and all(.[]; type == "string" and test("^[0-9a-f]{40}$")))' <<< "$POLICY" > /dev/null
+          jq -e --argjson policy "$POLICY" '
+            ([$policy[][]] | INDEX(.)) as $denied |
+            all(.[]; .status == "removed" or
+              ((.sha | type == "string" and test("^[0-9a-f]{40}$")) and ($denied[.sha] == null)))
+          ' "$CHANGES" > /dev/null || {
+            echo "::error::Confirmed malicious file or unverified Git blob in publication. Review the affected submission before retrying."
+            exit 1
+          }
 
       # Never execute the PR's own admission code. Use only the trusted base revision.
       - name: Checkout trusted admission verifier
