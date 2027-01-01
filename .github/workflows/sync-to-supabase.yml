@@ -86,6 +86,7 @@ jobs:
           /scripts/publication-read.sh
           /scripts/guard-provider-rerun.mjs
           /scripts/recovered-push-sync.mjs
+          /scripts/unstarted-withdrawal.mjs
           /scripts/prepare-sync-recovery.mjs
           /scripts/batch-provider-recovery.mjs
           /scripts/unstarted-provider-recovery.mjs
@@ -155,6 +156,7 @@ jobs:
             scripts/publication-read.sh \
             scripts/guard-provider-rerun.mjs \
             scripts/recovered-push-sync.mjs \
+            scripts/unstarted-withdrawal.mjs \
             scripts/prepare-sync-recovery.mjs \
             scripts/batch-provider-recovery.mjs \
             scripts/unstarted-provider-recovery.mjs \
@@ -494,6 +496,15 @@ jobs:
             JOBS=$(gh api "repos/${{ github.repository }}/actions/runs/$run_id/jobs?per_page=100")
             PUBLICATION_CONCLUSION=$(jq -r '[.jobs[].steps[]? | select(.name == "Wait for authoritative publication completion")][0].conclusion // ""' <<< "$JOBS")
             SYNC_CONCLUSION=$(jq -r '[.jobs[].steps[]? | select(.name == "Sync skills to Supabase")][0].conclusion // ""' <<< "$JOBS")
+            # A replaced, non-writing safety run is not a baseline. Retain
+            # every change since the last successful provider push.
+            if { [ "$run_conclusion" = failure ] || [ "$run_conclusion" = cancelled ]; } \
+              && { jq -c --argjson id "$run_id" '.workflow_runs[] | select(.id == $id)' <<< "$RUNS"; printf '%s\n' "$JOBS"; } \
+              | jq -sc 'if length == 2 then {run:.[0], jobs:.[1]} else error("Incomplete withdrawal evidence") end' \
+              | node ./scripts/unstarted-withdrawal.mjs "$run_id"; then
+              echo "::notice::Reviewed withdrawal $run_id had no provider write. Checking earlier baseline."
+              continue
+            fi
             # A separate full provider reconciliation includes any required
             # post-push publication proof. The old failed gate stays failed.
             if { [ "$run_conclusion" = failure ] || [ "$run_conclusion" = cancelled ]; } \
