@@ -7,6 +7,7 @@ import os
 import sys
 import math
 import time
+from dataclasses import dataclass
 from email.utils import format_datetime, parsedate_to_datetime
 from urllib.parse import urlencode, urlsplit
 
@@ -108,7 +109,12 @@ class RateLimit(RuntimeError):
     pass
 
 
-def search(args):
+@dataclass
+class RequestTally:
+    attempts: int = 0
+
+
+def search(args, *, tally=None):
     if not 1 <= args.limit <= 100:
         raise ValueError("Choose a page size from 1 to 100.")
     query = {"limit": args.limit}
@@ -149,7 +155,10 @@ def search(args):
 
     connection = http.client.HTTPSConnection("api.thejobsapi.com", timeout=15)
     try:
-        connection.request("GET", path + "?" + urlencode(query), headers=headers)
+        target = path + "?" + urlencode(query)
+        if tally is not None:
+            tally.attempts += 1
+        connection.request("GET", target, headers=headers)
         response = connection.getresponse()
         if response.status == 429:
             delay = response.getheader("Retry-After") if hasattr(response, "getheader") else None
@@ -192,12 +201,14 @@ def search(args):
     return page
 
 
-def collect(args, *, aggregate=False):
+def collect(args, *, aggregate=False, tally=None):
     """Read a bounded set of pages, preserving the cursor for any remaining work."""
     if aggregate and args.account and not 1 <= args.pages <= MAX_COUNT_PAGES:
         raise ValueError(f"Approve 1 to {MAX_COUNT_PAGES} count pages. Narrow the query for larger runs.")
     if not aggregate and args.account and not 1 <= args.pages <= MAX_ACCOUNT_PAGES:
         raise ValueError("Approve 1 to 10 account pages per run. Resume with the cursor.")
+    if tally is None:
+        tally = RequestTally()
     seen, cursors = set(), set()
     rows = []
     cursor = args.cursor
@@ -207,7 +218,7 @@ def collect(args, *, aggregate=False):
     pages_read = 0
     for index in range(args.pages):
         try:
-            page = search(argparse.Namespace(**{**vars(args), "cursor": cursor}))
+            page = search(argparse.Namespace(**{**vars(args), "cursor": cursor}), tally=tally)
         except RateLimit as error:
             if not pages_read:
                 raise
@@ -245,8 +256,10 @@ def collect(args, *, aggregate=False):
     complete = not warning and not cursor and not args.cursor
     if aggregate:
         return counts_only({"mode": mode, "jobs": seen, "pages_read": pages_read,
-                            "complete": complete, "warning": warning})
+                            "complete": complete, "warning": warning,
+                            "requests_attempted": tally.attempts})
     return {**page, "jobs": rows, "pages_read": pages_read,
+            "requests_attempted": tally.attempts,
             **({"warning": warning} if warning else {}),
             "filters": {k: v for k, v in vars(args).items() if k not in ("limit", "pages", "cursor", "text")},
             "mode": mode, "country": args.country, "complete": complete}
@@ -258,6 +271,7 @@ def counts_only(page):
         "mode": "sample" if page["mode"] == "sample" else "account",
         "distinct": len(page["jobs"]),
         "pages_read": int(page["pages_read"]),
+        "requests_attempted": int(page["requests_attempted"]),
         "complete": page["complete"] is True,
         "interrupted": bool(page.get("warning")),
     }
@@ -297,13 +311,14 @@ def main():
         parser.error("Choose one arrangement.")
     if not 1 <= args.limit <= 100:
         parser.error("Choose a page size from 1 to 100.")
+    tally = RequestTally()
     try:
-        result = collect(args, aggregate=aggregate)
+        result = collect(args, aggregate=aggregate, tally=tally)
         print(json.dumps(result, ensure_ascii=True))
     except (OSError, http.client.HTTPException, json.JSONDecodeError):
-        sys.exit("Could not read a JSON response from The Jobs API.")
+        sys.exit(f"Could not read a JSON response from The Jobs API. requests_attempted={tally.attempts}")
     except (ValueError, RuntimeError) as error:
-        sys.exit(str(error))
+        sys.exit(f"{error} requests_attempted={tally.attempts}")
 
 
 if __name__ == "__main__":
