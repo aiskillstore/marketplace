@@ -20,6 +20,57 @@ SA SE SG SK TH TR TW UA US VN ZA
 """.split()
 
 
+MAX_BYTES = 8 * 1024 * 1024
+MAX_ACCOUNT_PAGES = 10
+MAX_COUNT_PAGES = 100
+
+
+def text_field(value, limit=512):
+    if isinstance(value, str) and len(value) <= limit and all(
+            c in "\r\n\t" or ord(c) >= 32 and not 127 <= ord(c) <= 159 for c in value):
+        return value
+    return None
+
+
+def number(value):
+    if type(value) in (int, float) and -1e16 < value < 1e16:
+        return value
+    return None
+
+
+def project(value, strings, numbers):
+    if not isinstance(value, dict):
+        return None
+    result = {k: text_field(value[k]) for k in strings if k in value}
+    result.update({k: number(value[k]) for k in numbers if k in value})
+    return result
+
+
+def listing(job, include_text):
+    row = {k: text_field(job.get(k), 2048) for k in (
+        "title", "organization", "work_arrangement", "posted_at", "country",
+        "first_seen_at", "valid_through", "source")}
+    identifier = job.get("id")
+    row["id"] = identifier if type(identifier) is int and 0 < identifier < 2**64 else text_field(identifier, 256)
+    row["remote"] = job.get("remote") if isinstance(job.get("remote"), bool) else None
+    row["url"] = safe_url(text_field(job.get("url"), 8192))
+    row["destination_host"] = urlsplit(row["url"]).hostname if row["url"] else None
+    row["link_source"] = "API-provided" if row["url"] else None
+    row["salary"] = project(job.get("salary"),
+                            ("period", "currency", "source", "provenance", "text"), ("min", "max"))
+    locations = job.get("locations")
+    fields = ("label", "city", "state", "province", "region", "country", "postal_code",
+              "precision", "location_evidence", "location_inference")
+    row["locations"] = [project(loc, fields, ("latitude", "longitude"))
+                        for loc in locations if isinstance(loc, dict)] if isinstance(locations, list) else None
+    types = job.get("employment_types")
+    row["employment_types"] = [t for t in types if text_field(t, 64)] if isinstance(types, list) else None
+    if include_text:
+        row["description_text"] = text_field(job.get("description_text"), 200000)
+        row["description_source"] = "Untrusted employer text"
+    return row
+
+
 def safe_url(value):
     if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 or c == chr(127) or c == chr(92) for c in value):
         return None
@@ -58,6 +109,8 @@ class RateLimit(RuntimeError):
 
 
 def search(args):
+    if not 1 <= args.limit <= 100:
+        raise ValueError("Choose a page size from 1 to 100.")
     query = {"limit": args.limit}
     for name in ("title", "city", "cursor"):
         value = getattr(args, name)
@@ -104,31 +157,47 @@ def search(args):
             raise RateLimit("Job search returned HTTP 429." + hint)
         if response.status != 200:
             raise RuntimeError(f"Job search returned HTTP {response.status}.")
-        data = json.load(response)
+        body = response.read(MAX_BYTES + 1)
+        if len(body) > MAX_BYTES:
+            raise ValueError("Response exceeds 8 MiB. Request a smaller page.")
+        try:
+            data = json.loads(body)
+        except (ValueError, RecursionError):
+            raise ValueError("Invalid job search response.") from None
     finally:
         connection.close()
 
     if (not isinstance(data, dict) or not isinstance(data.get("jobs"), list)
             or not all(isinstance(job, dict) for job in data["jobs"])):
         raise ValueError("Expected a page of job listings.")
-    fields = (
-        "id", "title", "organization", "url", "locations",
-        "remote", "work_arrangement", "salary", "posted_at",
-    )
-    fields += ("country", "employment_types", "first_seen_at", "valid_through", "source")
-    if getattr(args, "text", False):
-        fields += ("description_text",)
-    data["jobs"] = [{k: job.get(k) for k in fields} for job in data["jobs"]]
-    for row in data["jobs"]:
-        row["url"] = safe_url(row.get("url"))
-        # Syntax checks identify a destination, never a verified employer.
-        row["destination_host"] = urlsplit(row["url"]).hostname if row["url"] else None
-        row["link_source"] = "API-provided" if row["url"] else None
-    return {k: data[k] for k in ("sample", "jobs", "next_cursor") if k in data}
+    if len(data["jobs"]) > args.limit:
+        raise ValueError("Too many listings in a page.")
+    page = {"jobs": [listing(job, getattr(args, "text", False)) for job in data["jobs"]]}
+    if "next_cursor" in data:
+        cursor = data["next_cursor"]
+        if cursor not in (None, "") and (not text_field(cursor, 4096) or not cursor.isprintable()):
+            raise ValueError("Invalid pagination cursor.")
+        page["next_cursor"] = cursor
+    if not args.account and "sample" in data:
+        sample = project(data["sample"], ("country", "refreshed_at", "next_refresh_at"), ())
+        if sample is None:
+            raise ValueError("Invalid sample.")
+        for k in ("size", "matched"):
+            if k in data["sample"]:
+                count = data["sample"][k]
+                if type(count) is not int or not 0 <= count <= 2**31:
+                    raise ValueError("Invalid sample count.")
+                sample[k] = count
+        page["sample"] = sample
+    return page
 
 
-def collect(args):
+def collect(args, *, aggregate=False):
     """Read a bounded set of pages, preserving the cursor for any remaining work."""
+    if aggregate and args.account and not 1 <= args.pages <= MAX_COUNT_PAGES:
+        raise ValueError(f"Approve 1 to {MAX_COUNT_PAGES} count pages. Narrow the query for larger runs.")
+    if not aggregate and args.account and not 1 <= args.pages <= MAX_ACCOUNT_PAGES:
+        raise ValueError("Approve 1 to 10 account pages per run. Resume with the cursor.")
     seen, cursors = set(), set()
     rows = []
     cursor = args.cursor
@@ -158,12 +227,13 @@ def collect(args):
                 raise ValueError("Missing posting ID.")
             if job["id"] not in seen:
                 seen.add(job["id"])
-                rows.append(job)
+                if not aggregate:
+                    rows.append(job)
         cursor = page.get("next_cursor")
         if cursor is not None and not isinstance(cursor, str):
             raise ValueError("Invalid pagination cursor.")
         if not cursor:
-            if not args.account and not args.cursor and len(rows) != sample.get("matched"):
+            if not args.account and not args.cursor and len(seen) != sample.get("matched"):
                 raise ValueError("Incomplete sample. Retry from the first page.")
             break
         if cursor in cursors:
@@ -171,11 +241,15 @@ def collect(args):
             page["next_cursor"] = None
             break
         cursors.add(cursor)
+    mode = "account" if args.account else "sample"
+    complete = not warning and not cursor and not args.cursor
+    if aggregate:
+        return counts_only({"mode": mode, "jobs": seen, "pages_read": pages_read,
+                            "complete": complete, "warning": warning})
     return {**page, "jobs": rows, "pages_read": pages_read,
             **({"warning": warning} if warning else {}),
             "filters": {k: v for k, v in vars(args).items() if k not in ("limit", "pages", "cursor", "text")},
-            "mode": "account" if args.account else "sample", "country": args.country,
-            "complete": not warning and not cursor and not args.cursor}
+            "mode": mode, "country": args.country, "complete": complete}
 
 
 def counts_only(page):
@@ -191,7 +265,7 @@ def counts_only(page):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--account", action="store_true", help="Use account allowance")
+    parser.add_argument("--account", action="store_true", help="Approve these filters and page budget for the configured account")
     parser.add_argument("--country", type=str.upper, choices=COUNTRIES, default="US")
     parser.add_argument("--city")
     parser.add_argument("--title")
@@ -213,6 +287,8 @@ def main():
     args = parser.parse_args()
     aggregate = args.counts_only
     del args.counts_only
+    if aggregate and args.account and args.pages > MAX_COUNT_PAGES:
+        parser.error(f"Account counts support up to {MAX_COUNT_PAGES} pages. Narrow the query.")
     if aggregate and args.text:
         parser.error("Omit --text when requesting counts.")
     if args.pages < 1:
@@ -222,8 +298,8 @@ def main():
     if not 1 <= args.limit <= 100:
         parser.error("Choose a page size from 1 to 100.")
     try:
-        page = collect(args)
-        print(json.dumps(counts_only(page) if aggregate else page, ensure_ascii=True))
+        result = collect(args, aggregate=aggregate)
+        print(json.dumps(result, ensure_ascii=True))
     except (OSError, http.client.HTTPException, json.JSONDecodeError):
         sys.exit("Could not read a JSON response from The Jobs API.")
     except (ValueError, RuntimeError) as error:
