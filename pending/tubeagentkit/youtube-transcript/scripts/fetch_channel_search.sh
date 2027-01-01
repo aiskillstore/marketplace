@@ -1,0 +1,30 @@
+#!/bin/bash
+# Searches within a single channel's videos via the getyoutubetranscript.com
+# API - 1 credit/page.
+#
+# Usage (first page):
+#   ./fetch_channel_search.sh <@handle_or_url_or_id> <query>
+# Usage (later pages - pass the previous response's data.continuation_token
+# verbatim, it's opaque, don't construct it yourself):
+#   ./fetch_channel_search.sh "" "" <continuation_token>
+set -euo pipefail
+
+CHANNEL="${1:-}"
+QUERY="${2:-}"
+CONTINUATION="${3:-}"
+
+if [ -z "$CONTINUATION" ] && { [ -z "$CHANNEL" ] || [ -z "$QUERY" ]; }; then
+    echo "Usage: fetch_channel_search.sh <@handle_or_url_or_id> <query> | fetch_channel_search.sh '' '' <continuation_token>" >&2
+    exit 1
+fi
+
+source "$(dirname "$0")/lib/key.sh"
+
+if [ -n "$CONTINUATION" ]; then
+    api_curl -s -G "${API_BASE}/channel/search" \
+        --data-urlencode "continuation=${CONTINUATION}"
+else
+    api_curl -s -G "${API_BASE}/channel/search" \
+        --data-urlencode "channel=${CHANNEL}" \
+        --data-urlencode "q=${QUERY}"
+fi
