@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { constants } from 'node:fs';
+import { constants, realpathSync } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7,6 +7,19 @@ import { pathToFileURL } from 'node:url';
 const MAX_FILE_BYTES = 16 * 1024 * 1024;
 const MAX_RECORDS = 100_000;
 const USAGE = 'Usage: node scripts/compare.mjs BEFORE.json AFTER.json [--watch WATCH.json]';
+
+// Early Node 22 resolves symlinks for import.meta.url but keeps the caller's
+// spelling in argv. Resolve only the entry script, never the catalog files.
+function isEntryScript(path) {
+  if (import.meta.main !== undefined) return import.meta.main;
+  if (import.meta.url === pathToFileURL(path).href) return true;
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(path)).href;
+  } catch {
+    return false; // An importer may have a non-file argument in argv[1].
+  }
+}
+
 const HANDLE = /^[a-z0-9][a-z0-9-]{0,254}$/;
 const DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
@@ -216,6 +229,7 @@ function snapshot(input, name, countRecords) {
         observation: {
           observedAt,
           sku: label(variant.sku, 96),
+          variantTitle: label(variant.title, 160),
           productTitle,
           sourceUrl: handle === null ? null : `https://${host}/products/${handle}?variant=${id}`,
           price: price(variant.price),
@@ -411,7 +425,7 @@ export async function compareFiles(argv) {
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && isEntryScript(process.argv[1])) {
   try {
     const report = await compareFiles(process.argv.slice(2));
     process.stdout.write(`${JSON.stringify(report)}\n`);
