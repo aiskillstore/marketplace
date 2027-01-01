@@ -5,7 +5,7 @@ import http.client
 import json
 import os
 import sys
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 
 COUNTRIES = """
@@ -15,6 +15,23 @@ HU ID IE IN IT JP KR LT LU MA MX MY
 NG NL NO NZ PE PH PK PL PT QA RO RS
 SA SE SG SK TH TR TW UA US VN ZA
 """.split()
+
+
+def safe_url(value):
+    if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 or c == chr(127) or c == chr(92) for c in value):
+        return None
+    try:
+        parts = urlsplit(value)
+        if (parts.scheme == "https" and parts.hostname and parts.username is None
+                and parts.port != 0):
+            return value
+    except ValueError:
+        pass
+    return None
+
+
+class RateLimit(RuntimeError):
+    pass
 
 
 def search(args):
@@ -36,7 +53,9 @@ def search(args):
             if not args.account:
                 raise ValueError(f"{field} requires account mode. Filter the US sample locally instead.")
             query[field] = "true" if value is True else value
-    if args.account and getattr(args, "text", False):
+    if getattr(args, "text", False):
+        if not args.account:
+            raise ValueError("--text requires account mode.")
         query["description"] = "text"
     path = "/v1/demo/jobs"
     headers = {"Accept": "application/json", "User-Agent": "thejobsapi-skill/1"}
@@ -56,6 +75,10 @@ def search(args):
     try:
         connection.request("GET", path + "?" + urlencode(query), headers=headers)
         response = connection.getresponse()
+        if response.status == 429:
+            delay = response.getheader("Retry-After") if hasattr(response, "getheader") else None
+            hint = f" Retry-After: {delay}" if delay and delay.isprintable() else ""
+            raise RateLimit("Job search returned HTTP 429." + hint)
         if response.status != 200:
             raise RuntimeError(f"Job search returned HTTP {response.status}.")
         data = json.load(response)
@@ -73,6 +96,8 @@ def search(args):
     if getattr(args, "text", False):
         fields += ("description_text",)
     data["jobs"] = [{k: job.get(k) for k in fields} for job in data["jobs"]]
+    for row in data["jobs"]:
+        row["url"] = safe_url(row.get("url"))
     return {k: data[k] for k in ("sample", "jobs", "next_cursor") if k in data}
 
 
@@ -83,8 +108,17 @@ def collect(args):
     cursor = args.cursor
     if cursor:
         cursors.add(cursor)
+    warning = None
+    pages_read = 0
     for index in range(args.pages):
-        page = search(argparse.Namespace(**{**vars(args), "cursor": cursor}))
+        try:
+            page = search(argparse.Namespace(**{**vars(args), "cursor": cursor}))
+        except RateLimit as error:
+            if not pages_read:
+                raise
+            warning = str(error)
+            break
+        pages_read += 1
         if not args.account:
             sample = page.get("sample")
             if not isinstance(sample, dict) or not sample.get("refreshed_at"):
@@ -100,17 +134,22 @@ def collect(args):
                 seen.add(job["id"])
                 rows.append(job)
         cursor = page.get("next_cursor")
+        if cursor is not None and not isinstance(cursor, str):
+            raise ValueError("Invalid pagination cursor.")
         if not cursor:
             if not args.account and not args.cursor and len(rows) != sample.get("matched"):
                 raise ValueError("Incomplete sample. Retry from the first page.")
             break
-        if not isinstance(cursor, str) or cursor in cursors:
-            raise ValueError("Invalid or repeated pagination cursor.")
+        if cursor in cursors:
+            warning = "Repeated cursor. Results are partial. Restart the search."
+            page["next_cursor"] = None
+            break
         cursors.add(cursor)
-    return {**page, "jobs": rows, "pages_read": index + 1,
+    return {**page, "jobs": rows, "pages_read": pages_read,
+            **({"warning": warning} if warning else {}),
             "filters": {k: v for k, v in vars(args).items() if k not in ("limit", "pages", "cursor", "text")},
             "mode": "account" if args.account else "sample", "country": args.country,
-            "complete": not cursor and not args.cursor}
+            "complete": not warning and not cursor and not args.cursor}
 
 
 def main():
@@ -140,7 +179,7 @@ def main():
     if not 1 <= args.limit <= 100:
         parser.error("Choose a page size from 1 to 100.")
     try:
-        print(json.dumps(collect(args), ensure_ascii=False))
+        print(json.dumps(collect(args), ensure_ascii=True))
     except (OSError, http.client.HTTPException, json.JSONDecodeError):
         sys.exit("Could not read a JSON response from The Jobs API.")
     except (ValueError, RuntimeError) as error:

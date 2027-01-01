@@ -1,6 +1,6 @@
 # Country and title examples
 
-Account search accepts one country at a time. Trials and job allowance tiers include the 54 additional countries. Check your plan for access. Use GB for the United Kingdom. Batch lookup covers US, CA, GB, AU and DE. Elsewhere use individual posting IDs. The free sample covers US only.
+Account search accepts one country at a time. These are client input examples. A code in this table does not establish live availability. Confirm access before sending a request. Use GB for the United Kingdom. This script searches listings. Individual and batch lookups are separate API operations. The free sample covers US only.
 
 Start with a short title in the language used by the employer. These are examples, not a guarantee of matches. Try spelling, gender and language variants separately, then combine distinct IDs. For example in Belgium compare infirmier, infirmière and verpleegkundige. In Japan compare 看護師 and 正看護師. For multilingual cities keep accents and script intact.
 
