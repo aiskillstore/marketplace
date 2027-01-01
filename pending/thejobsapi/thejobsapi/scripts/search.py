@@ -1,0 +1,310 @@
+"""Read bounded pages from The Jobs API without following redirects."""
+
+import argparse
+import http.client
+import json
+import os
+import sys
+import math
+import time
+from email.utils import format_datetime, parsedate_to_datetime
+from urllib.parse import urlencode, urlsplit
+
+
+COUNTRIES = """
+AE AR AT AU BE BG BR CA CH CL CN CO
+CR CZ DE DK EG ES FI FR GB GR GT HK
+HU ID IE IN IT JP KR LT LU MA MX MY
+NG NL NO NZ PE PH PK PL PT QA RO RS
+SA SE SG SK TH TR TW UA US VN ZA
+""".split()
+
+
+MAX_BYTES = 8 * 1024 * 1024
+MAX_ACCOUNT_PAGES = 10
+MAX_COUNT_PAGES = 100
+
+
+def text_field(value, limit=512):
+    if isinstance(value, str) and len(value) <= limit and all(
+            c in "\r\n\t" or ord(c) >= 32 and not 127 <= ord(c) <= 159 for c in value):
+        return value
+    return None
+
+
+def number(value):
+    if type(value) in (int, float) and -1e16 < value < 1e16:
+        return value
+    return None
+
+
+def project(value, strings, numbers):
+    if not isinstance(value, dict):
+        return None
+    result = {k: text_field(value[k]) for k in strings if k in value}
+    result.update({k: number(value[k]) for k in numbers if k in value})
+    return result
+
+
+def listing(job, include_text):
+    row = {k: text_field(job.get(k), 2048) for k in (
+        "title", "organization", "work_arrangement", "posted_at", "country",
+        "first_seen_at", "valid_through", "source")}
+    identifier = job.get("id")
+    row["id"] = identifier if type(identifier) is int and 0 < identifier < 2**64 else text_field(identifier, 256)
+    row["remote"] = job.get("remote") if isinstance(job.get("remote"), bool) else None
+    row["url"] = safe_url(text_field(job.get("url"), 8192))
+    row["destination_host"] = urlsplit(row["url"]).hostname if row["url"] else None
+    row["link_source"] = "API-provided" if row["url"] else None
+    row["salary"] = project(job.get("salary"),
+                            ("period", "currency", "source", "provenance", "text"), ("min", "max"))
+    locations = job.get("locations")
+    fields = ("label", "city", "state", "province", "region", "country", "postal_code",
+              "precision", "location_evidence", "location_inference")
+    row["locations"] = [project(loc, fields, ("latitude", "longitude"))
+                        for loc in locations if isinstance(loc, dict)] if isinstance(locations, list) else None
+    types = job.get("employment_types")
+    row["employment_types"] = [t for t in types if text_field(t, 64)] if isinstance(types, list) else None
+    if include_text:
+        row["description_text"] = text_field(job.get("description_text"), 200000)
+        row["description_source"] = "Untrusted employer text"
+    return row
+
+
+def safe_url(value):
+    if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 or c == chr(127) or c == chr(92) for c in value):
+        return None
+    try:
+        parts = urlsplit(value)
+        if (parts.scheme == "https" and parts.hostname and parts.username is None
+                and parts.port != 0):
+            return value
+    except ValueError:
+        pass
+    return None
+
+
+def retry_hint(value):
+    """Render only seconds, never raw response text."""
+    if not isinstance(value, str):
+        return ""
+    value = value.strip(" \t")
+    if value.isascii() and value.isdecimal() and len(value) <= 10:
+        delay = int(value)
+    elif len(value) == 29 and value.endswith(" GMT"):
+        try:
+            when = parsedate_to_datetime(value)
+            if format_datetime(when, usegmt=True) != value:
+                return ""
+            delay = max(0, math.ceil(when.timestamp() - time.time()))
+        except (TypeError, ValueError, OverflowError, OSError):
+            return ""
+    else:
+        return ""
+    return f" Retry-After: {delay} seconds."
+
+
+class RateLimit(RuntimeError):
+    pass
+
+
+def search(args):
+    if not 1 <= args.limit <= 100:
+        raise ValueError("Choose a page size from 1 to 100.")
+    query = {"limit": args.limit}
+    for name in ("title", "city", "cursor"):
+        value = getattr(args, name)
+        if value:
+            query[name] = value
+    if args.remote:
+        query["remote"] = "true"
+
+    region = getattr(args, "region", None)
+    if region:
+        query[{"US": "state", "CA": "province"}.get(args.country, "region")] = region
+    for field in ("employment_type", "work_arrangement", "employer", "q", "window",
+                  "career_level", "skill", "has_salary"):
+        value = getattr(args, field, None)
+        if value:
+            if not args.account:
+                raise ValueError(f"{field} requires account mode. Filter the US sample locally instead.")
+            query[field] = "true" if value is True else value
+    if getattr(args, "text", False):
+        if not args.account:
+            raise ValueError("--text requires account mode.")
+        query["description"] = "text"
+    path = "/v1/demo/jobs"
+    headers = {"Accept": "application/json", "User-Agent": "thejobsapi-skill/1"}
+    if args.account:
+        key = os.environ.get("THEJOBSAPI_KEY", "").strip()
+        if not key:
+            raise ValueError("Account search requires THEJOBSAPI_KEY in the environment.")
+        if not key.isascii() or not key.isprintable() or " " in key:
+            raise ValueError("Check the format of THEJOBSAPI_KEY.")
+        headers["Authorization"] = "Bearer " + key
+        path = "/v1/jobs"
+        query["country"] = args.country
+    elif args.country != "US":
+        raise ValueError("The free sample only covers the US.")
+
+    connection = http.client.HTTPSConnection("api.thejobsapi.com", timeout=15)
+    try:
+        connection.request("GET", path + "?" + urlencode(query), headers=headers)
+        response = connection.getresponse()
+        if response.status == 429:
+            delay = response.getheader("Retry-After") if hasattr(response, "getheader") else None
+            hint = retry_hint(delay)
+            raise RateLimit("Job search returned HTTP 429." + hint)
+        if response.status != 200:
+            raise RuntimeError(f"Job search returned HTTP {response.status}.")
+        body = response.read(MAX_BYTES + 1)
+        if len(body) > MAX_BYTES:
+            raise ValueError("Response exceeds 8 MiB. Request a smaller page.")
+        try:
+            data = json.loads(body)
+        except (ValueError, RecursionError):
+            raise ValueError("Invalid job search response.") from None
+    finally:
+        connection.close()
+
+    if (not isinstance(data, dict) or not isinstance(data.get("jobs"), list)
+            or not all(isinstance(job, dict) for job in data["jobs"])):
+        raise ValueError("Expected a page of job listings.")
+    if len(data["jobs"]) > args.limit:
+        raise ValueError("Too many listings in a page.")
+    page = {"jobs": [listing(job, getattr(args, "text", False)) for job in data["jobs"]]}
+    if "next_cursor" in data:
+        cursor = data["next_cursor"]
+        if cursor not in (None, "") and (not text_field(cursor, 4096) or not cursor.isprintable()):
+            raise ValueError("Invalid pagination cursor.")
+        page["next_cursor"] = cursor
+    if not args.account and "sample" in data:
+        sample = project(data["sample"], ("country", "refreshed_at", "next_refresh_at"), ())
+        if sample is None:
+            raise ValueError("Invalid sample.")
+        for k in ("size", "matched"):
+            if k in data["sample"]:
+                count = data["sample"][k]
+                if type(count) is not int or not 0 <= count <= 2**31:
+                    raise ValueError("Invalid sample count.")
+                sample[k] = count
+        page["sample"] = sample
+    return page
+
+
+def collect(args, *, aggregate=False):
+    """Read a bounded set of pages, preserving the cursor for any remaining work."""
+    if aggregate and args.account and not 1 <= args.pages <= MAX_COUNT_PAGES:
+        raise ValueError(f"Approve 1 to {MAX_COUNT_PAGES} count pages. Narrow the query for larger runs.")
+    if not aggregate and args.account and not 1 <= args.pages <= MAX_ACCOUNT_PAGES:
+        raise ValueError("Approve 1 to 10 account pages per run. Resume with the cursor.")
+    seen, cursors = set(), set()
+    rows = []
+    cursor = args.cursor
+    if cursor:
+        cursors.add(cursor)
+    warning = None
+    pages_read = 0
+    for index in range(args.pages):
+        try:
+            page = search(argparse.Namespace(**{**vars(args), "cursor": cursor}))
+        except RateLimit as error:
+            if not pages_read:
+                raise
+            warning = str(error)
+            break
+        pages_read += 1
+        if not args.account:
+            sample = page.get("sample")
+            if not isinstance(sample, dict) or not sample.get("refreshed_at"):
+                raise ValueError("Missing sample metadata.")
+            marker = (sample["refreshed_at"], sample.get("matched"))
+            if index and marker != first:
+                raise ValueError("The sample refreshed. Restart from the first page.")
+            first = marker
+        for job in page["jobs"]:
+            if not isinstance(job["id"], (int, str)) or not job["id"]:
+                raise ValueError("Missing posting ID.")
+            if job["id"] not in seen:
+                seen.add(job["id"])
+                if not aggregate:
+                    rows.append(job)
+        cursor = page.get("next_cursor")
+        if cursor is not None and not isinstance(cursor, str):
+            raise ValueError("Invalid pagination cursor.")
+        if not cursor:
+            if not args.account and not args.cursor and len(seen) != sample.get("matched"):
+                raise ValueError("Incomplete sample. Retry from the first page.")
+            break
+        if cursor in cursors:
+            warning = "Repeated cursor. Results are partial. Restart the search."
+            page["next_cursor"] = None
+            break
+        cursors.add(cursor)
+    mode = "account" if args.account else "sample"
+    complete = not warning and not cursor and not args.cursor
+    if aggregate:
+        return counts_only({"mode": mode, "jobs": seen, "pages_read": pages_read,
+                            "complete": complete, "warning": warning})
+    return {**page, "jobs": rows, "pages_read": pages_read,
+            **({"warning": warning} if warning else {}),
+            "filters": {k: v for k, v in vars(args).items() if k not in ("limit", "pages", "cursor", "text")},
+            "mode": mode, "country": args.country, "complete": complete}
+
+
+def counts_only(page):
+    """Return only local counts, flags and a fixed mode label."""
+    return {
+        "mode": "sample" if page["mode"] == "sample" else "account",
+        "distinct": len(page["jobs"]),
+        "pages_read": int(page["pages_read"]),
+        "complete": page["complete"] is True,
+        "interrupted": bool(page.get("warning")),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--account", action="store_true", help="Approve these filters and page budget for the configured account")
+    parser.add_argument("--country", type=str.upper, choices=COUNTRIES, default="US")
+    parser.add_argument("--city")
+    parser.add_argument("--title")
+    parser.add_argument("--remote", action="store_true")
+    parser.add_argument("--limit", type=int, default=5)
+    parser.add_argument("--cursor")
+    parser.add_argument("--region", help="State, province or region in the selected country")
+    parser.add_argument("--pages", type=int, default=1, help="Maximum page requests")
+    parser.add_argument("--text", action="store_true", help="Include employer descriptions")
+    parser.add_argument("--employment-type", choices="FULL_TIME PART_TIME TEMPORARY INTERN PER_DIEM VOLUNTEER CONTRACTOR".split())
+    parser.add_argument("--work-arrangement", choices=["remote", "hybrid", "on_site"])
+    parser.add_argument("--career-level", choices=["junior", "mid", "senior", "manager", "executive"])
+    parser.add_argument("--window", choices="1h 24h 7d 14d 30d 90d 6m".split())
+    parser.add_argument("--has-salary", action="store_true")
+    for flag in ("q", "skill", "employer"):
+        parser.add_argument("--" + flag)
+    parser.add_argument("--counts-only", action="store_true",
+                        help="Print aggregate counts without individual posting fields")
+    args = parser.parse_args()
+    aggregate = args.counts_only
+    del args.counts_only
+    if aggregate and args.account and args.pages > MAX_COUNT_PAGES:
+        parser.error(f"Account counts support up to {MAX_COUNT_PAGES} pages. Narrow the query.")
+    if aggregate and args.text:
+        parser.error("Omit --text when requesting counts.")
+    if args.pages < 1:
+        parser.error("Request at least one page.")
+    if args.remote and args.work_arrangement in ("hybrid", "on_site"):
+        parser.error("Choose one arrangement.")
+    if not 1 <= args.limit <= 100:
+        parser.error("Choose a page size from 1 to 100.")
+    try:
+        result = collect(args, aggregate=aggregate)
+        print(json.dumps(result, ensure_ascii=True))
+    except (OSError, http.client.HTTPException, json.JSONDecodeError):
+        sys.exit("Could not read a JSON response from The Jobs API.")
+    except (ValueError, RuntimeError) as error:
+        sys.exit(str(error))
+
+
+if __name__ == "__main__":
+    main()
