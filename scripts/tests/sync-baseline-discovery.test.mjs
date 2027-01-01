@@ -1,3 +1,4 @@
+import { unstartedWithdrawal } from '../unstarted-withdrawal.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -82,7 +83,6 @@ if (endpoint.includes('/runs?')) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-import { unstartedWithdrawal } from '../recovered-push-sync.mjs';
 
 test('only scan past a complete App withdrawal without a provider attempt', () => {
   const run = {
