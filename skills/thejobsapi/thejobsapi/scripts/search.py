@@ -5,6 +5,9 @@ import http.client
 import json
 import os
 import sys
+import math
+import time
+from email.utils import format_datetime, parsedate_to_datetime
 from urllib.parse import urlencode, urlsplit
 
 
@@ -28,6 +31,26 @@ def safe_url(value):
     except ValueError:
         pass
     return None
+
+
+def retry_hint(value):
+    """Render only seconds, never raw response text."""
+    if not isinstance(value, str):
+        return ""
+    value = value.strip(" \t")
+    if value.isascii() and value.isdecimal() and len(value) <= 10:
+        delay = int(value)
+    elif len(value) == 29 and value.endswith(" GMT"):
+        try:
+            when = parsedate_to_datetime(value)
+            if format_datetime(when, usegmt=True) != value:
+                return ""
+            delay = max(0, math.ceil(when.timestamp() - time.time()))
+        except (TypeError, ValueError, OverflowError, OSError):
+            return ""
+    else:
+        return ""
+    return f" Retry-After: {delay} seconds."
 
 
 class RateLimit(RuntimeError):
@@ -77,7 +100,7 @@ def search(args):
         response = connection.getresponse()
         if response.status == 429:
             delay = response.getheader("Retry-After") if hasattr(response, "getheader") else None
-            hint = f" Retry-After: {delay}" if delay and delay.isprintable() else ""
+            hint = retry_hint(delay)
             raise RateLimit("Job search returned HTTP 429." + hint)
         if response.status != 200:
             raise RuntimeError(f"Job search returned HTTP {response.status}.")
