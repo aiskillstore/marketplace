@@ -2,6 +2,7 @@
 
 // offline/skill-preview.mjs
 import { parseArgs } from "node:util";
+import { createHash } from "node:crypto";
 
 // offline/preview-input.mjs
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
@@ -534,30 +535,103 @@ function summaryReport(r) {
 }
 
 // offline/skill-preview.mjs
-var usage = "node /path/to/recontact-preview.mjs --resolved resolved.csv --followup followup.csv --as-of 2026-10-31T23:59:59Z --window 14 --hourly 48";
+
+// Exact results are reserved for the two published synthetic files at the
+// documented example settings. Paths and filenames never establish provenance.
+const publicExample = "7bf069a17c11c3dcaf83046eac00d9fa4aeb7b0b48ee8a0b4955724cc9944a0d";
+function isPublishedExample(a, b, report) {
+  if (report.asOf !== "2026-10-31T23:59:59.000Z" || report.hourlyRate !== 48) return false;
+  const lf = text => text.replaceAll("\r\n", "\n").replace(/\n+$/, "");
+  return createHash("sha256").update(lf(a)).update("\0").update(lf(b)).digest("hex") === publicExample;
+}
+function band(value, step, cap = Infinity) {
+  const min = Math.floor(value / step) * step;
+  return { minInclusive: min, maxExclusive: Math.min(cap, min + step) };
+}
+// Distinct keys, not rows, qualify a group. Keys present on both sides never
+// contribute to either minimum. Withhold all complementary fields together.
+function agentReport(result, minKeys) {
+  const fmt = "recontact-ledger/agent-2";
+  const withheld = { format: fmt, status: "withheld", minKeys,
+    guidance: "No publishable estimate. Check coverage and review privately. Do not infer zero or combine overlapping runs." };
+  const yes = new Set(), no = new Set(), minutesByKey = new Map();
+  let timeKnown = true;
+  for (const row of result.rows) {
+    if (!row.eligible || !row.complete) continue;
+    if (row.status === "none") no.add(row.customerKey);
+    else if (row.status === "pending") {
+      yes.add(row.customerKey);
+      if (row.unknownMinutes) timeKnown = false;
+      const subtotal = minutesByKey.get(row.customerKey) || 0;
+      minutesByKey.set(row.customerKey, subtotal + Math.round(row.pendingMinutes * 100));
+    } else return withheld;
+  }
+  const uniqueTo = (a,b) => [...a].filter(key => !b.has(key)).length;
+  if (uniqueTo(yes,no) < minKeys || uniqueTo(no,yes) < minKeys) return withheld;
+  const s=result.summary;
+  const out = {
+    format: fmt, status: "grouped", minKeys, windowDays: result.windowDays,
+    bands: {
+      eligibleResolutions: band(s.complete, 10, 251),
+      candidateRatePercent: band(100 * s.pendingResolutions / s.complete, 5, 100),
+      ticketsForReview: band(s.pendingTickets, 10, 251),
+      pendingMinutes: null, potentialLaborUSD: null
+    },
+    guidance: "Ranges only. Candidate contacts require human review. Missing ranges are withheld, not zero. Avoid comparing overlapping reports or logging private inputs."
+  };
+  out.bands.ticketsForReview.minInclusive = Math.max(minKeys, out.bands.ticketsForReview.minInclusive);
+  out.bands.eligibleResolutions.minInclusive = Math.max(2 * minKeys, out.bands.eligibleResolutions.minInclusive);
+  // No exact fees, cost totals, row-level diagnostics or small complementary cells.
+  // Use a single rounded time range for both labor estimates. Do not reveal
+  // the contribution of a single key that dominates the group.
+  const contributions = [...minutesByKey.values()].filter(n => n > 0);
+  const sum = contributions.reduce((a,b) => a+b,0);
+  if (timeKnown && contributions.length >= minKeys && Math.max(...contributions)*4 <= sum) {
+    const minutes = band(sum/100,30);
+    out.bands.pendingMinutes = minutes;
+    if(result.hourlyRate>0){
+      const cents = Math.round(result.hourlyRate*100);
+      out.bands.potentialLaborUSD = {
+        minInclusive: Math.floor(minutes.minInclusive*cents/6000),
+        maxExclusive: Math.ceil(minutes.maxExclusive*cents/6000)
+      };
+    }
+  }
+  return out;
+}
+
+var usage = "node /path/to/recontact-preview.mjs --resolved resolved.csv --followup followup.csv --as-of 2026-10-31T23:59:59Z --window 14 --hourly 48 [--min-keys 5]";
 var names = ["resolved", "followup", "as-of", "window", "hourly"];
 var sample = "Keep every row for the same small set of customer keys in both files. Keep the cutoff and label the sample.";
 var phase = "options";
 try {
   const options = Object.fromEntries(names.map((k) => [k, { type: "string" }]));
-  const { values: v, tokens } = parseArgs({ options: { ...options, help: { type: "boolean" } }, tokens: true });
+  const { values: v, tokens } = parseArgs({ options: { ...options, "min-keys": { type: "string" }, help: { type: "boolean" } }, tokens: true });
   if (v.help) {
-    process.stdout.write(usage + "\nRun inside the approved export directory. Only aggregate JSON is returned.\n");
+    process.stdout.write(usage + "\nRun inside the approved export directory. Private reports require at least 5 distinct keys per group. Choose --min-keys from 5 to 100.\n");
     process.exit(0);
   }
-  if (names.some((k) => !v[k]) || tokens.length !== names.length) throw Error("options");
+  const customMinimum = Object.hasOwn(v,"min-keys");
+  const minKeys = customMinimum ? Number(v["min-keys"]) : 5;
+  if (names.some((k) => !v[k]) || tokens.length !== names.length + Number(customMinimum) ||
+      minKeys < 5 || minKeys > 100 || !Number.isInteger(minKeys) ||
+      (customMinimum && String(minKeys) !== v["min-keys"])) throw Error("options");
   phase = "files";
+  const resolvedCsv = readPreview(v.resolved, "resolved", true);
+  const followupCsv = readPreview(v.followup, "followup", true);
   const r = audit({
-    resolvedCsv: readPreview(v.resolved, "resolved", true),
-    followupCsv: readPreview(v.followup, "followup", true),
+    resolvedCsv,
+    followupCsv,
     asOf: v["as-of"],
     hourlyRate: v.hourly,
     windowDays: v.window,
     maxRows: 250
   });
-  process.stdout.write(JSON.stringify(summaryReport(r), null, 2) + "\n");
+  const out = !customMinimum && isPublishedExample(resolvedCsv, followupCsv, r)
+    ? summaryReport(r) : agentReport(r, minKeys);
+  process.stdout.write(JSON.stringify(out, null, 2) + "\n");
 } catch (e) {
-  const detail = phase === "options" ? { error: "Check the five required flags. This skill only supports aggregate output.", usage } : e.source ? { error: e.message, source: e.source, row: e.row ?? null, field: e.field ?? null, code: e.code } : { error: "Use two regular UTF-8 .csv files in the approved working directory. Check paths, permissions and links." };
+  const detail = phase === "options" ? { error: "Check the five required flags and optional --min-keys (5 to 100). This skill only supports aggregate output.", usage } : e.source ? { error: e.message, source: e.source, row: e.row ?? null, field: e.field ?? null, code: e.code } : { error: "Use two regular UTF-8 .csv files in the approved working directory. Check paths, permissions and links." };
   if (e.source && (e.code === "ROW_LIMIT" || e.code === "FILE_LIMIT")) {
     if (e.code === "ROW_LIMIT") detail.error += " The preview accepts up to 250 data rows per CSV.";
     detail.freeSample = sample;
