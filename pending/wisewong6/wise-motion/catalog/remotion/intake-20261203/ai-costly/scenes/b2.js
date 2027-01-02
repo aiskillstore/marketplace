@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Wise Wong. SPDX-License-Identifier: Apache-2.0
+// 源工程镜头页 src/B2.html 的画面搬移：四张来源卡飞入后，水槽内五层自下而上依次长高，右上角读数同步。
+// #pl（粒子层容器，本片段窗口内为空）与字幕 #sub 不搬；页级 tank/lay 样式逐条照搬。
+export const page={
+ id:'B2',t0:23.19,useLines:[8],centerLim:0,
+ css:`.tank{position:absolute;background:#FFFFFF;border:4px solid var(--ink);border-top:none;border-radius:0 0 24px 24px;overflow:hidden}.lay{position:absolute;left:0;right:0;display:flex;align-items:center;justify-content:center;font-size:28px;line-height:40px;font-weight:700;white-space:nowrap;overflow:hidden;border-top:2px solid #5B524C}.ptc{z-index:5}`,
+ markup:`<div id="view"><div id="world" class="cam" style="width:1080px;height:1050px"><div id="s0" class="flat abs" style="left:72px;top:150px;width:380px;height:140px;padding:20px 26px"><div class="b2 bold">你说的话</div><div class="cap mono" style="color:var(--ink2);margin-top:4px">帮我写本周周报</div><i style="position:absolute;right:20px;top:24px;width:22px;height:22px;border-radius:12px;background:var(--y);display:block"></i></div><div id="s1" class="flat abs" style="left:72px;top:350px;width:380px;height:140px;padding:20px 26px"><div class="b2 bold">工具</div><div class="cap mono" style="color:var(--ink2);margin-top:4px">web_search()</div><i style="position:absolute;right:20px;top:24px;width:22px;height:22px;border-radius:12px;background:#5B524C;display:block"></i></div><div id="s2" class="flat abs" style="left:72px;top:550px;width:380px;height:140px;padding:20px 26px"><div class="b2 bold">技能</div><div class="cap mono" style="color:var(--ink2);margin-top:4px">weekly-report</div><i style="position:absolute;right:20px;top:24px;width:22px;height:22px;border-radius:12px;background:#5B524C;display:block"></i></div><div id="s3" class="flat abs" style="left:72px;top:750px;width:380px;height:140px;padding:20px 26px"><div class="b2 bold">它的回答</div><div class="cap mono" style="color:var(--ink2);margin-top:4px">好的，这是本周…</div><i style="position:absolute;right:20px;top:24px;width:22px;height:22px;border-radius:12px;background:#FBE1A1;display:block"></i></div><div id="tk" data-static class="tank" style="left:600px;top:150px;width:360px;height:740px"><div class="lay" id="l_sys" style="background:#1C1819;color:#FFFFFF;height:0">系统提示词</div><div class="lay" id="l0" style="background:#F2BB3C;color:#1C1819;height:0">你说的话</div><div class="lay" id="l1" style="background:#5B524C;color:#FFFFFF;height:0">工具</div><div class="lay" id="l2" style="background:#5B524C;color:#FFFFFF;height:0">技能</div><div class="lay" id="l3" style="background:#FBE1A1;color:#1C1819;height:0">它的回答</div></div><div data-static class="abs" style="left:586px;top:150px;width:388px;height:4px;background:var(--ink);border-radius:12px"></div>
+<div id="hud" class="abs" style="left:600px;top:40px;width:360px;display:flex;justify-content:space-between;align-items:baseline"><span class="cap">上下文窗口</span><span class="h3">已用 <span id="pc">8</span>%</span></div>
+</div></div>`,
+ spec:[['#s0,#s1,#s2,#s3',['L8:你说的话','L8:你让它用','L8:技能','L8:它的回答'],'left',{}],['#hud',0,'fade',{}]],
+ shotfn:({$,AT,M})=>{
+  const T=['L8:你说的话','L8:你让它用','L8:技能','L8:它的回答'].map(AT),H=[110,170,140,150];
+  return t=>{const hs=[60,...H.map((h,i)=>h*M.qio(M.p(t,T[i]+.15,.85)))],sum=hs.reduce((a,b)=>a+b,0);let y=736-sum;
+   ['l_sys','l0','l1','l2','l3'].forEach((id,i)=>{const e=$(id);e.style.top=y+'px';e.style.bottom='auto';e.style.height=hs[i]+'px';e.style.opacity=hs[i]>1?1:0;y+=hs[i]});
+   $('pc').textContent=Math.round(sum/736*100);};
+ },
+};
