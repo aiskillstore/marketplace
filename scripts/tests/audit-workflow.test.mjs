@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..', '..');
@@ -44,10 +45,33 @@ test('audit workflow treats needs-review reports as successful writes', () => {
 	assert.match(workflow, /COUNT=\$\(grep -Ec "✅ updated\|⚠️  needs-review" "\$log"/);
 });
 
-// All license-sensitive scoring must use the same corrected release.
-test('quality recalculation runs the corrected license scorer with immutable identity', () => {
- const score = readFileSync('.github/workflows/recalculate-scores.yml', 'utf8');
- assert.match(score, /SCORE_CLI_VERSION: '2\.18\.2'/);
- assert.match(score, /SCORE_CLI_SHA256: '5f904e345e8fbd318a90a98da20adb0dd5be3dd78eba2fea328f02bbbdc85ebb'/);
- assert.doesNotMatch(score, /2\.8\.1/);
+const scoreVersion = '2.18.7';
+const scoreSha256 = 'eb6dec600fef2169d672f0e0b2d2de3cebc2922b5817687a19a8bd07c276ddcc';
+
+function assertScoreDownload(job, version, sha256) {
+	const downloads = job.steps.filter(step => step.uses === './.github/actions/download-skillstore-cli');
+	assert.equal(downloads.length, 1);
+	const inputs = downloads[0].with;
+	assert.equal(inputs.version, version);
+	assert.equal(inputs['minimum-version'], version);
+	assert.equal(inputs['require-checksum'], 'true');
+	assert.equal(inputs['expected-sha256'], sha256);
+}
+
+test('manual recalculation pins the scorer, including dispatch defaults and checksum', () => {
+	const source = readFileSync(join(REPO_ROOT, '.github/workflows/recalculate-scores.yml'), 'utf8');
+	const workflow = parse(source);
+	assert.equal(workflow.on.workflow_dispatch.inputs.cli_version.default, scoreVersion);
+	assert.equal(workflow.env.SCORE_CLI_VERSION, scoreVersion);
+	assert.equal(workflow.env.SCORE_CLI_SHA256, scoreSha256);
+	const job = workflow.jobs.recalculate;
+	assertScoreDownload(job, '${{ env.SCORE_CLI_VERSION }}', '${{ env.SCORE_CLI_SHA256 }}');
+	const fallbacks = job.steps.filter(step => step.env?.INPUT_CLI_VERSION).map(step => step.env.INPUT_CLI_VERSION);
+	assert.deepEqual(fallbacks, Array(2).fill(`\${{ inputs.cli_version || '${scoreVersion}' }}`));
+	assert.doesNotMatch(source, /2\.8\.1/);
+});
+
+test('incremental scoring independently pins the same CLI and checksum', () => {
+	const workflow = parse(readFileSync(join(REPO_ROOT, '.github/workflows/sync-to-supabase.yml'), 'utf8'));
+	assertScoreDownload(workflow.jobs['calculate-scores'], scoreVersion, scoreSha256);
 });
