@@ -4,7 +4,7 @@ description: Use when the user explicitly requests a job search or count with a 
 license: MIT
 compatibility: Python 3.10+. Offline previews need no key. Live search requires HTTPS and account searches require a trusted host or interactive terminal.
 metadata:
-  version: "1.1.13"
+  version: "1.1.14"
   author: The Jobs API
   tags: "job-search, jobs-api, thejobsapi"
 ---
