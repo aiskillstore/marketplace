@@ -3,12 +3,24 @@ name: thejobsapi
 description: Search or count job openings by title, city or remote status. Use when the user explicitly asks to query The Jobs API with a connected account or explore its free US sample.
 license: MIT
 metadata:
-  version: "1.1.5"
+  version: "1.1.6"
   author: The Jobs API
   tags: "job-search, jobs-api, thejobsapi"
 ---
 
 # The Jobs API
+
+## Preview the search locally
+
+Extract only job criteria. Never paste a résumé, contact details or identifiers into the command. Filters go into a request URL that the service may log. The helper rejects email-like values and line breaks, but cannot recognize every personal detail.
+
+Run the intended search with `--preview` first, without a cursor. Show the destination, filters and maximum requests. For example, turn “I’m Sam, find remote analyst roles in the US sample” into:
+
+```sh
+python3 scripts/search.py --preview --title analyst --remote --limit 5
+```
+
+Check that the preview contains the job title and remote preference and leaves out the name. Remove `--preview` only for an authorized search. Repeat the preview if filters or budget change.
 
 ## When to use this skill
 

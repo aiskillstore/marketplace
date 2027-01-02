@@ -4,6 +4,7 @@ import argparse
 import http.client
 import json
 import os
+import re
 import sys
 import math
 import time
@@ -115,7 +116,7 @@ class RequestTally:
     attempts: int = 0
 
 
-def search(args, *, tally=None):
+def request_filters(args):
     if not 1 <= args.limit <= 100:
         raise ValueError("Choose a page size from 1 to 100.")
     query = {"limit": args.limit}
@@ -141,6 +142,21 @@ def search(args, *, tally=None):
             raise ValueError("--text requires account mode.")
         query["description"] = "text"
     path = "/v1/demo/jobs"
+    if args.account:
+        path = "/v1/jobs"
+        query["country"] = args.country
+    elif args.country != "US":
+        raise ValueError("The free sample only covers the US.")
+
+    for name, value in query.items():
+        if name != "cursor" and isinstance(value, str) and (
+                not value.isprintable() or re.search(r"(?<=[^@\s])@[^@\s]+\.[^@\s.]", value)):
+            raise ValueError(f"Remove email addresses and line breaks from {name} before searching.")
+    return path, query
+
+
+def search(args, *, tally=None):
+    path, query = request_filters(args)
     headers = {"Accept": "application/json", "User-Agent": "thejobsapi-skill/1"}
     if args.account:
         key = os.environ.get("THEJOBSAPI_KEY", "").strip()
@@ -149,10 +165,6 @@ def search(args, *, tally=None):
         if not key.isascii() or not key.isprintable() or " " in key:
             raise ValueError("Check the format of THEJOBSAPI_KEY.")
         headers["Authorization"] = "Bearer " + key
-        path = "/v1/jobs"
-        query["country"] = args.country
-    elif args.country != "US":
-        raise ValueError("The free sample only covers the US.")
 
     connection = http.client.HTTPSConnection("api.thejobsapi.com", timeout=15)
     try:
@@ -202,14 +214,18 @@ def search(args, *, tally=None):
     return page
 
 
-def collect(args, *, aggregate=False, tally=None):
-    """Read a bounded set of pages, preserving the cursor for any remaining work."""
+def check_budget(args, aggregate):
     if not args.account and not 1 <= args.pages <= MAX_SAMPLE_PAGES:
         raise ValueError(f"Choose 1 to {MAX_SAMPLE_PAGES} sample pages per run.")
     if aggregate and args.account and not 1 <= args.pages <= MAX_COUNT_PAGES:
         raise ValueError(f"Approve 1 to {MAX_COUNT_PAGES} count pages. Narrow the query for larger runs.")
     if not aggregate and args.account and not 1 <= args.pages <= MAX_ACCOUNT_PAGES:
         raise ValueError("Approve 1 to 10 account pages per run. Resume with the cursor.")
+
+
+def collect(args, *, aggregate=False, tally=None):
+    """Read a bounded set of pages, preserving the cursor for any remaining work."""
+    check_budget(args, aggregate)
     if tally is None:
         tally = RequestTally()
     seen, cursors = set(), set()
@@ -282,6 +298,8 @@ def counts_only(page):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--preview", action="store_true",
+                        help="Show filters and request budget locally without reading credentials or contacting the API")
     parser.add_argument("--account", action="store_true", help="Approve these filters and page budget for the configured account")
     parser.add_argument("--country", type=str.upper, choices=COUNTRIES, default="US")
     parser.add_argument("--city")
@@ -318,6 +336,8 @@ def main():
     if not 1 <= args.limit <= 100:
         parser.error("Choose a page size from 1 to 100.")
     args.cursor = None
+    if args.cursor_stdin and args.preview:
+        parser.error("Preview the filters without a cursor.")
     if args.cursor_stdin:
         if aggregate or sys.stdin.isatty():
             parser.error("Pipe a cursor to listing mode only.")
@@ -328,6 +348,12 @@ def main():
     del args.cursor_stdin
     tally = RequestTally()
     try:
+        if args.preview:
+            check_budget(args, aggregate)
+            path, query = request_filters(args)
+            print(json.dumps({"destination": "https://api.thejobsapi.com" + path,
+                              "filters": query, "max_requests": args.pages, "counts_only": aggregate}))
+            return
         result = collect(args, aggregate=aggregate, tally=tally)
         if not aggregate:
             result["has_more"] = bool(result.pop("next_cursor", None))
