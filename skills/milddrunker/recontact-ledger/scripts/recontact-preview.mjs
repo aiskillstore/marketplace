@@ -1,8 +1,60 @@
 #!/usr/bin/env node
 
-// offline/preview.mjs
-import { readFileSync, statSync } from "node:fs";
+// offline/skill-preview.mjs
 import { parseArgs } from "node:util";
+
+// offline/preview-input.mjs
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { isAbsolute, parse, relative, resolve, sep } from "node:path";
+var limit = 2 * 1024 * 1024;
+var maxOffline = 32 * 1024 * 1024;
+var sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
+var fail = () => {
+  throw Error("Unapproved export");
+};
+function sizeError(source, size) {
+  return Object.assign(new Error("The free preview accepts up to 2 MiB per CSV."), { source, code: "FILE_LIMIT", overBoth: size > maxOffline });
+}
+function localExport(p) {
+  const base = process.cwd();
+  if (base === parse(base).root || !/\.csv$/i.test(p)) fail();
+  const dest = resolve(base, p), rel = relative(base, dest);
+  if (!rel || isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep) || rel.includes(":")) fail();
+  const root = realpathSync.native(base);
+  if (root === parse(root).root) fail();
+  let target = root;
+  for (const part of rel.split(sep)) {
+    target = resolve(target, part);
+    if (lstatSync(target).isSymbolicLink()) fail();
+  }
+  if (relative(target, realpathSync.native(target)) !== "") fail();
+  return target;
+}
+function readPreview(p, source, skill = false) {
+  const target = skill ? localExport(p) : p;
+  const before = lstatSync(target, { bigint: true });
+  if (!before.isFile() || skill && before.nlink !== 1n) fail();
+  const fd = openSync(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile() || !sameFile(before, st)) fail();
+    if (skill && (st.nlink !== 1n || !sameFile(st, lstatSync(localExport(p), { bigint: true })))) fail();
+    if (st.size > limit) throw sizeError(source, st.size);
+    const n = Number(st.size), bytes = Buffer.alloc(n + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
+      if (!count) break;
+      offset += count;
+    }
+    if (offset > limit) throw sizeError(source, offset);
+    const after = fstatSync(fd, { bigint: true });
+    if (offset !== n || st.size !== after.size || st.mtimeNs !== after.mtimeNs || st.ctimeNs !== after.ctimeNs) fail();
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, n));
+  } finally {
+    closeSync(fd);
+  }
+}
 
 // lib/engine.mjs
 var ledgerMaxRows = 1e5;
@@ -481,46 +533,34 @@ function summaryReport(r) {
   };
 }
 
-// offline/preview.mjs
-var usage = "node recontact-preview.mjs --resolved resolved.csv --followup followup.csv --as-of 2026-10-31T23:59:59Z --window 14 --hourly 48 [--pairs]";
+// offline/skill-preview.mjs
+var usage = "node /path/to/recontact-preview.mjs --resolved resolved.csv --followup followup.csv --as-of 2026-10-31T23:59:59Z --window 14 --hourly 48";
+var names = ["resolved", "followup", "as-of", "window", "hourly"];
+var sample = "Keep every row for the same small set of customer keys in both files. Keep the cutoff and label the sample.";
 var phase = "options";
-var previewLimit = 2 * 1024 * 1024;
-var offlineLimit = 32 * 1024 * 1024;
-var freeHelp = "Keep all rows for the same small set of customer keys in BOTH files. Keep the original cutoff. Taking the first 250 rows of each file separately can change the match. Report only the sample.";
-var offlineHelp = "For complete batches within 100,000 data rows, 32 MiB, 256 columns and 2 million fields per CSV, the offline edition is US $49 once for one buyer's internal use. Use the same email at checkout and ChatGPT sign-in. Check all limits before purchase.";
-function read(p, source) {
-  const st = statSync(p);
-  if (!st.isFile()) throw Error("file");
-  if (st.size > previewLimit) throw Object.assign(new Error("The free preview accepts up to 2 MiB per CSV."), { source, code: "FILE_LIMIT", overBoth: st.size > offlineLimit });
-  return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(p));
-}
 try {
-  const options = Object.fromEntries(["resolved", "followup", "as-of", "window", "hourly"].map((k) => [k, { type: "string" }]));
-  const { values: v } = parseArgs({ options: { ...options, help: { type: "boolean" }, pairs: { type: "boolean" } } });
+  const options = Object.fromEntries(names.map((k) => [k, { type: "string" }]));
+  const { values: v, tokens } = parseArgs({ options: { ...options, help: { type: "boolean" } }, tokens: true });
   if (v.help) {
-    process.stdout.write(usage + "\n--pairs includes de-identified ticket and resolution IDs in stdout. Use only in an approved local environment.\n");
+    process.stdout.write(usage + "\nRun inside the approved export directory. Only aggregate JSON is returned.\n");
     process.exit(0);
   }
-  if (["resolved", "followup", "as-of", "window", "hourly"].some((k) => !v[k])) throw Error("missing option");
+  if (names.some((k) => !v[k]) || tokens.length !== names.length) throw Error("options");
   phase = "files";
-  const r = audit({ resolvedCsv: read(v.resolved, "resolved"), followupCsv: read(v.followup, "followup"), asOf: v["as-of"], hourlyRate: v.hourly, windowDays: v.window, maxRows: 250 });
-  const report = summaryReport(r);
-  if (v.pairs) {
-    const allowed = new Set(r.rows.filter((z) => z.eligible && z.complete).map((z) => z.resolutionId));
-    report.reviewPairs = r.matches.filter((z) => z.complete && allowed.has(z.resolutionId) && z.decision === "pending").map(({ resolutionId, ticketId, elapsedHours, humanMinutes }) => ({ resolutionId, ticketId, elapsedHours, humanMinutes }));
-  }
-  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  const r = audit({
+    resolvedCsv: readPreview(v.resolved, "resolved", true),
+    followupCsv: readPreview(v.followup, "followup", true),
+    asOf: v["as-of"],
+    hourlyRate: v.hourly,
+    windowDays: v.window,
+    maxRows: 250
+  });
+  process.stdout.write(JSON.stringify(summaryReport(r), null, 2) + "\n");
 } catch (e) {
-  const msg = phase === "options" ? "Check the required flags and spell --followup without a second hyphen." : "Check file paths, UTF-8 and the 2 MiB limit per file.";
-  const detail = e.source ? { error: e.message, source: e.source, row: e.row ?? null, field: e.field ?? null, code: e.code } : { error: msg, usage };
+  const detail = phase === "options" ? { error: "Check the five required flags. This skill only supports aggregate output.", usage } : e.source ? { error: e.message, source: e.source, row: e.row ?? null, field: e.field ?? null, code: e.code } : { error: "Use two regular UTF-8 .csv files in the approved working directory. Check paths, permissions and links." };
   if (e.source && (e.code === "ROW_LIMIT" || e.code === "FILE_LIMIT")) {
-    if (e.code === "ROW_LIMIT") detail.error += " The free preview accepts up to 250 data rows per CSV.";
-    detail.freeSample = freeHelp;
-    if (e.overBoth) detail.error += " This file also exceeds the offline edition's 32 MiB limit. Remove unnecessary columns first.";
-    else {
-      detail.offline = offlineHelp;
-      detail.pricing = "https://recontact-ledger.friendlyden8.chatgpt.site/pricing#offline";
-    }
+    if (e.code === "ROW_LIMIT") detail.error += " The preview accepts up to 250 data rows per CSV.";
+    detail.freeSample = sample;
   }
   process.stderr.write(JSON.stringify(detail) + "\n");
   process.exitCode = 2;
