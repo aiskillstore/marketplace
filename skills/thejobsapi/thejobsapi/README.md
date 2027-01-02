@@ -41,4 +41,7 @@ session, query = prepare_search(confirm_in_host, load_account_key)
 page = session.run(query)
 ```
 
-For another page, keep the returned cursor private, set query.cursor to that value and reuse session.run(query). Each run requires a new confirmation. Failed requests also reduce session.remaining. The session is in memory. When restarting a host, restore the remaining allowance from trusted storage or obtain new approval. If the process exits without reporting usage, reserve the entire in-flight budget. Never expose the raw page to a renderer that automatically turns URLs into links.
+For another page, keep the returned cursor private, set query.cursor to that value and reuse session.run(query). The session checks the cursor against the exact filters, page size and account key. A successful continuation consumes that cursor. A failed request permits a retry within the remaining budget. Restart from page one if the host restarts or the key changes. Each run requires a new confirmation. Failed requests also reduce session.remaining. The session is in memory. When restarting a host, restore the remaining allowance from trusted storage or obtain new approval. If the process exits without reporting usage, reserve the entire in-flight budget. Never expose the raw page to a renderer that automatically turns URLs into links.
+
+
+Use `AccountSession.run()` for all account calls. The `search()` and `collect()` helpers now accept only public sample requests. They never read the account key. The terminal uses a new session for each run, so it rejects imported account cursors. Select the page budget up front or resume within a trusted host session.

@@ -1,6 +1,7 @@
 """Read bounded pages from The Jobs API without following redirects."""
 
 import argparse
+import hashlib
 import http.client
 import json
 import os
@@ -177,16 +178,20 @@ def request_filters(args):
     return path, query
 
 
-def search(args, *, tally=None, account_key=None):
+def search(args, *, tally=None):
+    """Fetch a public sample page. Account searches require AccountSession.run()."""
+    if args.account:
+        raise ValueError("Use AccountSession.run() for account searches.")
+    return _page(args, tally=tally)
+
+
+def _page(args, *, tally, authorize=None):
     path, query = request_filters(args)
     headers = {"Accept": "application/json", "User-Agent": "thejobsapi-skill/1"}
     if args.account:
-        key = (os.environ.get("THEJOBSAPI_KEY", "") if account_key is None else account_key).strip()
-        if not key:
-            raise ValueError("Account search requires THEJOBSAPI_KEY in the environment.")
-        if not key.isascii() or not key.isprintable() or " " in key:
-            raise ValueError("Check the format of THEJOBSAPI_KEY.")
-        headers["Authorization"] = "Bearer " + key
+        if authorize is None:
+            raise ApprovalRequired("Use AccountSession.run() for account searches.")
+        authorize(headers)
 
     connection = http.client.HTTPSConnection("api.thejobsapi.com", timeout=15)
     try:
@@ -259,6 +264,7 @@ class AccountSession:
         self._confirm = confirm
         self._get_key = get_key
         self._lock = Lock()
+        self._continuations = {}
 
     @property
     def remaining(self):
@@ -272,6 +278,8 @@ class AccountSession:
         check_budget(args, aggregate)
         path, filters = request_filters(args)
         filters.pop("cursor", None)
+        # Capture the effective wire parameters before a host callback can edit its preview.
+        scope = tuple(sorted(filters.items()))
         with self._lock:
             if args.pages > self._remaining:
                 raise ValueError("Search exceeds the remaining request budget.")
@@ -280,19 +288,49 @@ class AccountSession:
                        "remaining": self._remaining, "counts_only": aggregate,
                        "continuation": bool(args.cursor),
                        "notice": FILTER_NOTICE}
+            owner = self._continuations.get((args.cursor, scope)) if args.cursor else None
+            if args.cursor and owner is None:
+                raise ValueError("Resume with a cursor from this session and the same filters.")
             if self._confirm(preview) is not True:
                 raise ApprovalRequired("Account search was not approved.")
             key = self._get_key()
             if not isinstance(key, str) or not key.strip():
                 raise ValueError("The host did not supply an account key.")
+            key = key.strip()
+            if not key.isascii() or not key.isprintable() or " " in key:
+                raise ValueError("Check the format of THEJOBSAPI_KEY.")
             tally = RequestTally()
             try:
-                return collect(args, aggregate=aggregate, tally=tally, account_key=key)
+                account = hashlib.sha256(key.encode()).digest()
+                if owner is not None and owner != account:
+                    raise ValueError("Resume with the same account.")
+
+                def authorize(headers):
+                    if tally.attempts >= args.pages or tally.attempts >= self._remaining:
+                        raise ApprovalRequired("Approved request budget exhausted.")
+                    headers["Authorization"] = "Bearer " + key
+
+                def fetch(page_args, *, tally):
+                    return _page(page_args, tally=tally, authorize=authorize)
+
+                result = _collect(args, aggregate=aggregate, tally=tally, fetch=fetch)
+                if args.cursor:
+                    self._continuations.pop((args.cursor, scope), None)
+                if result.get("next_cursor"):
+                    self._continuations[(result["next_cursor"], scope)] = account
+                return result
             finally:
                 self._remaining -= tally.attempts
 
 
-def collect(args, *, aggregate=False, tally=None, account_key=None):
+def collect(args, *, aggregate=False, tally=None):
+    """Collect public sample pages only. Use AccountSession.run() for account access."""
+    if args.account:
+        raise ValueError("Use AccountSession.run() for account searches.")
+    return _collect(args, aggregate=aggregate, tally=tally, fetch=search)
+
+
+def _collect(args, *, aggregate, tally, fetch):
     """Read a bounded set of pages, preserving the cursor for any remaining work."""
     check_budget(args, aggregate)
     if tally is None:
@@ -304,11 +342,10 @@ def collect(args, *, aggregate=False, tally=None, account_key=None):
         cursors.add(cursor)
     warning = None
     pages_read = 0
-    credentials = {} if account_key is None else {"account_key": account_key}
     for index in range(args.pages):
         try:
-            page = search(argparse.Namespace(**{**vars(args), "cursor": cursor}),
-                          tally=tally, **credentials)
+            page = fetch(argparse.Namespace(**{**vars(args), "cursor": cursor}),
+                          tally=tally)
         except RateLimit as error:
             if not pages_read:
                 raise
@@ -400,7 +437,7 @@ def main():
     parser.add_argument("--title")
     parser.add_argument("--remote", action="store_true")
     parser.add_argument("--limit", type=int, default=5)
-    parser.add_argument("--cursor-stdin", action="store_true", help="Read a private listing cursor from a pipe")
+    parser.add_argument("--cursor-stdin", action="store_true", help="Read a public sample cursor from a pipe")
     parser.add_argument("--region", help="State, province or region in the selected country")
     parser.add_argument("--pages", type=int, default=1, help="Maximum page requests")
     parser.add_argument("--text", action="store_true", help="Include employer descriptions")
@@ -416,7 +453,7 @@ def main():
     # argparse includes unknown arguments in errors. Never echo a legacy cursor.
     args, unknown = parser.parse_known_args()
     if unknown:
-        parser.error("Unknown option. For private listing continuation use --cursor-stdin.")
+        parser.error("Unknown option. For account continuation use the original host session.")
     aggregate = args.counts_only
     del args.counts_only
     if aggregate and args.account and args.pages > MAX_COUNT_PAGES:
@@ -430,6 +467,8 @@ def main():
     if not 1 <= args.limit <= 100:
         parser.error("Choose a page size from 1 to 100.")
     args.cursor = None
+    if args.cursor_stdin and args.account:
+        parser.error("Account continuations require the original host session. Use --pages for a fresh run.")
     if args.cursor_stdin and args.preview:
         parser.error("Preview the filters without a cursor.")
     if args.cursor_stdin:
