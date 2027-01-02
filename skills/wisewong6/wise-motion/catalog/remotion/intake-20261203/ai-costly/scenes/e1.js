@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Wise Wong. SPDX-License-Identifier: Apache-2.0
+// 源工程镜头页 src/E1.html 的画面搬移：光标滑入「＋新会话」按钮，按压瞬间红圈扩散、按钮闪黄，
+// 旧会话页与新会话页交叉淡化，侧栏新增「订高铁」标签、旧标签置灰，两连气泡入场。
+// 全部由 click 单锚点驱动；字幕 #sub 不搬。
+export const page={
+ id:'E1',t0:96.81,useLines:[22],centerLim:0,
+ css:`.chatBubble{padding:16px 24px;border-radius:18px;font-size:36px;line-height:50px;max-width:92%;width:fit-content}.chatBubble.user{background:var(--y2);margin-left:auto}.chatBubble.assistant{background:var(--tint)}.composer{position:absolute;left:32px;right:32px;bottom:26px;height:118px;border:2px solid var(--line);border-radius:22px;padding:18px 24px;font-size:28px;line-height:40px;color:var(--ink3);background:white}.send{position:absolute;right:18px;bottom:18px;width:46px;height:46px;background:var(--ink);color:white;border-radius:50%;text-align:center;line-height:46px}.tab{padding:17px 26px;font-size:28px;line-height:40px;background:white;border-radius:15px 15px 0 0}.usage{font-size:28px;line-height:40px;color:var(--ink3)}.chatBubble{font-size:32px;line-height:46px;padding:16px 20px}.composer{height:86px;left:26px;right:26px}.contextMeter{position:absolute;left:28px;right:28px;bottom:140px;font-size:25px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}.contextMeter>div{width:100%;height:10px;border-radius:10px;background:var(--tint);overflow:hidden}.contextMeter i{display:block;height:100%}`,
+ markup:`<div id="view"><div id="world" class="cam" style="width:1080px;height:1050px"><div data-static class="abs" style="left:72px;top:35px;display:flex;gap:20px;align-items:center"><span class="chip k">诀窍 1</span><span class="h3">不相关的任务，开新窗口</span></div>
+<div data-static class="hero abs" style="left:72px;top:170px;width:936px;height:790px;overflow:hidden">
+<div style="position:absolute;inset:0 auto 0 0;width:234px;background:var(--tint);padding:26px 16px;border-right:2px solid var(--line)">
+<div id="newChat" style="height:66px;background:white;border:2px solid var(--line);border-radius:12px;display:flex;align-items:center;justify-content:center;gap:6px;font-size:30px"><span style="font-size:36px">＋</span><span>新会话</span></div>
+<div class="cap" style="margin:30px 12px 16px">会话</div><div id="newTab" style="padding:18px 12px;border-radius:12px;background:white;font-size:30px">订高铁</div><div id="oldTab" style="padding:18px 12px;border-radius:12px;font-size:30px">写周报</div></div>
+<div id="oldPage" style="position:absolute;inset:0 0 0 234px"><div style="height:76px;border-bottom:2px solid var(--line);padding:20px 26px;font-size:30px">写周报</div><div style="padding:26px;display:flex;flex-direction:column;gap:26px"><div class="chatBubble user">帮我整理本周项目周报</div><div class="chatBubble assistant">已整理：<br>本周进展、遇到的问题、下周计划</div><div class="chatBubble user">再把最新数据加进去</div></div><div class="contextMeter"><span>◉ 上下文用量</span><span class="red">85%</span><div><i style="width:85%;background:var(--r)"></i></div></div><div class="composer">继续对话<span class="send"><svg class="solidArrow" aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" style="display:inline-block;vertical-align:-.12em;transform:rotate(-90deg);"><path d="M2 10 H14 V5 L23 12 L14 19 V14 H2 Z" fill="currentColor" stroke="none"/></svg></span></div></div>
+<div id="newPage" style="position:absolute;inset:0 0 0 234px"><div style="height:76px;border-bottom:2px solid var(--line);padding:20px 26px;font-size:30px">订高铁</div><div style="padding:26px;display:flex;flex-direction:column;gap:26px"><div id="trainAsk" class="chatBubble user">帮我订周五去上海的高铁</div><div id="trainAnswer" class="chatBubble assistant">好的，从哪个城市出发？</div></div><div class="contextMeter"><span>◉ 上下文用量</span><span>2%</span><div><i style="width:2%;background:var(--y)"></i></div></div><div class="composer"><span id="trainInput">发送消息</span><span class="send"><svg class="solidArrow" aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" style="display:inline-block;vertical-align:-.12em;transform:rotate(-90deg);"><path d="M2 10 H14 V5 L23 12 L14 19 V14 H2 Z" fill="currentColor" stroke="none"/></svg></span></div></div>
+<div id="clickRing" style="position:absolute;left:31px;top:35px;width:46px;height:46px;border:4px solid var(--r);border-radius:50%"></div><svg id="cursor" style="position:absolute;left:53px;top:56px;width:44px;height:55px" viewBox="0 0 28 36"><path d="M2 2L3 29L10 23L16 34L22 30L16 20L26 18Z" fill="var(--ink)" stroke="white" stroke-width="2"/></svg></div></div></div>`,
+ spec:[],
+ shotfn:({$,AT,M})=>{
+  const el=id=>$(id);
+  return t=>{const click=AT('L22:重新开启'),enter=M.qio(M.p(t,click+.12,.32)),ask=M.p(t,click+.6,.3),answer=M.p(t,click+1.05,.3);
+   el('cursor').style.opacity=M.p(t,click-.55,.15)*(1-M.p(t,click+.4,.2));el('cursor').style.transform=`translate(${90*(1-M.qio(M.p(t,click-.55,.5)))}px,${120*(1-M.qio(M.p(t,click-.55,.5)))}px)`;
+   el('clickRing').style.opacity=M.p(t,click,.08)*(1-M.p(t,click+.2,.2));el('clickRing').style.transform=`scale(${.65+M.p(t,click,.35)})`;
+   el('newChat').style.background=t>=click&&t<click+.25?'var(--y)':'white';el('oldPage').style.opacity=1-enter;el('newPage').style.opacity=enter;
+   el('newTab').style.opacity=enter;el('newTab').style.height=enter>.01?'auto':'0';el('newTab').style.padding=enter>.01?'18px 12px':'0';
+   el('oldTab').style.background=enter>.5?'transparent':'white';el('oldTab').style.color=enter>.5?'var(--ink3)':'var(--ink)';
+   el('trainAsk').style.opacity=ask;el('trainAnswer').style.opacity=answer;el('trainInput').textContent=t>=click+.6?'发送消息':'';};
+ },
+};
