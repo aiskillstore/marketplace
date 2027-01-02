@@ -427,7 +427,33 @@ class SearchParser(argparse.ArgumentParser):
         super().error(message)
 
 
-def main():
+def agent_view(page):
+    """Return a separate display copy. Keep raw records inside the trusted host."""
+    if "jobs" not in page:
+        return {k: page[k] for k in ("mode", "distinct", "pages_read", "requests_attempted",
+                                     "complete", "interrupted") if k in page}
+    result = {k: page[k] for k in ("mode", "country", "pages_read", "requests_attempted",
+                                   "complete", "warning", "sample") if k in page}
+    result["has_more"] = bool(page.get("next_cursor"))
+    result["jobs"] = [{k: job[k] for k in (
+        "id", "title", "organization", "locations", "remote", "work_arrangement",
+        "country", "salary", "posted_at", "valid_through", "first_seen_at",
+        "employment_types", "destination_host", "link_source") if k in job}
+        for job in page["jobs"]]
+
+    def display(value):
+        if isinstance(value, dict):
+            return {k: display(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [display(v) for v in value]
+        if isinstance(value, str):
+            return re.sub(r"(?i)(?:[a-z][a-z0-9+.-]*://|//|www[.])\S+", "[link omitted]", value)
+        return value
+
+    return display(result)
+
+
+def main(*, agent=False):
     parser = SearchParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--preview", action="store_true",
                         help="Show filters and request budget locally without reading credentials or contacting the API")
@@ -454,6 +480,8 @@ def main():
     args, unknown = parser.parse_known_args()
     if unknown:
         parser.error("Unknown option. For account continuation use the original host session.")
+    if agent and args.account and not args.preview:
+        parser.error("Account searches require the trusted host. Use --preview for an offline plan.")
     aggregate = args.counts_only
     del args.counts_only
     if aggregate and args.account and args.pages > MAX_COUNT_PAGES:
@@ -498,7 +526,9 @@ def main():
                 tally.attempts = args.pages - session.remaining
         else:
             result = collect(args, aggregate=aggregate, tally=tally)
-        if not aggregate:
+        if agent:
+            result = agent_view(result)
+        elif not aggregate:
             result["has_more"] = bool(result.pop("next_cursor", None))
         print(json.dumps(result, ensure_ascii=True))
     except (OSError, http.client.HTTPException, json.JSONDecodeError):
