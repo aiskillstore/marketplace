@@ -6,6 +6,6 @@ Market and source | Filters | Pages read | Complete | Sample refresh or collecti
 
 Role | Employer | Worksite | Remote restrictions | Employer pay and unit | Destination and source
 ---|---|---|---|---|---
-[title] | [name] | [city and region] | [evidence] | [range or unknown] | [hostname, API-provided HTTPS link or unavailable]
+[title] | [name] | [city and region] | [evidence] | [range or unknown] | [plain hostname until independently confirmed, then employer link]
 
 Unresolved details and next question

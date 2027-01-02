@@ -2,7 +2,7 @@
 
 Fictional example for practice.
 
-Run `python3 scripts/search.py --remote --title engineer --limit 3` only for a requested US sample. Results change daily. Suppose A appears twice and has an HTTPS link supplied by the API, B has no usable URL and C requires monthly visits. Show A once with its destination hostname and the label API-provided, flag B for verification and show C with the travel requirement. Use the [shortlist](../assets/shortlist.md) and keep missing salary unknown.
+Run `python3 scripts/search.py --remote --title engineer --limit 3` only for a requested US sample. Results change daily. Suppose A appears twice and has an HTTPS link supplied by the API, B has no usable URL and C requires monthly visits. Show A once with only its destination hostname as code and the label API-provided, flag B for verification and show C with the travel requirement. Use the [shortlist](../assets/shortlist.md) and keep missing salary unknown.
 
 ## Account filters and continuation
 

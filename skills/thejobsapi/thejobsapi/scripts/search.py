@@ -8,9 +8,11 @@ import re
 import sys
 import math
 import time
+import unicodedata
+from threading import Lock
 from dataclasses import dataclass
 from email.utils import format_datetime, parsedate_to_datetime
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 
 
 COUNTRIES = """
@@ -116,8 +118,29 @@ class RequestTally:
     attempts: int = 0
 
 
+FILTER_NOTICE = "The service may log these filters. Remove personal details."
+PRIVATE_TEXT = re.compile(
+    r"@|https?://|www\.|linkedin\.com/in/|\btja_(?:live|test)_|\bbearer\s+\S+"
+    r"|\b(?:my name is|contact me at|date of birth|social security number)\b"
+    r"|\b(?:name|address|dob|ssn|sin|phone|e-?mail|résumé|resume|cv)\s*:"
+    r"|\b\d{1,6}\s+(?:[\w.'-]+\s+){1,5}(?:street|st|road|rd|avenue|ave|blvd|lane|ln|drive|dr)\b"
+    r"|(?<!\d)(?:\d[ ().+\-]*){8}\d"
+    r"|(?<!\d)\d{3}[-. ]\d{4}(?!\d)",
+    re.IGNORECASE,
+)
+
+
+def check_filter(name, value):
+    # Inspect a normalized copy only. Keep legitimate job terms such as C++ intact.
+    if type(value) is str and len(value) <= 256:
+        inspected = unicodedata.normalize("NFKC", unquote(value))
+        if inspected.isprintable() and not PRIVATE_TEXT.search(inspected):
+            return
+    raise ValueError(f"Use a short job criterion for {name}. Remove contact details, links and personal text.")
+
+
 def request_filters(args):
-    if not 1 <= args.limit <= 100:
+    if type(args.limit) is not int or not 1 <= args.limit <= 100:
         raise ValueError("Choose a page size from 1 to 100.")
     query = {"limit": args.limit}
     for name in ("title", "city", "cursor"):
@@ -149,17 +172,16 @@ def request_filters(args):
         raise ValueError("The free sample only covers the US.")
 
     for name, value in query.items():
-        if name != "cursor" and isinstance(value, str) and (
-                not value.isprintable() or re.search(r"(?<=[^@\s])@[^@\s]+\.[^@\s.]", value)):
-            raise ValueError(f"Remove email addresses and line breaks from {name} before searching.")
+        if name not in ("cursor", "limit"):
+            check_filter(name, value)
     return path, query
 
 
-def search(args, *, tally=None):
+def search(args, *, tally=None, account_key=None):
     path, query = request_filters(args)
     headers = {"Accept": "application/json", "User-Agent": "thejobsapi-skill/1"}
     if args.account:
-        key = os.environ.get("THEJOBSAPI_KEY", "").strip()
+        key = (os.environ.get("THEJOBSAPI_KEY", "") if account_key is None else account_key).strip()
         if not key:
             raise ValueError("Account search requires THEJOBSAPI_KEY in the environment.")
         if not key.isascii() or not key.isprintable() or " " in key:
@@ -223,7 +245,54 @@ def check_budget(args, aggregate):
         raise ValueError("Approve 1 to 10 account pages per run. Resume with the cursor.")
 
 
-def collect(args, *, aggregate=False, tally=None):
+class ApprovalRequired(PermissionError):
+    pass
+
+
+class AccountSession:
+    """Host-owned budget for one account across calls, including failures."""
+
+    def __init__(self, total_requests, confirm, get_key):
+        if type(total_requests) is not int or total_requests < 1:
+            raise ValueError("Choose a positive total request budget.")
+        self._remaining = total_requests
+        self._confirm = confirm
+        self._get_key = get_key
+        self._lock = Lock()
+
+    @property
+    def remaining(self):
+        return self._remaining
+
+    def run(self, args, *, aggregate=False):
+        # Snapshot the scalar CLI options before handing control to the host.
+        args = argparse.Namespace(**vars(args))
+        if not args.account or type(args.pages) is not int or (aggregate and args.cursor):
+            raise ValueError("Use account filters and whole pages. Counts cannot resume.")
+        check_budget(args, aggregate)
+        path, filters = request_filters(args)
+        filters.pop("cursor", None)
+        with self._lock:
+            if args.pages > self._remaining:
+                raise ValueError("Search exceeds the remaining request budget.")
+            preview = {"destination": "https://api.thejobsapi.com" + path,
+                       "filters": filters, "max_requests": args.pages,
+                       "remaining": self._remaining, "counts_only": aggregate,
+                       "continuation": bool(args.cursor),
+                       "notice": FILTER_NOTICE}
+            if self._confirm(preview) is not True:
+                raise ApprovalRequired("Account search was not approved.")
+            key = self._get_key()
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError("The host did not supply an account key.")
+            tally = RequestTally()
+            try:
+                return collect(args, aggregate=aggregate, tally=tally, account_key=key)
+            finally:
+                self._remaining -= tally.attempts
+
+
+def collect(args, *, aggregate=False, tally=None, account_key=None):
     """Read a bounded set of pages, preserving the cursor for any remaining work."""
     check_budget(args, aggregate)
     if tally is None:
@@ -235,9 +304,11 @@ def collect(args, *, aggregate=False, tally=None):
         cursors.add(cursor)
     warning = None
     pages_read = 0
+    credentials = {} if account_key is None else {"account_key": account_key}
     for index in range(args.pages):
         try:
-            page = search(argparse.Namespace(**{**vars(args), "cursor": cursor}), tally=tally)
+            page = search(argparse.Namespace(**{**vars(args), "cursor": cursor}),
+                          tally=tally, **credentials)
         except RateLimit as error:
             if not pages_read:
                 raise
@@ -296,11 +367,34 @@ def counts_only(page):
     }
 
 
+def confirm_terminal(preview):
+    """Read approval separately from stdin so a cursor can never authorize a search."""
+    try:
+        reader, writer = ("CONIN$", "CONOUT$") if os.name == "nt" else ("/dev/tty", "/dev/tty")
+        with open(reader, "r", encoding="utf-8") as source, open(writer, "w", encoding="utf-8") as screen:
+            if not source.isatty() or not screen.isatty():
+                return False
+            print(json.dumps(preview, indent=2), file=screen)
+            print("Use the configured account allowance for this run? Type yes to approve: ",
+                  end="", file=screen, flush=True)
+            return source.readline(16).strip() == "yes"
+    except (OSError, UnicodeError):
+        return False
+
+
+class SearchParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse can include the supplied value in type and choice errors.
+        if message.startswith(("argument ", "ambiguous option:")):
+            message = "Invalid search argument. Check --help for allowed values."
+        super().error(message)
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = SearchParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--preview", action="store_true",
                         help="Show filters and request budget locally without reading credentials or contacting the API")
-    parser.add_argument("--account", action="store_true", help="Approve these filters and page budget for the configured account")
+    parser.add_argument("--account", action="store_true", help="Prompt for approval before using the configured account")
     parser.add_argument("--country", type=str.upper, choices=COUNTRIES, default="US")
     parser.add_argument("--city")
     parser.add_argument("--title")
@@ -352,9 +446,19 @@ def main():
             check_budget(args, aggregate)
             path, query = request_filters(args)
             print(json.dumps({"destination": "https://api.thejobsapi.com" + path,
-                              "filters": query, "max_requests": args.pages, "counts_only": aggregate}))
+                              "filters": query, "max_requests": args.pages, "counts_only": aggregate,
+                              "notice": FILTER_NOTICE}))
             return
-        result = collect(args, aggregate=aggregate, tally=tally)
+        if args.account:
+            session = AccountSession(args.pages, confirm_terminal, lambda: os.environ.get("THEJOBSAPI_KEY"))
+            try:
+                result = session.run(args, aggregate=aggregate)
+            except ApprovalRequired:
+                sys.exit("Account search needs terminal approval. Use --preview or a trusted host session. requests_attempted=0")
+            finally:
+                tally.attempts = args.pages - session.remaining
+        else:
+            result = collect(args, aggregate=aggregate, tally=tally)
         if not aggregate:
             result["has_more"] = bool(result.pop("next_cursor", None))
         print(json.dumps(result, ensure_ascii=True))
